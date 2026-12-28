@@ -136,11 +136,19 @@ export function validateRecordsDetailed(records, { kohaMode = false } = {}) {
       const lang = getRecordLanguage(record);
       const expected = expectedNonFilingIndicator(subA, lang);
       const actual = titleField.ind2 && titleField.ind2 !== ' ' ? titleField.ind2 : '0';
+      const startsWithQuoteOrBracket = /^["'‘“«„(\[]/.test(subA.trimStart());
       if (expected !== '0' && actual !== expected) {
         issues.push({
           recordIndex: index,
           tag: '245',
           message: `${label}: 245 second indicator is "${actual}", expected "${expected}" for leading article in "${subA.slice(0, 32)}".`,
+          fixable: 'fixIndicators',
+        });
+      } else if (expected === '0' && /^[1-9]$/.test(actual) && !startsWithQuoteOrBracket) {
+        issues.push({
+          recordIndex: index,
+          tag: '245',
+          message: `${label}: 245 second indicator is "${actual}", expected "0" (no leading article in "${subA.slice(0, 32)}").`,
           fixable: 'fixIndicators',
         });
       }

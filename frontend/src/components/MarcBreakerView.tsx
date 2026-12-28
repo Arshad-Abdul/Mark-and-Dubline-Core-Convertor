@@ -17,11 +17,13 @@ import {
 } from 'lucide-react';
 import { copyToClipboard, generateId } from '../utils';
 import { MARC_CONTROL_TAGS, renderMarcLine } from '../utils/marcHighlight';
+import { getMarcTagLabel } from '../constants/marcTags';
 
 interface MarcBreakerViewProps {
   recordIndex: number;
   mrkText: string;
   isManuallyEdited: boolean;
+  isActive?: boolean;
   onSaveEdit: (recordIndex: number, nextMrk: string) => void;
   onRevertEdit: (recordIndex: number) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -161,6 +163,7 @@ export default function MarcBreakerView({
   recordIndex,
   mrkText,
   isManuallyEdited,
+  isActive = true,
   onSaveEdit,
   onRevertEdit,
   onDirtyChange,
@@ -257,6 +260,7 @@ export default function MarcBreakerView({
 
   // Keyboard shortcuts: Ctrl+S applies active edits; Escape collapses expanded field editor
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (editorMode === 'structured' && structuredDirty) {
@@ -272,7 +276,7 @@ export default function MarcBreakerView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editorMode, expandedFieldId, handleApplyRaw, handleApplyStructured, rawEditing, structuredDirty]);
+  }, [editorMode, expandedFieldId, handleApplyRaw, handleApplyStructured, isActive, rawEditing, structuredDirty]);
 
   const handleUpdateField = (fieldId: string, patch: Partial<EditableField>) => {
     mutateStructured((prev) => ({
@@ -553,7 +557,10 @@ export default function MarcBreakerView({
         <div className="flex-1 overflow-auto divide-y divide-[#EFEFEF] dark:divide-[#22272F] text-xs">
           {/* Leader row */}
           <div className="px-3 py-2 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center gap-3">
-            <span className="font-mono text-xs font-semibold text-[#0D6E6E] dark:text-[#5EEAD4] w-16 shrink-0">
+            <span
+              title={getMarcTagLabel('LDR')}
+              className="font-mono text-xs font-semibold text-[#0D6E6E] dark:text-[#5EEAD4] w-16 shrink-0 cursor-help"
+            >
               =LDR
             </span>
             <input
@@ -592,10 +599,22 @@ export default function MarcBreakerView({
                 {/* Compact Field Occurrence Row */}
                 <div className="px-3 py-1.5 flex items-start justify-between gap-2">
                   <div
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
                     onClick={() => setExpandedFieldId(isExpanded ? null : field.id)}
-                    className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-[12px] leading-[1.55]"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedFieldId(isExpanded ? null : field.id);
+                      }
+                    }}
+                    className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-[12px] leading-[1.55] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0F4C81] rounded"
                   >
-                    <span className="w-16 shrink-0 flex items-center gap-1">
+                    <span
+                      title={`=${field.tag}: ${getMarcTagLabel(field.tag)}`}
+                      className="w-16 shrink-0 flex items-center gap-1"
+                    >
                       <span
                         className={`font-semibold ${
                           field.isControl

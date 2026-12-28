@@ -82,6 +82,11 @@ export async function checkHealth(): Promise<HealthResult> {
   }
 }
 
+export function deleteUploadSession(sessionId: string | null | undefined): void {
+  if (!sessionId) return;
+  fetch(apiUrl(`/api/session/${encodeURIComponent(sessionId)}`), { method: 'DELETE' }).catch(() => {});
+}
+
 export async function convertFile(
   file: File,
   outputFormat: MarcFormat,
@@ -228,6 +233,7 @@ export interface PreviewRequestOptions {
   operations?: MarcOperation[];
   recordEdits?: Record<number, string>;
   kohaMode?: boolean;
+  skipSummaries?: boolean;
   sessionId?: string | null;
   signal?: AbortSignal;
 }
@@ -245,6 +251,9 @@ export async function previewFile(
     }
     if (options.kohaMode) {
       form.append('kohaMode', 'true');
+    }
+    if (options.skipSummaries) {
+      form.append('skipSummaries', 'true');
     }
     if (options.operations && options.operations.length > 0) {
       form.append('operations', JSON.stringify(options.operations));
@@ -339,6 +348,7 @@ export async function checkMarcLinks(
   options?: ConvertOptions,
   sessionId?: string | null,
   maxUrls = 50,
+  signal?: AbortSignal,
 ): Promise<LinkAuditResponse> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -346,7 +356,7 @@ export async function checkMarcLinks(
     else form.append('file', file);
     form.append('maxUrls', String(maxUrls));
     appendOptions(form, options);
-    return fetch(apiUrl('/api/marc/check-links'), { method: 'POST', body: form });
+    return fetch(apiUrl('/api/marc/check-links'), { method: 'POST', body: form, signal });
   };
   let res = await send(sessionId || null);
   if (res.status === 410 && sessionId) res = await send(null);
@@ -359,6 +369,7 @@ export async function enrichMarcRecordsApi(
   recordIndices: number[],
   options?: ConvertOptions,
   sessionId?: string | null,
+  signal?: AbortSignal,
 ): Promise<EnrichResponse> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -366,7 +377,7 @@ export async function enrichMarcRecordsApi(
     else form.append('file', file);
     form.append('recordIndices', JSON.stringify(recordIndices));
     appendOptions(form, options);
-    return fetch(apiUrl('/api/marc/enrich'), { method: 'POST', body: form });
+    return fetch(apiUrl('/api/marc/enrich'), { method: 'POST', body: form, signal });
   };
   let res = await send(sessionId || null);
   if (res.status === 410 && sessionId) res = await send(null);

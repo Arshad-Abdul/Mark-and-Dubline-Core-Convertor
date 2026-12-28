@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, History as HistoryIcon, Moon, Sun } from 'lucide-react';
 import MarcConverter from './components/MarcConverter';
 import DelimitedToMarcConverter from './components/DelimitedToMarcConverter';
 import ScopusConverter from './components/ScopusConverter';
 import WosConverter from './components/WosConverter';
 import CitationConverter from './components/CitationConverter';
-import BookCatalogConverter from './components/BookCatalogConverter';
 import History from './components/History';
 import { checkHealth } from './api';
 import { DEFAULT_SERVER_LIMITS } from './constants/csvEncoding';
 import type { AppMode, HistoryEntry, ServerLimits } from './types';
+
+const BookCatalogConverter = lazy(() => import('./components/BookCatalogConverter'));
 
 const HISTORY_KEY = 'marc-convertor-history-v2';
 const THEME_KEY = 'marc-convertor-theme';
@@ -92,7 +93,7 @@ export default function App() {
             aria-label="Conversion workspaces"
             className="flex items-center h-full gap-0.5 overflow-x-auto"
           >
-            {TABS.map(({ id, label, shortLabel }) => {
+            {TABS.map(({ id, label, shortLabel }, idx) => {
               const isSelected = mode === id;
               return (
                 <button
@@ -102,7 +103,17 @@ export default function App() {
                   role="tab"
                   aria-selected={isSelected}
                   aria-controls={`panel-${id}`}
+                  tabIndex={isSelected ? 0 : -1}
                   onClick={() => setMode(id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                      e.preventDefault();
+                      const delta = e.key === 'ArrowRight' ? 1 : -1;
+                      const nextTab = TABS[(idx + delta + TABS.length) % TABS.length];
+                      setMode(nextTab.id);
+                      document.getElementById(`tab-${nextTab.id}`)?.focus();
+                    }
+                  }}
                   className={`h-full px-3 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
                     isSelected
                       ? 'border-[#0F4C81] dark:border-blue-400 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 font-semibold'
@@ -166,9 +177,9 @@ export default function App() {
       )}
 
       {/* Full-viewport active workspace */}
-      <main className="flex-1 min-h-0 overflow-hidden">
+      <main className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
         <div id="panel-marc" role="tabpanel" aria-labelledby="tab-marc" className={mode === 'marc' ? 'h-full' : 'hidden'}>
-          <MarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
+          <MarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} isActive={mode === 'marc'} />
         </div>
         <div id="panel-scopus" role="tabpanel" aria-labelledby="tab-scopus" className={mode === 'scopus' ? 'h-full' : 'hidden'}>
           <ScopusConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
@@ -184,7 +195,9 @@ export default function App() {
         </div>
         {SHOW_BOOK_CATALOG && (
           <div id="panel-book" role="tabpanel" aria-labelledby="tab-book" className={mode === 'book' ? 'h-full overflow-auto p-6' : 'hidden'}>
-            <BookCatalogConverter onRecordHistory={handleRecordHistory} />
+            <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading…</div>}>
+              <BookCatalogConverter onRecordHistory={handleRecordHistory} />
+            </Suspense>
           </div>
         )}
       </main>

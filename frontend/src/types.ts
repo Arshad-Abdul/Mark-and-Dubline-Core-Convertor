@@ -119,6 +119,7 @@ export interface DetailedWarning {
 
 export interface RecordSummary {
   index: number;
+  origIndex?: number;
   title: string;
   controlNumber: string;
   isbn: string;
@@ -212,9 +213,11 @@ export interface PreviewResult {
   warnings: string[];
   detailedWarnings?: DetailedWarning[];
   warningsCount: number;
+  truncatedWarnings?: boolean;
   kohaReadiness?: KohaReadiness;
   summaries?: RecordSummary[];
   activeRecordIndex?: number;
+  activeRecordOrigIndex?: number;
   activeRecordMrk?: string;
   recordsWindow?: Record<number, string>;
   stats?: OperationStats;
@@ -223,6 +226,7 @@ export interface PreviewResult {
 
 export interface AllRecordItem {
   index: number;
+  origIndex?: number;
   title: string;
   mrk: string;
 }

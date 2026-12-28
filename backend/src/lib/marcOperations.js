@@ -28,14 +28,29 @@ function sortFieldsByTag(fields) {
   });
 }
 
+const UNSAFE_NESTED_QUANTIFIER_RE = /\([^)]*[+*?][^)]*\)[+*?{]|(\*\*|\+\+|\?\?|\*\+|\+\*)/;
+
 function compileMatcher(pattern, { useRegex = false, caseSensitive = false } = {}) {
   if (!pattern) return null;
   const flags = caseSensitive ? 'g' : 'gi';
   if (useRegex) {
+    const str = String(pattern);
+    if (str.length > 200) {
+      const err = new Error('Regular expression exceeds the 200-character safety limit.');
+      err.status = 400;
+      throw err;
+    }
+    if (UNSAFE_NESTED_QUANTIFIER_RE.test(str)) {
+      const err = new Error(
+        `Unsafe nested quantifier in regular expression "${str.slice(0, 60)}". Simplify the pattern to prevent backtracking hangs.`,
+      );
+      err.status = 400;
+      throw err;
+    }
     try {
-      return new RegExp(pattern, flags);
+      return new RegExp(str, flags);
     } catch (e) {
-      const err = new Error(`Invalid regular expression "${pattern}": ${e.message}`);
+      const err = new Error(`Invalid regular expression "${str}": ${e.message}`);
       err.status = 400;
       throw err;
     }
@@ -721,7 +736,16 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
 
       case 'generate008': {
         items.forEach(({ rec, origIdx }) => {
-          if (rec.fields.some((f) => f.tag === '008')) return;
+          const existingIdx = rec.fields.findIndex((f) => f.tag === '008');
+          if (existingIdx !== -1) {
+            const existing = rec.fields[existingIdx];
+            if (typeof existing.value === 'string' && existing.value.length === 40) return;
+            // Repair malformed/non-40-char 008 field
+            rec.fields[existingIdx] = { tag: '008', value: buildGenerated008(rec) };
+            stats.fieldsModified += 1;
+            modifiedOrigSet.add(origIdx);
+            return;
+          }
           rec.fields = sortFieldsByTag([...rec.fields, { tag: '008', value: buildGenerated008(rec) }]);
           stats.fieldsAdded += 1;
           modifiedOrigSet.add(origIdx);
@@ -911,18 +935,21 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
     }
   }
 
-  // 2. Apply per-record manual `.mrk` text edits on the post-pipeline visible indices
-  // so editing Record #N after deduplication always updates the exact visible record.
+  // 2. Apply per-record manual `.mrk` edits keyed by ORIGINAL record index (`origIdx`)
+  // so adding or removing a Deduplicate rule never shifts manual edits onto the wrong book.
   if (recordEdits && typeof recordEdits === 'object') {
+    const byOrigIdx = new Map(items.map((item) => [item.origIdx, item]));
     for (const [idxStr, mrkText] of Object.entries(recordEdits)) {
-      const idx = parseInt(idxStr, 10);
-      if (Number.isNaN(idx) || idx < 0 || idx >= items.length || typeof mrkText !== 'string') {
+      const targetOrigIdx = parseInt(idxStr, 10);
+      if (Number.isNaN(targetOrigIdx) || targetOrigIdx < 0 || typeof mrkText !== 'string') {
         continue;
       }
+      const targetItem = byOrigIdx.get(targetOrigIdx);
+      if (!targetItem) continue;
       const parsed = parseMarcMnemonic(mrkText);
       if (parsed.length > 0) {
-        items[idx].rec = parsed[0];
-        modifiedOrigSet.add(items[idx].origIdx);
+        targetItem.rec = parsed[0];
+        modifiedOrigSet.add(targetItem.origIdx);
         stats.manualEditsApplied += 1;
       }
     }
@@ -1018,7 +1045,7 @@ export function computeRecordDiffs(beforeRecords, afterRecords, limit = 25, orig
  * Builds lightweight summary metadata for every record so the Record Navigator
  * can list, search, and filter thousands of records (including Has/Missing Tag) instantaneously.
  */
-export function buildRecordSummaries(records, detailedWarnings = []) {
+export function buildRecordSummaries(records, detailedWarnings = [], origIndices = null) {
   const warningCounts = new Map();
   for (const w of detailedWarnings) {
     warningCounts.set(w.recordIndex, (warningCounts.get(w.recordIndex) || 0) + 1);
@@ -1056,6 +1083,7 @@ export function buildRecordSummaries(records, detailedWarnings = []) {
 
     return {
       index,
+      origIndex: origIndices ? origIndices[index] : index,
       title: title || '(Untitled record)',
       controlNumber: f001,
       isbn,

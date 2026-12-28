@@ -23,11 +23,15 @@ interface MarcAllRecordsViewProps {
   limit: number;
   globalQuery: string;
   isLoading: boolean;
+  error?: string | null;
+  isActive?: boolean;
   editedIndices: Record<number, string>;
   onSearchChange: (nextQuery: string) => void;
   onPageChange: (nextOffset: number, nextLimit?: number) => void;
   onEditRecord: (recordIndex: number) => void;
   onSavePageEdits: (edits: Record<number, string>) => void;
+  onRetry?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 function splitEditedBlocks(rawText: string): string[] {
@@ -57,11 +61,15 @@ export default function MarcAllRecordsView({
   limit,
   globalQuery,
   isLoading,
+  error = null,
+  isActive = true,
   editedIndices,
   onSearchChange,
   onPageChange,
   onEditRecord,
   onSavePageEdits,
+  onRetry,
+  onDirtyChange,
 }: MarcAllRecordsViewProps) {
   const [searchInput, setSearchInput] = useState(globalQuery);
   const [jumpValue, setJumpValue] = useState('');
@@ -72,6 +80,13 @@ export default function MarcAllRecordsView({
   const [bulkEditMode, setBulkEditMode] = useState(false);
   const [bulkDraft, setBulkDraft] = useState('');
   const [bulkError, setBulkError] = useState<string | null>(null);
+
+  useEffect(() => {
+    onDirtyChange?.(bulkEditMode);
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [bulkEditMode, onDirtyChange]);
 
   // Debounce global search query to server (searches ALL 50,000 records, not just current page)
   useEffect(() => {
@@ -106,7 +121,7 @@ export default function MarcAllRecordsView({
     const edits: Record<number, string> = {};
     items.forEach((item, i) => {
       if (blocks[i].trimEnd() !== item.mrk.trimEnd()) {
-        edits[item.index] = blocks[i];
+        edits[item.origIndex ?? item.index] = blocks[i];
       }
     });
     setBulkError(null);
@@ -117,7 +132,7 @@ export default function MarcAllRecordsView({
   }, [bulkDraft, items, onSavePageEdits]);
 
   useEffect(() => {
-    if (!bulkEditMode) return;
+    if (!bulkEditMode || !isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -126,7 +141,7 @@ export default function MarcAllRecordsView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bulkEditMode, handleApplyBulkEdit]);
+  }, [bulkEditMode, handleApplyBulkEdit, isActive]);
 
   const handleJump = () => {
     const num = parseInt(jumpValue, 10);
@@ -341,7 +356,21 @@ export default function MarcAllRecordsView({
             </div>
           )}
 
-          {items.length === 0 && !isLoading ? (
+          {error && !isLoading ? (
+            <div className="p-8 text-center flex flex-col items-center gap-2 text-xs text-rose-700 dark:text-rose-300">
+              <AlertCircle className="h-4 w-4" />
+              <span>{error}</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="px-2.5 py-1 rounded border border-rose-400 dark:border-rose-700 bg-white dark:bg-[#20242B] text-rose-800 dark:text-rose-200 hover:bg-rose-50 cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : items.length === 0 && !isLoading ? (
             <div className="p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
               {globalQuery.trim()
                 ? `No records across the entire file match "${globalQuery.trim()}".`
@@ -349,8 +378,10 @@ export default function MarcAllRecordsView({
             </div>
           ) : (
             items.map((item) => {
-              const isEdited = Boolean(editedIndices[item.index]);
+              const editKey = item.origIndex ?? item.index;
+              const isEdited = Boolean(editedIndices[editKey]);
               const lines = item.mrk.split('\n');
+              const qLower = globalQuery.trim().toLowerCase();
               return (
                 <article key={item.index} className="bg-white dark:bg-[#141619]">
                   <div className="px-3 py-1 bg-[#F4F5F7] dark:bg-[#1B1E24] border-b border-[#E8E8E8] dark:border-[#242933] flex items-center justify-between gap-2 text-[11px]">
@@ -396,11 +427,19 @@ export default function MarcAllRecordsView({
                   </div>
 
                   <div className="px-3 py-2 font-mono text-[12px] leading-[1.55] overflow-x-auto">
-                    {lines.map((line, lineIdx) => (
-                      <div key={lineIdx} className="whitespace-pre-wrap break-words">
-                        {renderMarcLine(line)}
-                      </div>
-                    ))}
+                    {lines.map((line, lineIdx) => {
+                      const isMatch = Boolean(qLower && line.toLowerCase().includes(qLower));
+                      return (
+                        <div
+                          key={lineIdx}
+                          className={`whitespace-pre-wrap break-words ${
+                            isMatch ? 'bg-amber-100/70 dark:bg-amber-900/35 px-1 -mx-1 rounded' : ''
+                          }`}
+                        >
+                          {renderMarcLine(line)}
+                        </div>
+                      );
+                    })}
                   </div>
                 </article>
               );

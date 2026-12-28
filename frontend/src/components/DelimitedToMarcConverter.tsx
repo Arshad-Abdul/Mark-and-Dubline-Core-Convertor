@@ -11,7 +11,7 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
-import { apiUrl, readErrorMessage } from '../api';
+import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
 import { DEFAULT_SERVER_LIMITS, validateFilesAgainstLimits } from '../constants/csvEncoding';
 import {
   createSampleFile,
@@ -69,18 +69,29 @@ export default function DelimitedToMarcConverter({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sessionIdRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const koha942Ref = useRef(kohaItemType942c);
+
+  useEffect(() => {
+    koha942Ref.current = kohaItemType942c;
+  }, [kohaItemType942c]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      previewAbortRef.current?.abort();
     };
   }, []);
 
   const inspectFile = useCallback(
     (next: File | null) => {
       abortRef.current?.abort();
-      if (!next) {
+      previewAbortRef.current?.abort();
+      if (sessionIdRef.current) {
+        deleteUploadSession(sessionIdRef.current);
         sessionIdRef.current = null;
+      }
+      if (!next) {
         setFile(null);
         setMappings([]);
         setPreviewMrk('');
@@ -106,8 +117,8 @@ export default function DelimitedToMarcConverter({
 
       const form = new FormData();
       form.append('file', next);
-      if (kohaItemType942c.trim()) {
-        form.append('kohaItemType942c', kohaItemType942c.trim());
+      if (koha942Ref.current.trim()) {
+        form.append('kohaItemType942c', koha942Ref.current.trim());
       }
 
       fetch(apiUrl('/api/delimited-to-marc/inspect'), {
@@ -135,7 +146,7 @@ export default function DelimitedToMarcConverter({
           if (!controller.signal.aborted) setIsLoading(false);
         });
     },
-    [kohaItemType942c, limits],
+    [limits],
   );
 
   const appendBuildParams = useCallback(
@@ -154,6 +165,9 @@ export default function DelimitedToMarcConverter({
 
   const refreshMarcPreview = useCallback(async () => {
     if (!file) return;
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     setIsPreviewing(true);
     setError(null);
     try {
@@ -162,18 +176,26 @@ export default function DelimitedToMarcConverter({
         if (useSession) form.append('sessionId', useSession);
         else form.append('file', file);
         appendBuildParams(form);
-        return fetch(apiUrl('/api/delimited-to-marc/preview'), { method: 'POST', body: form });
+        return fetch(apiUrl('/api/delimited-to-marc/preview'), {
+          method: 'POST',
+          body: form,
+          signal: controller.signal,
+        });
       };
       let res = await send(sessionIdRef.current);
       if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (controller.signal.aborted) return;
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Preview failed'));
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (data.sessionId) sessionIdRef.current = data.sessionId;
       setPreviewMrk(data.previewMrk || '');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Preview failed.');
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Preview failed.');
+      }
     } finally {
-      setIsPreviewing(false);
+      if (!controller.signal.aborted) setIsPreviewing(false);
     }
   }, [appendBuildParams, file]);
 
@@ -400,7 +422,7 @@ export default function DelimitedToMarcConverter({
       ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center Mapping & Preview Pane */}
-          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-[#141619]">
+          <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
             <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
               <div role="tablist" aria-label="Field mapper views" className="flex items-center gap-0.5 h-full">
                 <button

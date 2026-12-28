@@ -3,6 +3,8 @@ import type { DragEvent } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   BookOpenCheck,
   CheckCircle2,
   ChevronLeft,
@@ -29,6 +31,7 @@ import {
   checkMarcLinks,
   convertBatch,
   convertFile,
+  deleteUploadSession,
   downloadMarcQaReport,
   enrichMarcRecordsApi,
   fetchAllRecordsPage,
@@ -37,6 +40,7 @@ import {
   splitMarcFile,
 } from '../api';
 import {
+  CSV_ENCODING_OPTIONS,
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
   validateFilesAgainstLimits,
@@ -75,11 +79,15 @@ interface Settings {
 interface MarcConverterProps {
   onRecordHistory: (entry: HistoryEntry) => void;
   limits?: ServerLimits;
+  isActive?: boolean;
 }
 
 type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'validation' | 'links';
 type RightPane = 'tools' | 'export';
 type SampleTab = 'mrk' | 'csv' | 'xml';
+
+const VALID_FORMATS = new Set<string>(FORMATS.map((f) => f.id));
+const VALID_ENCODINGS = new Set<string>(CSV_ENCODING_OPTIONS.map((e) => e.id));
 
 function detectFormat(filename: string): MarcFormat | null {
   const parts = filename.split('.');
@@ -93,11 +101,17 @@ function detectFormat(filename: string): MarcFormat | null {
 
 function loadSettings(): Settings {
   try {
+    const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    const outputFormat: MarcFormat = VALID_FORMATS.has(parsed?.outputFormat)
+      ? parsed.outputFormat
+      : 'mrc';
+    const csvEncoding: CsvEncoding = VALID_ENCODINGS.has(parsed?.csvEncoding)
+      ? parsed.csvEncoding
+      : 'utf8-bom';
     return {
-      outputFormat: 'mrc',
-      includeLabels: true,
-      csvEncoding: 'utf8-bom',
-      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'),
+      outputFormat,
+      includeLabels: typeof parsed?.includeLabels === 'boolean' ? parsed.includeLabels : true,
+      csvEncoding,
     };
   } catch {
     return { outputFormat: 'mrc', includeLabels: true, csvEncoding: 'utf8-bom' };
@@ -112,6 +126,7 @@ function pickAlternateFormat(inputFormat: MarcFormat): MarcFormat {
 export default function MarcConverter({
   onRecordHistory,
   limits = DEFAULT_SERVER_LIMITS,
+  isActive = true,
 }: MarcConverterProps) {
   const [files, setFiles] = useState<File[]>([]);
   const [activeFileIndex, setActiveFileIndex] = useState(0);
@@ -147,15 +162,17 @@ export default function MarcConverter({
   const [batchMode, setBatchMode] = useState<'individual' | 'join'>('individual');
   const [joinDedupBy, setJoinDedupBy] = useState<'none' | '001' | '020' | '245'>('none');
 
-  // All Records (.mrk) continuous view state (with Global Search)
+  // All Records (.mrk) continuous view state (with Global Search & Error Recovery)
   const [allRecordsState, setAllRecordsState] = useState<{
     key: string;
     items: AllRecordItem[];
     matchedRecords: number;
-  }>({ key: '', items: [], matchedRecords: 0 });
+    error: string | null;
+  }>({ key: '', items: [], matchedRecords: 0, error: null });
   const [allRecordsOffset, setAllRecordsOffset] = useState(0);
   const [allRecordsLimit, setAllRecordsLimit] = useState(100);
   const [allRecordsQuery, setAllRecordsQuery] = useState('');
+  const [allRecordsRetryTick, setAllRecordsRetryTick] = useState(0);
 
   // QA Report, Live 856$u Link Audit & ISBN/DOI Metadata Enrichment
   const [isExportingQa, setIsExportingQa] = useState(false);
@@ -174,9 +191,12 @@ export default function MarcConverter({
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const linkAbortRef = useRef<AbortController | null>(null);
+  const enrichAbortRef = useRef<AbortController | null>(null);
   const sessionByFileRef = useRef<Record<string, string>>({});
   const knownTagsRef = useRef<Set<string>>(new Set());
   const breakerDirtyRef = useRef(false);
+  const allRecordsDirtyRef = useRef(false);
 
   const safeFileIndex = files.length > 0 ? Math.min(activeFileIndex, files.length - 1) : 0;
   const activeFile = files[safeFileIndex] || null;
@@ -193,7 +213,19 @@ export default function MarcConverter({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      linkAbortRef.current?.abort();
+      enrichAbortRef.current?.abort();
     };
+  }, []);
+
+  const confirmDiscardUnsaved = useCallback((actionDesc: string): boolean => {
+    if (!breakerDirtyRef.current && !allRecordsDirtyRef.current) return true;
+    const ok = window.confirm(`You have unsaved edits. Discard them and ${actionDesc}?`);
+    if (ok) {
+      breakerDirtyRef.current = false;
+      allRecordsDirtyRef.current = false;
+    }
+    return ok;
   }, []);
 
   const inputFormat = useMemo(
@@ -230,6 +262,7 @@ export default function MarcConverter({
       allRecordsOffset,
       allRecordsLimit,
       allRecordsQuery,
+      allRecordsRetryTick,
       operations.filter((o) => o.enabled !== false),
       recordEdits,
     ]);
@@ -239,6 +272,7 @@ export default function MarcConverter({
     allRecordsLimit,
     allRecordsOffset,
     allRecordsQuery,
+    allRecordsRetryTick,
     centerView,
     operations,
     recordEdits,
@@ -266,10 +300,17 @@ export default function MarcConverter({
           key: allRecordsKey,
           items: res.items,
           matchedRecords: res.matchedRecords ?? res.totalRecords,
+          error: null,
         });
       })
-      .catch(() => {
-        // Ignore abort
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setAllRecordsState({
+          key: allRecordsKey,
+          items: [],
+          matchedRecords: 0,
+          error: err instanceof Error ? err.message : 'Unable to load MARC records.',
+        });
       });
 
     return () => {
@@ -288,10 +329,24 @@ export default function MarcConverter({
 
   const allRecordsLoading = Boolean(allRecordsKey) && allRecordsState.key !== allRecordsKey;
   const allRecordsItems = allRecordsKey ? allRecordsState.items : [];
+  const allRecordsError = allRecordsState.key === allRecordsKey ? allRecordsState.error : null;
   const allRecordsMatched =
     allRecordsState.key === allRecordsKey
       ? allRecordsState.matchedRecords
       : preview?.recordCount ?? 0;
+
+  // Warn before accidental browser tab close/refresh when unsaved edits or queued rules exist
+  useEffect(() => {
+    const enabledCount = operations.filter((o) => o.enabled !== false).length;
+    const hasWork = totalManualEditsCount > 0 || enabledCount > 0;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasWork || breakerDirtyRef.current || allRecordsDirtyRef.current) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [operations, totalManualEditsCount]);
 
   const runPreview = useCallback(
     (
@@ -301,6 +356,7 @@ export default function MarcConverter({
       targetEdits: Record<number, string>,
       resetTags: boolean,
       targetKohaMode: boolean,
+      skipSummaries = false,
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -323,13 +379,17 @@ export default function MarcConverter({
         operations: targetOps.filter((o) => o.enabled !== false),
         recordEdits: targetEdits,
         kohaMode: targetKohaMode,
+        skipSummaries,
         sessionId: resetTags ? null : sessionByFileRef.current[fileKey] || null,
         signal: controller.signal,
       })
         .then((result) => {
           if (controller.signal.aborted) return;
           if (result.sessionId) sessionByFileRef.current[fileKey] = result.sessionId;
-          setPreview(result);
+          setPreview((prev) => ({
+            ...result,
+            summaries: result.summaries ?? prev?.summaries,
+          }));
           setActiveIndex(result.activeRecordIndex ?? 0);
 
           const nextTagSet = new Set(result.tags.map((t) => t.tag));
@@ -363,6 +423,9 @@ export default function MarcConverter({
 
   const syncFiles = useCallback(
     (nextFiles: File[], preserveOps = false) => {
+      if (nextFiles.length === 0 && !confirmDiscardUnsaved('close the workspace')) {
+        return;
+      }
       if (nextFiles.length > 0) {
         const limitErr = validateFilesAgainstLimits(nextFiles, limits);
         if (limitErr) {
@@ -370,7 +433,17 @@ export default function MarcConverter({
           return;
         }
       }
+      // Clean up server temp cache for removed/closed files immediately
+      const remainingKeys = new Set(nextFiles.map((f) => `${f.name}-${f.size}`));
+      for (const [k, sid] of Object.entries(sessionByFileRef.current)) {
+        if (!remainingKeys.has(k) || !preserveOps) {
+          deleteUploadSession(sid);
+          delete sessionByFileRef.current[k];
+        }
+      }
+
       breakerDirtyRef.current = false;
+      allRecordsDirtyRef.current = false;
       setFiles(nextFiles);
       setActiveFileIndex(0);
       setError(null);
@@ -382,7 +455,7 @@ export default function MarcConverter({
       setTagFilterCode('');
       setVisibleListCount(120);
       setActiveIndex(0);
-      setAllRecordsState({ key: '', items: [], matchedRecords: 0 });
+      setAllRecordsState({ key: '', items: [], matchedRecords: 0, error: null });
       setAllRecordsOffset(0);
       setAllRecordsQuery('');
 
@@ -428,7 +501,7 @@ export default function MarcConverter({
         runPreview(null, 0, [], {}, true, kohaMode);
       }
     },
-    [kohaMode, limits, operations, perFileEdits, runPreview],
+    [confirmDiscardUnsaved, kohaMode, limits, operations, perFileEdits, runPreview],
   );
 
   const handleAddFiles = useCallback(
@@ -438,11 +511,12 @@ export default function MarcConverter({
         return;
       }
       const merged = [...files, ...incoming];
-      const seen = new Set<string>();
+      // Deduplicate by filename (case-insensitive) so perFileEdits never collide across same-named files
+      const seenNames = new Set<string>();
       const unique = merged.filter((f) => {
-        const key = `${f.name}-${f.size}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
+        const key = f.name.toLowerCase();
+        if (seenNames.has(key)) return false;
+        seenNames.add(key);
         return true;
       });
       syncFiles(unique, files.length > 0);
@@ -450,13 +524,20 @@ export default function MarcConverter({
     [files, syncFiles],
   );
 
+  const handleMoveBatchFile = (fileIdx: number, direction: -1 | 1) => {
+    const target = fileIdx + direction;
+    if (target < 0 || target >= files.length) return;
+    const next = [...files];
+    const [moved] = next.splice(fileIdx, 1);
+    next.splice(target, 0, moved);
+    setFiles(next);
+    if (safeFileIndex === fileIdx) setActiveFileIndex(target);
+    else if (safeFileIndex === target) setActiveFileIndex(fileIdx);
+  };
+
   const handleSelectBatchFile = (fileIdx: number) => {
     if (fileIdx === safeFileIndex || !files[fileIdx]) return;
-    if (breakerDirtyRef.current) {
-      const ok = window.confirm('Discard unsaved edits on the current record and switch files?');
-      if (!ok) return;
-      breakerDirtyRef.current = false;
-    }
+    if (!confirmDiscardUnsaved('switch files')) return;
     setActiveFileIndex(fileIdx);
     setActiveIndex(0);
     setLinkAudit(null);
@@ -470,27 +551,22 @@ export default function MarcConverter({
   const handleSelectRecord = useCallback(
     (idx: number) => {
       if (idx === activeIndex) return;
-      if (breakerDirtyRef.current) {
-        const ok = window.confirm(
-          'You have unsaved edits on this record. Discard them and switch records?',
-        );
-        if (!ok) return;
-        breakerDirtyRef.current = false;
-      }
+      if (!confirmDiscardUnsaved('switch records')) return;
       setActiveIndex(idx);
       if (preview?.recordsWindow && preview.recordsWindow[idx] !== undefined) {
         return;
       }
       if (activeFile) {
-        runPreview(activeFile, idx, operations, recordEdits, false, kohaMode);
+        // Only fetching a new record window — skip resending all 50,000 summaries
+        runPreview(activeFile, idx, operations, recordEdits, false, kohaMode, true);
       }
     },
-    [activeFile, activeIndex, kohaMode, operations, preview, recordEdits, runPreview],
+    [activeFile, activeIndex, confirmDiscardUnsaved, kohaMode, operations, preview, recordEdits, runPreview],
   );
 
-  // Power-user keyboard shortcuts: Alt+ArrowDown / Alt+ArrowUp to step records
+  // Power-user keyboard shortcuts: Alt+ArrowDown / Alt+ArrowUp (only while MARC tab is active!)
   useEffect(() => {
-    if (!activeFile || !preview || preview.recordCount <= 1) return;
+    if (!isActive || !activeFile || !preview || preview.recordCount <= 1) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey) return;
       if (e.key === 'ArrowDown') {
@@ -503,9 +579,10 @@ export default function MarcConverter({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeFile, activeIndex, handleSelectRecord, preview]);
+  }, [activeFile, activeIndex, handleSelectRecord, isActive, preview]);
 
   const commitOperations = (nextOps: MarcOperation[]) => {
+    if (!confirmDiscardUnsaved('update batch rules')) return;
     setUndoStack((prev) => [...prev.slice(-24), operations]);
     setRedoStack([]);
     setOperations(nextOps);
@@ -579,18 +656,27 @@ export default function MarcConverter({
     runPreview(activeFile, focusIdx, operations, nextFileEdits, false, kohaMode);
   };
 
+  const getOrigIndexForVisible = (visIdx: number): number =>
+    preview?.summaries?.[visIdx]?.origIndex ??
+    (visIdx === activeIndex && preview?.activeRecordOrigIndex !== undefined
+      ? preview.activeRecordOrigIndex
+      : visIdx);
+
   const handleSaveRecordEdit = (idx: number, nextMrk: string) => {
-    updateActiveFileEdits({ ...recordEdits, [idx]: nextMrk }, idx);
+    const origKey = getOrigIndexForVisible(idx);
+    updateActiveFileEdits({ ...recordEdits, [origKey]: nextMrk }, idx);
   };
 
   const handleSavePageEdits = (editsMap: Record<number, string>) => {
+    allRecordsDirtyRef.current = false;
     updateActiveFileEdits({ ...recordEdits, ...editsMap }, activeIndex);
     setSuccess(`Applied inline edits to ${Object.keys(editsMap).length} record(s).`);
   };
 
   const handleRevertRecordEdit = (idx: number) => {
+    const origKey = getOrigIndexForVisible(idx);
     const nextEdits = { ...recordEdits };
-    delete nextEdits[idx];
+    delete nextEdits[origKey];
     updateActiveFileEdits(nextEdits, idx);
   };
 
@@ -782,6 +868,9 @@ export default function MarcConverter({
 
   const handleRunLinkAudit = async () => {
     if (!activeFile) return;
+    linkAbortRef.current?.abort();
+    const controller = new AbortController();
+    linkAbortRef.current = controller;
     setIsCheckingLinks(true);
     setError(null);
     try {
@@ -790,17 +879,28 @@ export default function MarcConverter({
         buildExportOptions(true),
         sessionByFileRef.current[activeFileKey] || null,
         50,
+        controller.signal,
       );
-      setLinkAudit(result);
+      if (!controller.signal.aborted) setLinkAudit(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Link audit failed.');
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Link audit failed.');
+      }
     } finally {
-      setIsCheckingLinks(false);
+      if (!controller.signal.aborted) setIsCheckingLinks(false);
     }
+  };
+
+  const handleCancelLinkAudit = () => {
+    linkAbortRef.current?.abort();
+    setIsCheckingLinks(false);
   };
 
   const handleEnrichRecords = async (indices: number[]) => {
     if (!activeFile || indices.length === 0) return;
+    enrichAbortRef.current?.abort();
+    const controller = new AbortController();
+    enrichAbortRef.current = controller;
     setIsEnriching(true);
     setError(null);
     setSuccess(null);
@@ -810,7 +910,9 @@ export default function MarcConverter({
         indices,
         buildExportOptions(true),
         sessionByFileRef.current[activeFileKey] || null,
+        controller.signal,
       );
+      if (controller.signal.aborted) return;
       if (res.enrichedCount > 0) {
         updateActiveFileEdits({ ...recordEdits, ...res.edits }, activeIndex);
         setSuccess(
@@ -821,13 +923,22 @@ export default function MarcConverter({
         setSuccess(`Checked ${res.checked} record(s): ${firstNote}`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Metadata enrichment failed.');
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Metadata enrichment failed.');
+      }
     } finally {
-      setIsEnriching(false);
+      if (!controller.signal.aborted) setIsEnriching(false);
     }
   };
 
+  const handleCancelEnrich = () => {
+    enrichAbortRef.current?.abort();
+    setIsEnriching(false);
+  };
+
   const handleSelectCenterView = (viewKey: CenterView) => {
+    if (viewKey === centerView) return;
+    if (!confirmDiscardUnsaved('switch views')) return;
     setCenterView(viewKey);
   };
 
@@ -1132,14 +1243,36 @@ export default function MarcConverter({
                             )}
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => syncFiles(files.filter((_, i) => i !== idx), true)}
-                          aria-label={`Remove ${f.name}`}
-                          className="text-zinc-400 hover:text-rose-600 cursor-pointer p-0.5 shrink-0"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveBatchFile(idx, -1)}
+                            aria-label={`Move ${f.name} up`}
+                            title="Move up (controls merge order)"
+                            className="text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-25 cursor-pointer p-0.5"
+                          >
+                            <ArrowUp className="h-2.5 w-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === files.length - 1}
+                            onClick={() => handleMoveBatchFile(idx, 1)}
+                            aria-label={`Move ${f.name} down`}
+                            title="Move down (controls merge order)"
+                            className="text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-25 cursor-pointer p-0.5"
+                          >
+                            <ArrowDown className="h-2.5 w-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => syncFiles(files.filter((_, i) => i !== idx), true)}
+                            aria-label={`Remove ${f.name}`}
+                            className="text-zinc-400 hover:text-rose-600 cursor-pointer p-0.5"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
                       </li>
                     );
                   })}
@@ -1264,7 +1397,7 @@ export default function MarcConverter({
             <div className="flex-1 overflow-y-auto divide-y divide-[#E8E8E8] dark:divide-[#22272F]">
               {filteredSummaries.slice(0, visibleListCount).map((item) => {
                 const isSelected = item.index === activeIndex;
-                const isEdited = Boolean(recordEdits[item.index]);
+                const isEdited = Boolean(recordEdits[item.origIndex ?? item.index]);
                 return (
                   <button
                     key={item.index}
@@ -1324,7 +1457,7 @@ export default function MarcConverter({
           </aside>
 
           {/* CENTER PANE: View Toolbar + 7 Views */}
-          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-[#141619]">
+          <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
             <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
               <div role="tablist" aria-label="MARC workspace views" className="flex items-center gap-0.5 h-full">
                 {(
@@ -1467,7 +1600,8 @@ export default function MarcConverter({
                       key={`${activeFileKey}-${activeIndex}-${activeMrk}`}
                       recordIndex={activeIndex}
                       mrkText={activeMrk}
-                      isManuallyEdited={Boolean(recordEdits[activeIndex])}
+                      isManuallyEdited={Boolean(recordEdits[getOrigIndexForVisible(activeIndex)])}
+                      isActive={isActive}
                       onSaveEdit={handleSaveRecordEdit}
                       onRevertEdit={handleRevertRecordEdit}
                       onDirtyChange={(dirty) => {
@@ -1488,6 +1622,8 @@ export default function MarcConverter({
                       limit={allRecordsLimit}
                       globalQuery={allRecordsQuery}
                       isLoading={allRecordsLoading}
+                      error={allRecordsError}
+                      isActive={isActive}
                       editedIndices={recordEdits}
                       onSearchChange={handleAllRecordsSearch}
                       onPageChange={handleAllRecordsPageChange}
@@ -1496,6 +1632,10 @@ export default function MarcConverter({
                         setCenterView('breaker');
                       }}
                       onSavePageEdits={handleSavePageEdits}
+                      onRetry={() => setAllRecordsRetryTick((t) => t + 1)}
+                      onDirtyChange={(dirty) => {
+                        allRecordsDirtyRef.current = dirty;
+                      }}
                     />
                   )}
 
@@ -1683,6 +1823,15 @@ export default function MarcConverter({
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {isEnriching && (
+                            <button
+                              type="button"
+                              onClick={handleCancelEnrich}
+                              className="px-2 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isEnriching}
@@ -1716,6 +1865,13 @@ export default function MarcConverter({
                           </button>
                         </div>
                       </div>
+
+                      {preview.truncatedWarnings && (
+                        <div className="px-4 py-1.5 border-b border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 shrink-0">
+                          Showing first 200 of {preview.warningsCount.toLocaleString()} warnings. Click{' '}
+                          <strong>Download QA Report (.xlsx)</strong> to inspect the complete list.
+                        </div>
+                      )}
 
                       <div className="flex-1 overflow-auto">
                         {(preview.detailedWarnings || []).length === 0 ? (
@@ -1805,6 +1961,15 @@ export default function MarcConverter({
                               />
                               <span>Broken only</span>
                             </label>
+                          )}
+                          {isCheckingLinks && (
+                            <button
+                              type="button"
+                              onClick={handleCancelLinkAudit}
+                              className="px-2 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
                           )}
                           <button
                             type="button"

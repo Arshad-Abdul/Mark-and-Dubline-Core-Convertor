@@ -2,6 +2,7 @@ import express from 'express';
 import { promises as fs } from 'fs';
 import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
+import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
 import {
   assertRecordLimit,
   createUpload,
@@ -14,22 +15,48 @@ const upload = createUpload({ maxFiles: 1 });
 
 const ALLOWED_EXTS = new Set(['csv', 'tsv', 'txt', 'xlsx', 'xls']);
 
-router.post('/preview', upload.single('file'), async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-
+async function resolveScopusInput(req, storeNewSession = false) {
+  if (req.file) {
     const ext = getFileExtension(req.file.originalname);
     if (!ALLOWED_EXTS.has(ext)) {
-      return res.status(400).json({
-        error: 'Please upload a Scopus export file (.csv, .tsv, .txt, .xlsx, or .xls).',
-      });
+      const err = new Error('Please upload a Scopus export file (.csv, .tsv, .txt, .xlsx, or .xls).');
+      err.status = 400;
+      throw err;
     }
+    const fileBuffer = await fs.readFile(req.file.path);
+    const sessionId = storeNewSession
+      ? await storeSessionBuffer(fileBuffer, {
+          originalname: req.file.originalname,
+          inputFormat: ext,
+        })
+      : '';
+    return { fileBuffer, originalname: req.file.originalname, sessionId };
+  }
+  if (req.body.sessionId) {
+    const cached = await getSessionBuffer(req.body.sessionId);
+    if (!cached) {
+      const err = new Error('Upload session expired. Re-uploading file…');
+      err.status = 410;
+      throw err;
+    }
+    return {
+      fileBuffer: cached.buffer,
+      originalname: cached.originalname,
+      sessionId: String(req.body.sessionId).trim(),
+    };
+  }
+  const err = new Error('No file uploaded.');
+  err.status = 400;
+  throw err;
+}
 
+router.post('/preview', upload.single('file'), async (req, res) => {
+  try {
+    const { fileBuffer, originalname, sessionId } = await resolveScopusInput(req, true);
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
 
-    const fileBuffer = await fs.readFile(req.file.path);
     const {
       header,
       rows,
@@ -37,9 +64,10 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       originalRecordCount,
       duplicateCount,
       duplicates,
+      truncatedAuthorCount,
       detectedColumns,
     } = await scopusCsvToDublinCoreCsv(fileBuffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       maxAuthors,
       collectionHandle,
       deduplicate,
@@ -48,10 +76,12 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     assertRecordLimit(originalRecordCount);
 
     res.json({
+      sessionId,
       recordCount,
       originalRecordCount,
       duplicateCount,
       duplicates,
+      truncatedAuthorCount,
       detectedColumns,
       header,
       rows,
@@ -70,28 +100,20 @@ router.post('/preview', upload.single('file'), async (req, res) => {
 
 router.post('/', upload.single('file'), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-
-    const ext = getFileExtension(req.file.originalname);
-    if (!ALLOWED_EXTS.has(ext)) {
-      return res.status(400).json({
-        error: 'Please upload a Scopus export file (.csv, .tsv, .txt, .xlsx, or .xls).',
-      });
-    }
-
+    const { fileBuffer, originalname } = await resolveScopusInput(req, false);
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
     const deduplicate = req.body.deduplicate === 'true';
-    const fileBuffer = await fs.readFile(req.file.path);
+
     const { csv, recordCount, originalRecordCount } = await scopusCsvToDublinCoreCsv(fileBuffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       maxAuthors,
       collectionHandle,
       deduplicate,
     });
     assertRecordLimit(originalRecordCount);
-    const baseName = req.file.originalname.replace(/\.[^.]+$/, '') || 'scopus';
+    const baseName = originalname.replace(/\.[^.]+$/, '') || 'scopus';
 
     setDownloadHeaders(res, `${baseName}_dublin_core.csv`, getCsvContentType(csvEncoding));
     res.setHeader('X-Record-Count', String(recordCount));

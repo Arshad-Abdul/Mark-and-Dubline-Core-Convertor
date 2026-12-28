@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { AppMode, HistoryEntry } from '../types';
 import { ArrowRight, Clock, Trash2, X } from 'lucide-react';
 
@@ -19,8 +19,11 @@ const TOOL_LABELS: Record<AppMode, string> = {
 };
 
 export default function History({ open, entries, onClose, onClear }: Props) {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    closeBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -34,6 +37,7 @@ export default function History({ open, entries, onClose, onClear }: Props) {
     <div className="fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/50" onClick={onClose}>
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Recent conversions"
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md h-full bg-white dark:bg-[#181B20] border-l border-[#DCDCDC] dark:border-[#2B3038] flex flex-col"
@@ -54,6 +58,7 @@ export default function History({ open, entries, onClose, onClear }: Props) {
               </button>
             )}
             <button
+              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               aria-label="Close history"

@@ -1,3 +1,5 @@
+import { isControlTag } from './fieldFormat.js';
+
 const FIELD_TERMINATOR = 0x1e;
 const RECORD_TERMINATOR = 0x1d;
 const SUBFIELD_DELIMITER = '\x1f';
@@ -7,20 +9,22 @@ const RECORD_TERMINATOR_CHAR = '\x1d';
 
 const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
-function decodeBytes(buf, preferUtf8) {
-  if (preferUtf8) {
-    try {
-      return utf8FatalDecoder.decode(buf);
-    } catch {
-      return buf.toString('latin1');
-    }
-  }
-  // Many real-world exports contain valid UTF-8 even when leader[9] was left blank.
+function decodeBytes(buf) {
+  // Prefer strict UTF-8 (handles modern UTF-8 exports even when leader[9] was left blank),
+  // falling back cleanly to Latin-1 for legacy single-byte records.
   try {
     return utf8FatalDecoder.decode(buf);
   } catch {
     return buf.toString('latin1');
   }
+}
+
+function sanitizeAsciiLeader(raw) {
+  return String(raw || '')
+    .replace(/\\/g, ' ')
+    .replace(/[^\x20-\x7e]/g, ' ')
+    .padEnd(24, ' ')
+    .slice(0, 24);
 }
 
 // Parses a buffer containing one or more ISO 2709 MARC21 records (.mrc) into
@@ -39,11 +43,31 @@ export function parseMarcBinary(buffer) {
 
     const recordLengthStr = buf.subarray(offset, offset + 5).toString('ascii');
     const recordLength = parseInt(recordLengthStr, 10);
-    if (!recordLength || recordLength < 25 || offset + recordLength > buf.length) break;
+    const lengthValid =
+      !Number.isNaN(recordLength) &&
+      recordLength >= 25 &&
+      offset + recordLength <= buf.length &&
+      buf[offset + recordLength - 1] === RECORD_TERMINATOR;
 
-    const recordBuf = buf.subarray(offset, offset + recordLength);
-    records.push(parseOneRecord(recordBuf));
-    offset += recordLength;
+    if (lengthValid) {
+      const recordBuf = buf.subarray(offset, offset + recordLength);
+      records.push(parseOneRecord(recordBuf));
+      offset += recordLength;
+      continue;
+    }
+
+    // Resilient recovery: scan forward to the next 0x1D record terminator instead of
+    // silently dropping the rest of the file when one record has a mismatched length prefix.
+    const nextTerminator = buf.indexOf(RECORD_TERMINATOR, offset);
+    if (nextTerminator === -1) break;
+    const recoveredLen = nextTerminator - offset + 1;
+    if (recoveredLen >= 25) {
+      const recovered = parseOneRecord(buf.subarray(offset, nextTerminator + 1));
+      if (recovered.fields.length > 0) {
+        records.push(recovered);
+      }
+    }
+    offset = nextTerminator + 1;
   }
 
   return records;
@@ -51,7 +75,6 @@ export function parseMarcBinary(buffer) {
 
 function parseOneRecord(recordBuf) {
   const leader = recordBuf.subarray(0, 24).toString('ascii');
-  const preferUtf8 = leader[9] === 'a';
   const baseAddress = parseInt(leader.slice(12, 17), 10);
 
   if (Number.isNaN(baseAddress) || baseAddress < 25 || baseAddress > recordBuf.length) {
@@ -77,9 +100,11 @@ function parseOneRecord(recordBuf) {
       end -= 1;
     }
 
-    const fieldData = decodeBytes(dataBuf.subarray(start, end), preferUtf8);
+    const fieldData = decodeBytes(dataBuf.subarray(start, end));
 
-    if (fieldData.includes(SUBFIELD_DELIMITER)) {
+    if (isControlTag(tag)) {
+      fields.push({ tag, value: fieldData });
+    } else if (fieldData.includes(SUBFIELD_DELIMITER)) {
       const ind1 = fieldData[0] ?? ' ';
       const ind2 = fieldData[1] ?? ' ';
       const subfields = fieldData
@@ -89,7 +114,15 @@ function parseOneRecord(recordBuf) {
         .map((part) => ({ code: part[0], value: part.slice(1) }));
       fields.push({ tag, ind1, ind2, subfields });
     } else {
-      fields.push({ tag, value: fieldData });
+      const ind1 = fieldData[0] ?? ' ';
+      const ind2 = fieldData[1] ?? ' ';
+      const body = fieldData.slice(2);
+      fields.push({
+        tag,
+        ind1,
+        ind2,
+        subfields: body ? [{ code: 'a', value: body }] : [],
+      });
     }
   }
 
@@ -164,7 +197,7 @@ function writeOneRecord(record, index) {
     throw err;
   }
 
-  const leaderTemplate = (record.leader || ' '.repeat(24)).padEnd(24, ' ').slice(0, 24);
+  const leaderTemplate = sanitizeAsciiLeader(record.leader);
   const encodingByte = hasNonAscii ? 'a' : leaderTemplate[9];
   const leader =
     String(totalLength).padStart(5, '0') +

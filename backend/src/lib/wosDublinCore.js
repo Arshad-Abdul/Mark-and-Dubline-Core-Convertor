@@ -37,15 +37,18 @@ function buildAuthors(get, maxAuthors) {
   // Editors: "Book Editors", "Editors", "ED"
   const editorRaw = get('Book Editors', 'Editors', 'ED');
 
-  if (!raw && !editorRaw) return '';
+  if (!raw && !editorRaw) return { value: '', truncated: false };
 
   if (!raw && editorRaw) {
-    return editorRaw
-      .split(';')
-      .map((e) => e.trim())
-      .filter(Boolean)
-      .map((e) => `${e} (Ed.)`)
-      .join('||');
+    return {
+      value: editorRaw
+        .split(';')
+        .map((e) => e.trim())
+        .filter(Boolean)
+        .map((e) => `${e} (Ed.)`)
+        .join('||'),
+      truncated: false,
+    };
   }
 
   const all = raw
@@ -53,8 +56,9 @@ function buildAuthors(get, maxAuthors) {
     .map((name) => name.trim().replace(/\s*\(\d+\)\s*$/, '').trim())
     .filter(Boolean);
 
-  const list = maxAuthors > 0 && all.length > maxAuthors ? all.slice(0, maxAuthors) : all;
-  return list.join('||');
+  const truncated = maxAuthors > 0 && all.length > maxAuthors;
+  const list = truncated ? all.slice(0, maxAuthors) : all;
+  return { value: list.join('||'), truncated };
 }
 
 function buildSubject(get) {
@@ -127,10 +131,11 @@ function buildIssns(get) {
 function mapRowToDC(row, { maxAuthors = 0, wosIdField = 'dc.identifier.wos' } = {}) {
   const get = buildLookup(row);
   const wosId = get('UT (Unique WOS ID)', 'Accession Number', 'UT');
+  const authors = buildAuthors(get, maxAuthors);
 
   const mapped = {
     'dc.title': get('Article Title', 'Title', 'TI', 'Document Title'),
-    'dc.contributor.author': buildAuthors(get, maxAuthors),
+    'dc.contributor.author': authors.value,
     'dc.subject': buildSubject(get),
     'dc.description.abstract': buildDescription(get),
     'dc.publisher': get('Publisher', 'PU'),
@@ -145,7 +150,7 @@ function mapRowToDC(row, { maxAuthors = 0, wosIdField = 'dc.identifier.wos' } = 
   };
 
   mapped[wosIdField] = wosId;
-  return mapped;
+  return { mapped, truncatedAuthor: authors.truncated };
 }
 
 /**
@@ -176,7 +181,12 @@ export async function wosToDublinCoreCsv(
   const dcElements = DEFAULT_DC_ELEMENTS.map((el) => (el === 'dc.identifier.wos' ? safeIdField : el));
   const HEADER = ['id', 'collection', ...dcElements];
   const detectedColumns = Object.keys(records[0] || {});
-  const allMapped = records.map((row) => mapRowToDC(row, { maxAuthors, wosIdField: safeIdField }));
+  let truncatedAuthorCount = 0;
+  const allMapped = records.map((row) => {
+    const res = mapRowToDC(row, { maxAuthors, wosIdField: safeIdField });
+    if (res.truncatedAuthor) truncatedAuthorCount += 1;
+    return res.mapped;
+  });
   const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped, {
     idKey: safeIdField,
     idLabel: 'WoS UT',
@@ -200,6 +210,7 @@ export async function wosToDublinCoreCsv(
       originalRecordCount: records.length,
       duplicateCount: duplicates.length,
       duplicates: duplicates.slice(0, 100),
+      truncatedAuthorCount,
       detectedColumns,
     };
   }
@@ -214,6 +225,7 @@ export async function wosToDublinCoreCsv(
     originalRecordCount: records.length,
     duplicateCount: duplicates.length,
     duplicates: duplicates.slice(0, 100),
+    truncatedAuthorCount,
     detectedColumns,
   };
 }

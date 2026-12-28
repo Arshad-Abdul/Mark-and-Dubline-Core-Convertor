@@ -4,6 +4,7 @@ import { citationsToDublinCore, citationsToMarcRecords } from '../lib/citationPa
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
 import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { writeOutput } from '../lib/convert.js';
+import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
 import { createUpload, getFileExtension, setDownloadHeaders } from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES } from './convert.js';
 
@@ -12,33 +13,63 @@ const upload = createUpload({ maxFiles: 1 });
 const ALLOWED_EXTS = new Set(['bib', 'bibtex', 'ris', 'txt']);
 const ALLOWED_TARGETS = new Set(['dspace-csv', 'mrc', 'mrk', 'marcxml']);
 
-router.post('/preview', upload.single('file'), async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
+async function resolveCitationInput(req, storeNewSession = false) {
+  if (req.file) {
     const ext = getFileExtension(req.file.originalname);
     if (!ALLOWED_EXTS.has(ext)) {
-      return res.status(400).json({ error: 'Please upload a BibTeX (.bib) or RIS (.ris, .txt) file.' });
+      const err = new Error('Please upload a BibTeX (.bib) or RIS (.ris, .txt) file.');
+      err.status = 400;
+      throw err;
     }
+    const buffer = await fs.readFile(req.file.path);
+    const sessionId = storeNewSession
+      ? await storeSessionBuffer(buffer, {
+          originalname: req.file.originalname,
+          inputFormat: ext,
+        })
+      : '';
+    return { buffer, originalname: req.file.originalname, sessionId };
+  }
+  if (req.body.sessionId) {
+    const cached = await getSessionBuffer(req.body.sessionId);
+    if (!cached) {
+      const err = new Error('Upload session expired. Re-uploading file…');
+      err.status = 410;
+      throw err;
+    }
+    return {
+      buffer: cached.buffer,
+      originalname: cached.originalname,
+      sessionId: String(req.body.sessionId).trim(),
+    };
+  }
+  const err = new Error('No file uploaded.');
+  err.status = 400;
+  throw err;
+}
 
+router.post('/preview', upload.single('file'), async (req, res) => {
+  try {
+    const { buffer, originalname, sessionId } = await resolveCitationInput(req, true);
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
 
-    const buffer = await fs.readFile(req.file.path);
     const dc = citationsToDublinCore(buffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       collectionHandle,
       maxAuthors,
       deduplicate,
       previewLimit: 10,
     });
     const marc = citationsToMarcRecords(buffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       deduplicate,
       previewLimit: 5,
     });
 
     res.json({
+      sessionId,
       detectedFormat: dc.detectedFormat,
       recordCount: dc.recordCount,
       originalRecordCount: dc.originalRecordCount,
@@ -60,27 +91,21 @@ router.post('/preview', upload.single('file'), async (req, res) => {
 
 router.post('/convert', upload.single('file'), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-    const ext = getFileExtension(req.file.originalname);
-    if (!ALLOWED_EXTS.has(ext)) {
-      return res.status(400).json({ error: 'Please upload a BibTeX (.bib) or RIS (.ris, .txt) file.' });
-    }
-
     const target = String(req.body.target || 'dspace-csv').toLowerCase();
     if (!ALLOWED_TARGETS.has(target)) {
       return res.status(400).json({ error: `Unsupported output target: ${target}` });
     }
 
+    const { buffer, originalname } = await resolveCitationInput(req, false);
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
-    const baseName = req.file.originalname.replace(/\.[^.]+$/, '') || 'citations';
-    const buffer = await fs.readFile(req.file.path);
+    const baseName = originalname.replace(/\.[^.]+$/, '') || 'citations';
 
     if (target === 'dspace-csv') {
       const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
       const dc = citationsToDublinCore(buffer, {
-        filename: req.file.originalname,
+        filename: originalname,
         collectionHandle,
         maxAuthors,
         deduplicate,
@@ -91,7 +116,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     }
 
     const marc = citationsToMarcRecords(buffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       deduplicate,
     });
     const output = await writeOutput(marc.records, target, {});

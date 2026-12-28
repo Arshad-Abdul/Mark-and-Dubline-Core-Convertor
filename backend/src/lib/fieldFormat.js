@@ -1,4 +1,5 @@
 const CONTROL_TAGS = new Set(['LDR', '001', '002', '003', '004', '005', '006', '007', '008', '009']);
+const FIXED_BLANK_TAGS = new Set(['LDR', '006', '007', '008']);
 
 export function isControlTag(tag) {
   return CONTROL_TAGS.has(tag);
@@ -24,11 +25,12 @@ function unescapeMnemonic(val) {
 }
 
 // Parses the portion of a field that follows the tag back into a field object.
-// Handles MarcEdit `{dollar}` escapes and literal currency `$` immediately after a
-// subfield code (e.g. `$c$49.99`) without splitting into bogus subfields.
+// Converts MarcEdit `\` blank placeholders in fixed fields (006/007/008) to spaces,
+// handles `{dollar}` escapes, and handles literal currency `$` (e.g. `$c$49.99`).
 export function parseFieldContent(tag, content) {
   if (isControlTag(tag)) {
-    return { tag, value: content };
+    const normalized = FIXED_BLANK_TAGS.has(tag) ? String(content ?? '').replace(/\\/g, ' ') : content;
+    return { tag, value: normalized };
   }
   const rawInd1 = content[0] ?? ' ';
   const rawInd2 = content[1] ?? ' ';

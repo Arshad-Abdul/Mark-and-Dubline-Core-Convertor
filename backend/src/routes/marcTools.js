@@ -179,6 +179,12 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       }
     }
 
+    const nonDedupOps = (options.operations || []).filter((o) => o && o.type !== 'deduplicate');
+    const dedupOps = (options.operations || []).filter((o) => o && o.type === 'deduplicate');
+    if (['001', '020', '245'].includes(dedupBy) && !dedupOps.some((o) => o.by === dedupBy)) {
+      dedupOps.push({ type: 'deduplicate', by: dedupBy });
+    }
+
     const combined = [];
     let parsedFiles = 0;
 
@@ -187,9 +193,10 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       if (!inputFormat) continue;
       const buf = await fs.readFile(file.path);
       let recs = await parseInput(buf, inputFormat);
-      const fileEdits = perFileEdits[file.originalname];
-      if (fileEdits && Object.keys(fileEdits).length > 0) {
-        recs = applyMarcOperations(recs, [], fileEdits).records;
+      const fileEdits = perFileEdits[file.originalname] || {};
+      // Apply non-dedup batch rules FIRST, then manual per-file edits (exact same order as single-file & batch)
+      if (nonDedupOps.length > 0 || Object.keys(fileEdits).length > 0) {
+        recs = applyMarcOperations(recs, nonDedupOps, fileEdits).records;
       }
       combined.push(...recs);
       parsedFiles += 1;
@@ -200,12 +207,7 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       return res.status(400).json({ error: 'No valid MARC records found in the uploaded files.' });
     }
 
-    const ops = [...(options.operations || [])];
-    if (['001', '020', '245'].includes(dedupBy) && !ops.some((o) => o.type === 'deduplicate' && o.by === dedupBy)) {
-      ops.push({ type: 'deduplicate', by: dedupBy });
-    }
-
-    let finalRecords = ops.length > 0 ? applyMarcOperations(combined, ops, {}).records : combined;
+    let finalRecords = dedupOps.length > 0 ? applyMarcOperations(combined, dedupOps, {}).records : combined;
     const warnings = validateRecords(finalRecords);
     finalRecords = filterFields(finalRecords, options.includeTags);
 
@@ -270,13 +272,16 @@ async function loadProcessedRecordsFromRequest(req) {
 
   const options = parseConvertOptions(req.body);
   let records = await parseInput(fileBuffer, inputFormat);
+  let origIndices = records.map((_, i) => i);
   if (
     (Array.isArray(options.operations) && options.operations.length > 0) ||
     (options.recordEdits && Object.keys(options.recordEdits).length > 0)
   ) {
-    records = applyMarcOperations(records, options.operations || [], options.recordEdits || {}).records;
+    const applied = applyMarcOperations(records, options.operations || [], options.recordEdits || {});
+    records = applied.records;
+    origIndices = applied.origIndices;
   }
-  return { records, originalName, options };
+  return { records, origIndices, originalName, options };
 }
 
 /**
@@ -334,7 +339,7 @@ router.post('/check-links', upload.single('file'), async (req, res) => {
  */
 router.post('/enrich', upload.single('file'), async (req, res) => {
   try {
-    const { records } = await loadProcessedRecordsFromRequest(req);
+    const { records, origIndices } = await loadProcessedRecordsFromRequest(req);
     let targetIndices = [0];
     if (req.body.recordIndices) {
       try {
@@ -347,7 +352,7 @@ router.post('/enrich', upload.single('file'), async (req, res) => {
       targetIndices = [Math.max(0, parseInt(req.body.recordIndex, 10) || 0)];
     }
 
-    const result = await enrichMarcRecords(records, targetIndices);
+    const result = await enrichMarcRecords(records, targetIndices, origIndices);
     res.json(result);
   } catch (err) {
     console.error(err);

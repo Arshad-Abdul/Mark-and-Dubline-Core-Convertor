@@ -2,6 +2,7 @@ import express from 'express';
 import { promises as fs } from 'fs';
 import { ALLOWED_WOS_ID_FIELDS, wosToDublinCoreCsv } from '../lib/wosDublinCore.js';
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
+import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
 import {
   assertRecordLimit,
   createUpload,
@@ -24,23 +25,49 @@ function resolveWosIdField(raw) {
   return val;
 }
 
-router.post('/preview', upload.single('file'), async (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-
+async function resolveWosInput(req, storeNewSession = false) {
+  if (req.file) {
     const ext = getFileExtension(req.file.originalname);
     if (!ALLOWED_EXTS.has(ext)) {
-      return res.status(400).json({
-        error: 'Please upload a Web of Science export file (.csv, .tsv, .txt, .xlsx, or .xls).',
-      });
+      const err = new Error('Please upload a Web of Science export file (.csv, .tsv, .txt, .xlsx, or .xls).');
+      err.status = 400;
+      throw err;
     }
+    const fileBuffer = await fs.readFile(req.file.path);
+    const sessionId = storeNewSession
+      ? await storeSessionBuffer(fileBuffer, {
+          originalname: req.file.originalname,
+          inputFormat: ext,
+        })
+      : '';
+    return { fileBuffer, originalname: req.file.originalname, sessionId };
+  }
+  if (req.body.sessionId) {
+    const cached = await getSessionBuffer(req.body.sessionId);
+    if (!cached) {
+      const err = new Error('Upload session expired. Re-uploading file…');
+      err.status = 410;
+      throw err;
+    }
+    return {
+      fileBuffer: cached.buffer,
+      originalname: cached.originalname,
+      sessionId: String(req.body.sessionId).trim(),
+    };
+  }
+  const err = new Error('No file uploaded.');
+  err.status = 400;
+  throw err;
+}
 
+router.post('/preview', upload.single('file'), async (req, res) => {
+  try {
+    const { fileBuffer, originalname, sessionId } = await resolveWosInput(req, true);
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const wosIdField = resolveWosIdField(req.body.wosIdField);
     const deduplicate = req.body.deduplicate === 'true';
 
-    const fileBuffer = await fs.readFile(req.file.path);
     const {
       header,
       rows,
@@ -48,9 +75,10 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       originalRecordCount,
       duplicateCount,
       duplicates,
+      truncatedAuthorCount,
       detectedColumns,
     } = await wosToDublinCoreCsv(fileBuffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       maxAuthors,
       collectionHandle,
       wosIdField,
@@ -60,10 +88,12 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     assertRecordLimit(originalRecordCount);
 
     res.json({
+      sessionId,
       recordCount,
       originalRecordCount,
       duplicateCount,
       duplicates,
+      truncatedAuthorCount,
       detectedColumns,
       header,
       rows,
@@ -82,31 +112,22 @@ router.post('/preview', upload.single('file'), async (req, res) => {
 
 router.post('/', upload.single('file'), async (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-
-    const ext = getFileExtension(req.file.originalname);
-    if (!ALLOWED_EXTS.has(ext)) {
-      return res.status(400).json({
-        error: 'Please upload a Web of Science export file (.csv, .tsv, .txt, .xlsx, or .xls).',
-      });
-    }
-
+    const { fileBuffer, originalname } = await resolveWosInput(req, false);
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const wosIdField = resolveWosIdField(req.body.wosIdField);
     const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
     const deduplicate = req.body.deduplicate === 'true';
 
-    const fileBuffer = await fs.readFile(req.file.path);
     const { csv, recordCount, originalRecordCount } = await wosToDublinCoreCsv(fileBuffer, {
-      filename: req.file.originalname,
+      filename: originalname,
       maxAuthors,
       collectionHandle,
       wosIdField,
       deduplicate,
     });
     assertRecordLimit(originalRecordCount);
-    const baseName = req.file.originalname.replace(/\.[^.]+$/, '') || 'wos';
+    const baseName = originalname.replace(/\.[^.]+$/, '') || 'wos';
 
     setDownloadHeaders(res, `${baseName}_dublin_core.csv`, getCsvContentType(csvEncoding));
     res.setHeader('X-Record-Count', String(recordCount));

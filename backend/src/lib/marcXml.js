@@ -24,12 +24,38 @@ function escapeXml(value) {
     .replace(/"/g, '&quot;');
 }
 
-// Parses MARCXML text (including namespace-prefixed `<marc:collection>`) into canonical records.
+function isMarcRecordNode(node) {
+  return (
+    node &&
+    typeof node === 'object' &&
+    !Array.isArray(node) &&
+    (node.leader !== undefined || node.controlfield !== undefined || node.datafield !== undefined)
+  );
+}
+
+function collectMarcRecords(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) collectMarcRecords(item, out);
+    return out;
+  }
+  if (isMarcRecordNode(node)) {
+    out.push(node);
+    return out;
+  }
+  for (const key of Object.keys(node)) {
+    if (key.startsWith('@_') || key === '#text') continue;
+    collectMarcRecords(node[key], out);
+  }
+  return out;
+}
+
+// Parses MARCXML text (standard <collection>, namespace-prefixed <marc:collection>,
+// OAI-PMH <OAI-PMH><ListRecords><record><metadata><record>, and SRU responses) into canonical records.
 export function parseMarcXml(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
   const doc = parser.parse(clean);
-  const collection = doc.collection || doc;
-  const rawRecords = collection.record || [];
+  const rawRecords = collectMarcRecords(doc);
 
   return rawRecords.map((raw) => {
     const leader = typeof raw.leader === 'object' ? raw.leader['#text'] ?? '' : raw.leader ?? '';
@@ -62,8 +88,8 @@ export function writeMarcXml(records) {
     .map((record) => {
       const lines = [`  <record>`, `    <leader>${escapeXml(record.leader || '')}</leader>`];
       for (const field of record.fields) {
-        if (isControlTag(field.tag)) {
-          lines.push(`    <controlfield tag="${escapeXml(field.tag)}">${escapeXml(field.value)}</controlfield>`);
+        if (field.value !== undefined || isControlTag(field.tag)) {
+          lines.push(`    <controlfield tag="${escapeXml(field.tag)}">${escapeXml(field.value ?? '')}</controlfield>`);
         } else {
           const ind1 = escapeXml(field.ind1 || ' ');
           const ind2 = escapeXml(field.ind2 || ' ');

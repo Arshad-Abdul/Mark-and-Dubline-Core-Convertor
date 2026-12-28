@@ -33,24 +33,28 @@ function buildAuthors(get, maxAuthors) {
   const raw = get('Author full names', 'Authors');
   const editorRaw = get('Editors', 'Editor(s)', 'Editor');
 
-  if (!raw && !editorRaw) return '';
+  if (!raw && !editorRaw) return { value: '', truncated: false };
 
   // No authors — fall back to editors marked with (Ed.)
   if (!raw && editorRaw) {
-    return editorRaw
-      .split(';')
-      .map((e) => e.trim())
-      .filter(Boolean)
-      .map((e) => `${e} (Ed.)`)
-      .join('||');
+    return {
+      value: editorRaw
+        .split(';')
+        .map((e) => e.trim())
+        .filter(Boolean)
+        .map((e) => `${e} (Ed.)`)
+        .join('||'),
+      truncated: false,
+    };
   }
 
   const all = raw
     .split(';')
     .map((name) => name.trim().replace(/\s*\(\d+\)\s*$/, '').trim())
     .filter(Boolean);
-  const list = maxAuthors > 0 && all.length > maxAuthors ? all.slice(0, maxAuthors) : all;
-  return list.join('||');
+  const truncated = maxAuthors > 0 && all.length > maxAuthors;
+  const list = truncated ? all.slice(0, maxAuthors) : all;
+  return { value: list.join('||'), truncated };
 }
 
 function buildSubject(get) {
@@ -98,21 +102,25 @@ function buildDescription(get) {
 
 function mapRowToDC(row, { maxAuthors = 0 } = {}) {
   const get = buildLookup(row);
+  const authors = buildAuthors(get, maxAuthors);
   return {
-    'dc.title': get('Title', 'Document title', 'Document Title'),
-    'dc.contributor.author': buildAuthors(get, maxAuthors),
-    'dc.subject': buildSubject(get),
-    'dc.description.abstract': buildDescription(get),
-    'dc.publisher': get('Publisher'),
-    'dc.date.issued': get('Year', 'Publication Year'),
-    'dc.type': get('Document Type', 'Document type'),
-    'dc.identifier.doi': normalizeDoi(get('DOI')),
-    'dc.identifier.scopus': get('EID'),
-    'dc.identifier.issn': formatIssn(get('ISSN')),
-    'dc.source': buildSource(get),
-    'dc.language.iso': toIso(get('Language of Original Document', 'Language')),
-    'dc.rights': get('Open Access', 'Open access'),
-    'dc.description.provenance': 'Scopus',
+    mapped: {
+      'dc.title': get('Title', 'Document title', 'Document Title'),
+      'dc.contributor.author': authors.value,
+      'dc.subject': buildSubject(get),
+      'dc.description.abstract': buildDescription(get),
+      'dc.publisher': get('Publisher'),
+      'dc.date.issued': get('Year', 'Publication Year'),
+      'dc.type': get('Document Type', 'Document type'),
+      'dc.identifier.doi': normalizeDoi(get('DOI')),
+      'dc.identifier.scopus': get('EID'),
+      'dc.identifier.issn': formatIssn(get('ISSN')),
+      'dc.source': buildSource(get),
+      'dc.language.iso': toIso(get('Language of Original Document', 'Language')),
+      'dc.rights': get('Open Access', 'Open access'),
+      'dc.description.provenance': 'Scopus',
+    },
+    truncatedAuthor: authors.truncated,
   };
 }
 
@@ -132,7 +140,12 @@ export async function scopusCsvToDublinCoreCsv(
   // DSpace CSV: id and collection must be the first two columns.
   const HEADER = ['id', 'collection', ...DC_ELEMENTS];
   const detectedColumns = Object.keys(records[0] || {});
-  const allMapped = records.map((row) => mapRowToDC(row, { maxAuthors }));
+  let truncatedAuthorCount = 0;
+  const allMapped = records.map((row) => {
+    const res = mapRowToDC(row, { maxAuthors });
+    if (res.truncatedAuthor) truncatedAuthorCount += 1;
+    return res.mapped;
+  });
   const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped, {
     idKey: 'dc.identifier.scopus',
     idLabel: 'Scopus EID',
@@ -156,6 +169,7 @@ export async function scopusCsvToDublinCoreCsv(
       originalRecordCount: records.length,
       duplicateCount: duplicates.length,
       duplicates: duplicates.slice(0, 100),
+      truncatedAuthorCount,
       detectedColumns,
     };
   }
@@ -171,6 +185,7 @@ export async function scopusCsvToDublinCoreCsv(
     originalRecordCount: records.length,
     duplicateCount: duplicates.length,
     duplicates: duplicates.slice(0, 100),
+    truncatedAuthorCount,
     detectedColumns,
   };
 }

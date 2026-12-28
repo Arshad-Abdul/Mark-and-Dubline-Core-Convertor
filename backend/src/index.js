@@ -15,7 +15,7 @@ import marcToolsRouter from './routes/marcTools.js';
 import delimitedToMarcRouter from './routes/delimitedToMarc.js';
 import citationsRouter from './routes/citations.js';
 import { getServerLimits, MAX_BATCH_FILES, MAX_FILE_SIZE_MB } from './lib/httpUtils.js';
-import { initUploadCache } from './lib/uploadCache.js';
+import { deleteSessionBuffer, initUploadCache } from './lib/uploadCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,9 +27,25 @@ if (process.env.TRUST_PROXY !== 'false') {
   app.set('trust proxy', 1);
 }
 
+const isProd = process.env.NODE_ENV === 'production';
+
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: isProd
+      ? {
+          directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+            fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+            imgSrc: ["'self'", 'data:', 'blob:'],
+            connectSrc: ["'self'"],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            frameAncestors: ["'none'"],
+          },
+        }
+      : false,
     crossOriginResourcePolicy: false,
   }),
 );
@@ -59,7 +75,23 @@ const apiLimiter = rateLimit({
   message: { error: 'Too many requests. Please wait a moment and try again.' },
 });
 
+const outboundLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: Math.max(5, parseInt(process.env.OUTBOUND_RATE_LIMIT_PER_MIN || '20', 10) || 20),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many outbound link/enrichment requests. Please wait a minute and try again.',
+  },
+});
+
 app.use('/api', apiLimiter);
+app.use('/api/marc/check-links', outboundLimiter);
+app.use('/api/marc/enrich', outboundLimiter);
+app.delete('/api/session/:id', async (req, res) => {
+  await deleteSessionBuffer(req.params.id).catch(() => {});
+  res.json({ ok: true });
+});
 app.use('/api/convert/batch', batchRouter);
 app.use('/api/convert', convertRouter);
 app.use('/api/preview', previewRouter);

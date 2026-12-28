@@ -88,7 +88,8 @@ export function parseMarcMnemonic(text) {
 
     if (tok.tag === 'LDR') {
       flush();
-      current = { leader: tok.content, fields: [] };
+      // Convert MarcEdit `\` blank placeholders in Leader to spaces
+      current = { leader: String(tok.content || '').replace(/\\/g, ' '), fields: [] };
       continue;
     }
 
@@ -98,10 +99,9 @@ export function parseMarcMnemonic(text) {
 
   flush();
 
-  if (hasLeaderLines) return records;
-
-  // Fallback: if a leaderless block still contains multiple records concatenated
-  // without blank lines, split cleanly on record boundaries.
+  // Safety check for both leaderless AND partial-leader `.mrk` files:
+  // if any block still contains multiple distinct 245 or 001 records merged together,
+  // split cleanly on record boundaries.
   const expanded = [];
   for (const rec of records) {
     let count245 = 0;

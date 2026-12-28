@@ -10,7 +10,7 @@ import {
   FolderOpen,
   Loader2,
 } from 'lucide-react';
-import { apiUrl, readErrorMessage } from '../api';
+import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
 import {
   DEFAULT_SERVER_LIMITS,
@@ -35,6 +35,7 @@ import {
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 
 interface CitationPreview {
+  sessionId?: string;
   detectedFormat: 'bibtex' | 'ris';
   recordCount: number;
   originalRecordCount: number;
@@ -89,6 +90,7 @@ export default function CitationConverter({
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -97,9 +99,19 @@ export default function CitationConverter({
   }, []);
 
   const fetchPreview = useCallback(
-    (targetFile: File | null, targetMaxAuthors: number, targetHandle: string, targetDedup: boolean) => {
+    (
+      targetFile: File | null,
+      targetMaxAuthors: number,
+      targetHandle: string,
+      targetDedup: boolean,
+      useCachedSession = false,
+    ) => {
       abortRef.current?.abort();
       if (!targetFile) {
+        if (sessionIdRef.current) {
+          deleteUploadSession(sessionIdRef.current);
+          sessionIdRef.current = null;
+        }
         setPreview(null);
         setError(null);
         setIsLoading(false);
@@ -110,23 +122,37 @@ export default function CitationConverter({
       setIsLoading(true);
       setError(null);
 
-      const form = new FormData();
-      form.append('file', targetFile);
-      form.append('maxAuthors', String(targetMaxAuthors));
-      form.append('collectionHandle', targetHandle.trim());
-      form.append('deduplicate', String(targetDedup));
+      const send = (sid: string | null) => {
+        const form = new FormData();
+        if (sid) form.append('sessionId', sid);
+        else form.append('file', targetFile);
+        form.append('maxAuthors', String(targetMaxAuthors));
+        form.append('collectionHandle', targetHandle.trim());
+        form.append('deduplicate', String(targetDedup));
+        return fetch(apiUrl('/api/citations/preview'), {
+          method: 'POST',
+          body: form,
+          signal: controller.signal,
+        });
+      };
 
-      fetch(apiUrl('/api/citations/preview'), {
-        method: 'POST',
-        body: form,
-        signal: controller.signal,
-      })
+      const initialSid = useCachedSession ? sessionIdRef.current : null;
+      send(initialSid)
+        .then(async (res) => {
+          if (res.status === 410 && initialSid) {
+            sessionIdRef.current = null;
+            return send(null);
+          }
+          return res;
+        })
         .then(async (res) => {
           if (!res.ok) throw new Error(await readErrorMessage(res, 'Preview failed'));
           return res.json() as Promise<CitationPreview>;
         })
         .then((data) => {
-          if (!controller.signal.aborted) setPreview(data);
+          if (controller.signal.aborted) return;
+          if (data.sessionId) sessionIdRef.current = data.sessionId;
+          setPreview(data);
         })
         .catch((err) => {
           if (!controller.signal.aborted) {
@@ -150,12 +176,16 @@ export default function CitationConverter({
           return;
         }
       }
+      if (sessionIdRef.current) {
+        deleteUploadSession(sessionIdRef.current);
+        sessionIdRef.current = null;
+      }
       setFile(next);
       setDeduplicate(false);
       setSuccess(null);
       setError(null);
       setActiveView('dc');
-      fetchPreview(next, maxAuthors, collectionHandle, false);
+      fetchPreview(next, maxAuthors, collectionHandle, false, false);
     },
     [collectionHandle, fetchPreview, limits, maxAuthors],
   );
@@ -182,15 +212,22 @@ export default function CitationConverter({
     setSuccess(null);
 
     try {
-      const form = new FormData();
-      form.append('file', file);
-      form.append('target', target);
-      form.append('maxAuthors', String(maxAuthors));
-      form.append('collectionHandle', collectionHandle.trim());
-      form.append('csvEncoding', csvEncoding);
-      form.append('deduplicate', String(deduplicate));
-
-      const res = await fetch(apiUrl('/api/citations/convert'), { method: 'POST', body: form });
+      const sendExport = (sid: string | null) => {
+        const form = new FormData();
+        if (sid) form.append('sessionId', sid);
+        else form.append('file', file);
+        form.append('target', target);
+        form.append('maxAuthors', String(maxAuthors));
+        form.append('collectionHandle', collectionHandle.trim());
+        form.append('csvEncoding', csvEncoding);
+        form.append('deduplicate', String(deduplicate));
+        return fetch(apiUrl('/api/citations/convert'), { method: 'POST', body: form });
+      };
+      let res = await sendExport(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        res = await sendExport(null);
+      }
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
 
       const ext = target === 'dspace-csv' ? 'csv' : target === 'marcxml' ? 'xml' : target;
@@ -370,7 +407,7 @@ export default function CitationConverter({
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-[#141619]">
+          <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
             <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
               <div role="tablist" aria-label="Citation views" className="flex items-center gap-0.5 h-full">
                 {(
@@ -584,7 +621,7 @@ export default function CitationConverter({
                       checked={deduplicate}
                       onChange={(e) => {
                         setDeduplicate(e.target.checked);
-                        if (file) fetchPreview(file, maxAuthors, collectionHandle, e.target.checked);
+                        if (file) fetchPreview(file, maxAuthors, collectionHandle, e.target.checked, true);
                       }}
                       className="accent-[#0F4C81]"
                     />
@@ -625,7 +662,7 @@ export default function CitationConverter({
                           type="button"
                           onClick={() => {
                             setMaxAuthors(n);
-                            if (file) fetchPreview(file, n, collectionHandle, deduplicate);
+                            if (file) fetchPreview(file, n, collectionHandle, deduplicate, true);
                           }}
                           className={`rounded py-1 text-xs font-mono cursor-pointer ${
                             maxAuthors === n

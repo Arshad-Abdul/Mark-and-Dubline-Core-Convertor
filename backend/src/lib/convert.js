@@ -20,7 +20,7 @@ export async function parseInput(buffer, format) {
       records = parseMarcMnemonic(decodeTextBuffer(buffer));
       break;
     case 'marcxml':
-      records = parseMarcXml(buffer.toString('utf-8'));
+      records = parseMarcXml(decodeTextBuffer(buffer));
       break;
     case 'csv':
       records = gridToRecords(csvToGrid(decodeTextBuffer(buffer)));
@@ -30,6 +30,13 @@ export async function parseInput(buffer, format) {
       break;
     default:
       throw new Error(`Unsupported input format: ${format}`);
+  }
+  if (!records || records.length === 0) {
+    const err = new Error(
+      `No valid MARC21 records found in this .${format === 'marcxml' ? 'xml' : format} file. Check that the file is not empty and matches its format.`,
+    );
+    err.status = 400;
+    throw err;
   }
   assertRecordLimit(records.length, { max: MAX_RECORDS });
   return records;

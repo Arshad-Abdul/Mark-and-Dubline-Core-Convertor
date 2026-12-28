@@ -10,7 +10,7 @@ import {
   FolderOpen,
   Loader2,
 } from 'lucide-react';
-import { apiUrl, readErrorMessage } from '../api';
+import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
 import {
   DEFAULT_SERVER_LIMITS,
@@ -39,10 +39,12 @@ interface ConvertState {
 }
 
 interface PreviewData {
+  sessionId?: string;
   recordCount: number;
   originalRecordCount?: number;
   duplicateCount?: number;
   duplicates?: DublinCoreDuplicate[];
+  truncatedAuthorCount?: number;
   detectedColumns: string[];
   header: string[];
   rows: string[][];
@@ -119,6 +121,7 @@ export default function ScopusConverter({
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -132,9 +135,14 @@ export default function ScopusConverter({
       targetMaxAuthors: number,
       targetHandle: string,
       targetDedup: boolean,
+      useCachedSession = false,
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
+        if (sessionIdRef.current) {
+          deleteUploadSession(sessionIdRef.current);
+          sessionIdRef.current = null;
+        }
         setPreview(null);
         setPreviewError(null);
         setIsPreviewLoading(false);
@@ -146,23 +154,37 @@ export default function ScopusConverter({
       setIsPreviewLoading(true);
       setPreviewError(null);
 
-      const form = new FormData();
-      form.append('file', targetFile);
-      form.append('maxAuthors', String(targetMaxAuthors));
-      form.append('collectionHandle', targetHandle.trim());
-      form.append('deduplicate', String(targetDedup));
+      const send = (sid: string | null) => {
+        const form = new FormData();
+        if (sid) form.append('sessionId', sid);
+        else form.append('file', targetFile);
+        form.append('maxAuthors', String(targetMaxAuthors));
+        form.append('collectionHandle', targetHandle.trim());
+        form.append('deduplicate', String(targetDedup));
+        return fetch(apiUrl('/api/scopus-to-dc/preview'), {
+          method: 'POST',
+          body: form,
+          signal: controller.signal,
+        });
+      };
 
-      fetch(apiUrl('/api/scopus-to-dc/preview'), {
-        method: 'POST',
-        body: form,
-        signal: controller.signal,
-      })
+      const initialSid = useCachedSession ? sessionIdRef.current : null;
+      send(initialSid)
+        .then(async (res) => {
+          if (res.status === 410 && initialSid) {
+            sessionIdRef.current = null;
+            return send(null);
+          }
+          return res;
+        })
         .then(async (res) => {
           if (!res.ok) throw new Error(await readErrorMessage(res, 'Preview failed'));
           return res.json() as Promise<PreviewData>;
         })
         .then((data) => {
-          if (!controller.signal.aborted) setPreview(data);
+          if (controller.signal.aborted) return;
+          if (data.sessionId) sessionIdRef.current = data.sessionId;
+          setPreview(data);
         })
         .catch((err) => {
           if (!controller.signal.aborted) {
@@ -186,24 +208,28 @@ export default function ScopusConverter({
           return;
         }
       }
+      if (sessionIdRef.current) {
+        deleteUploadSession(sessionIdRef.current);
+        sessionIdRef.current = null;
+      }
       setFile(next);
       setPreviewError(null);
       setDeduplicate(false);
       setState({ status: 'idle', message: '', recordCount: 0 });
       setActiveView('preview');
-      fetchPreview(next, maxAuthors, collectionHandle, false);
+      fetchPreview(next, maxAuthors, collectionHandle, false, false);
     },
     [collectionHandle, fetchPreview, limits, maxAuthors],
   );
 
   const handleMaxAuthorsChange = (n: number) => {
     setMaxAuthors(n);
-    if (file) fetchPreview(file, n, collectionHandle, deduplicate);
+    if (file) fetchPreview(file, n, collectionHandle, deduplicate, true);
   };
 
   const handleDeduplicateChange = (checked: boolean) => {
     setDeduplicate(checked);
-    if (file) fetchPreview(file, maxAuthors, collectionHandle, checked);
+    if (file) fetchPreview(file, maxAuthors, collectionHandle, checked, true);
   };
 
   const handleHandleChange = (val: string) => {
@@ -226,14 +252,21 @@ export default function ScopusConverter({
     setState({ status: 'converting', message: '', recordCount: 0 });
 
     try {
-      const form = new FormData();
-      form.append('file', file);
-      form.append('maxAuthors', String(maxAuthors));
-      form.append('collectionHandle', collectionHandle.trim());
-      form.append('csvEncoding', csvEncoding);
-      form.append('deduplicate', String(deduplicate));
-
-      const res = await fetch(apiUrl('/api/scopus-to-dc'), { method: 'POST', body: form });
+      const sendExport = (sid: string | null) => {
+        const form = new FormData();
+        if (sid) form.append('sessionId', sid);
+        else form.append('file', file);
+        form.append('maxAuthors', String(maxAuthors));
+        form.append('collectionHandle', collectionHandle.trim());
+        form.append('csvEncoding', csvEncoding);
+        form.append('deduplicate', String(deduplicate));
+        return fetch(apiUrl('/api/scopus-to-dc'), { method: 'POST', body: form });
+      };
+      let res = await sendExport(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        res = await sendExport(null);
+      }
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
 
       const fallbackName = `${file.name.replace(/\.[^.]+$/, '')}_dublin_core.csv`;
@@ -434,7 +467,7 @@ export default function ScopusConverter({
       ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center full-height data pane */}
-          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-[#141619]">
+          <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
             <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
               <div role="tablist" aria-label="Scopus views" className="flex items-center gap-0.5 h-full">
                 {(
@@ -711,6 +744,13 @@ export default function ScopusConverter({
                     </button>
                   ))}
                 </div>
+                {maxAuthors > 0 && (preview?.truncatedAuthorCount ?? 0) > 0 && (
+                  <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                    {preview?.truncatedAuthorCount?.toLocaleString()} paper
+                    {preview?.truncatedAuthorCount === 1 ? '' : 's'} exceed {maxAuthors} authors (select{' '}
+                    <strong>All</strong> to keep every author).
+                  </p>
+                )}
               </div>
 
               {(preview?.duplicateCount ?? 0) > 0 && (

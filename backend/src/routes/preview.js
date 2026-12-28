@@ -51,6 +51,7 @@ router.post('/', upload.single('file'), async (req, res) => {
 
     const options = parseConvertOptions(req.body);
     const kohaMode = req.body.kohaMode === 'true';
+    const skipSummaries = req.body.skipSummaries === 'true';
     const requestedIndex = Math.max(0, parseInt(req.body.recordIndex || '0', 10) || 0);
 
     const originalRecords = await parseInput(fileBuffer, inputFormat);
@@ -81,7 +82,7 @@ router.post('/', upload.single('file'), async (req, res) => {
     const warnings = detailedWarnings.map((w) => w.message);
     const tags = listTags(records);
     const { header, labelRow, rows } = recordsToGrid(records.slice(0, TABLE_PREVIEW_LIMIT));
-    const summaries = buildRecordSummaries(records, detailedWarnings);
+    const summaries = skipSummaries ? null : buildRecordSummaries(records, detailedWarnings, origIndices);
 
     const safeIndex = records.length > 0 ? Math.min(requestedIndex, records.length - 1) : 0;
     const winStart = Math.max(0, safeIndex - RECORD_WINDOW_RADIUS);
@@ -106,9 +107,11 @@ router.post('/', upload.single('file'), async (req, res) => {
       warnings: warnings.slice(0, 100),
       detailedWarnings: detailedWarnings.slice(0, 200),
       warningsCount: detailedWarnings.length,
+      truncatedWarnings: detailedWarnings.length > 200,
       kohaReadiness,
-      summaries,
+      ...(summaries ? { summaries } : {}),
       activeRecordIndex: safeIndex,
+      activeRecordOrigIndex: origIndices[safeIndex] ?? safeIndex,
       activeRecordMrk: recordsWindow[safeIndex] || '',
       recordsWindow,
       stats,
@@ -172,9 +175,10 @@ router.post('/records', upload.single('file'), async (req, res) => {
       (Array.isArray(options.operations) && options.operations.length > 0) ||
       (options.recordEdits && Object.keys(options.recordEdits).length > 0);
 
-    const records = hasTransforms
-      ? applyMarcOperations(originalRecords, options.operations || [], options.recordEdits || {}).records
-      : originalRecords;
+    const applied = hasTransforms
+      ? applyMarcOperations(originalRecords, options.operations || [], options.recordEdits || {})
+      : { records: originalRecords, origIndices: originalRecords.map((_, idx) => idx) };
+    const { records, origIndices } = applied;
 
     let matchingEntries;
     if (query) {
@@ -182,7 +186,7 @@ router.post('/records', upload.single('file'), async (req, res) => {
       for (let idx = 0; idx < records.length; idx += 1) {
         const mrk = writeMarcMnemonic([records[idx]]).trimEnd();
         if (mrk.toLowerCase().includes(query) || String(idx + 1) === query) {
-          matchingEntries.push({ rec: records[idx], index: idx, mrk });
+          matchingEntries.push({ rec: records[idx], index: idx, origIndex: origIndices[idx] ?? idx, mrk });
         }
       }
     } else {
@@ -194,19 +198,21 @@ router.post('/records', upload.single('file'), async (req, res) => {
 
     let items;
     if (matchingEntries) {
-      items = matchingEntries.slice(safeOffset, safeOffset + limit).map(({ rec, index, mrk }) => {
+      items = matchingEntries.slice(safeOffset, safeOffset + limit).map(({ rec, index, origIndex, mrk }) => {
         const f245 = (rec.fields || []).find((f) => f.tag === '245');
         const titleA = f245?.subfields?.find((s) => s.code === 'a')?.value || '';
         const title = titleA.replace(/\s*[:/=;,]\s*$/, '').trim() || '(Untitled record)';
-        return { index, title, mrk };
+        return { index, origIndex, title, mrk };
       });
     } else {
       items = records.slice(safeOffset, safeOffset + limit).map((rec, i) => {
         const f245 = (rec.fields || []).find((f) => f.tag === '245');
         const titleA = f245?.subfields?.find((s) => s.code === 'a')?.value || '';
         const title = titleA.replace(/\s*[:/=;,]\s*$/, '').trim() || '(Untitled record)';
+        const visIdx = safeOffset + i;
         return {
-          index: safeOffset + i,
+          index: visIdx,
+          origIndex: origIndices[visIdx] ?? visIdx,
           title,
           mrk: writeMarcMnemonic([rec]).trimEnd(),
         };

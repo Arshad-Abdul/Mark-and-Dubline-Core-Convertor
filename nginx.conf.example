@@ -1,0 +1,25 @@
+# Nginx reverse proxy template for MARC Workbench on a shared 4 GB VPS
+# Place under /etc/nginx/sites-available/marc-workbench and symlink to sites-enabled.
+
+server {
+    listen 80;
+    server_name marc.yourdomain.edu;
+
+    # Matches MAX_BATCH_TOTAL_MB=150 (+ multipart overhead)
+    client_max_body_size 160M;
+
+    # Prevent 504 Gateway Timeout during 50-URL link audits, enrichment, or large Excel exports
+    proxy_connect_timeout 30s;
+    proxy_send_timeout 180s;
+    proxy_read_timeout 180s;
+
+    location / {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_request_buffering on;
+    }
+}

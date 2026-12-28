@@ -43,8 +43,18 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
   const issuesSheet = wb.addWorksheet('Validation Issues');
   issuesSheet.addRow(['Record #', 'Tag', 'Issue', 'Auto-Fixable']);
   issuesSheet.getRow(1).font = { bold: true };
-  for (const w of kohaWarnings.slice(0, 15000)) {
+  const maxIssues = 15000;
+  for (const w of kohaWarnings.slice(0, maxIssues)) {
     issuesSheet.addRow([w.recordIndex + 1, w.tag, w.message, w.fixable || 'Manual']);
+  }
+  if (kohaWarnings.length > maxIssues) {
+    const noteRow = issuesSheet.addRow([
+      '',
+      'NOTE',
+      `Truncated at ${maxIssues.toLocaleString()} of ${kohaWarnings.length.toLocaleString()} total warnings for workbook size safety.`,
+      '',
+    ]);
+    noteRow.font = { italic: true, color: { argb: 'FF92400E' } };
   }
   issuesSheet.getColumn(1).width = 12;
   issuesSheet.getColumn(2).width = 10;
@@ -81,7 +91,8 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
   ]);
   auditSheet.getRow(1).font = { bold: true };
 
-  for (let i = 0; i < Math.min(records.length, 15000); i += 1) {
+  const maxAuditRows = 15000;
+  for (let i = 0; i < Math.min(records.length, maxAuditRows); i += 1) {
     const rec = records[i];
     const f = rec.fields || [];
     const f001 = f.find((x) => x.tag === '001')?.value || '';
@@ -94,6 +105,22 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
     const has942c = f.some((x) => x.tag === '942' && x.subfields?.some((s) => s.code === 'c' && s.value)) ? 'Yes' : 'No';
     const has952 = f.some((x) => x.tag === '952') ? 'Yes' : 'No';
     auditSheet.addRow([i + 1, f001, title.slice(0, 120), isbn.slice(0, 32), has008, hasAuthor, hasSubj, has856, has942c, has952, f.length]);
+  }
+  if (records.length > maxAuditRows) {
+    const noteRow = auditSheet.addRow([
+      '',
+      'NOTE',
+      `Truncated at ${maxAuditRows.toLocaleString()} of ${records.length.toLocaleString()} total records for workbook size safety.`,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    noteRow.font = { italic: true, color: { argb: 'FF92400E' } };
   }
   auditSheet.columns.forEach((col, idx) => {
     col.width = idx === 2 ? 42 : idx === 3 ? 22 : 14;
@@ -350,7 +377,7 @@ function extractDoiFromRecord(rec) {
   return '';
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
+async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -460,29 +487,33 @@ async function lookupMetadata(isbn, doi) {
 
 /**
  * Enriches selected MARC records (missing publisher/year, pages, abstract, subjects, authors)
- * via OpenLibrary ISBN API & CrossRef DOI API. Never overwrites existing fields.
+ * via OpenLibrary ISBN API & CrossRef DOI/ISBN API with bounded concurrency (4).
+ * Never overwrites existing fields. Keys edits by `origIndices[idx]` when provided.
  */
-export async function enrichMarcRecords(records, targetIndices = [0]) {
+export async function enrichMarcRecords(records, targetIndices = [0], origIndices = null) {
   const safeIndices = [...new Set(targetIndices)]
     .filter((i) => Number.isInteger(i) && i >= 0 && i < records.length)
     .slice(0, 20);
 
   const edits = {};
-  const details = [];
+  const details = new Array(safeIndices.length);
+  let cursor = 0;
 
-  for (const idx of safeIndices) {
+  async function processOne(slotIdx) {
+    const idx = safeIndices[slotIdx];
+    const editKey = origIndices && origIndices[idx] !== undefined ? origIndices[idx] : idx;
     const rec = records[idx];
     const isbn = extractIsbnFromRecord(rec);
     const doi = extractDoiFromRecord(rec);
     if (!isbn && !doi) {
-      details.push({ recordIndex: idx, status: 'skipped', reason: 'No ISBN (020) or DOI (024/856) found' });
-      continue;
+      details[slotIdx] = { recordIndex: idx, status: 'skipped', reason: 'No ISBN (020) or DOI (024/856) found' };
+      return;
     }
 
     const meta = await lookupMetadata(isbn, doi);
     if (!meta) {
-      details.push({ recordIndex: idx, status: 'not_found', identifier: isbn || doi, reason: 'No match in OpenLibrary/CrossRef' });
-      continue;
+      details[slotIdx] = { recordIndex: idx, status: 'not_found', identifier: isbn || doi, reason: 'No match in OpenLibrary/CrossRef' };
+      return;
     }
 
     const fields = (rec.fields || []).map((f) =>
@@ -532,12 +563,23 @@ export async function enrichMarcRecords(records, targetIndices = [0]) {
         const nb = parseInt(b.tag, 10);
         return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
       });
-      edits[idx] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
-      details.push({ recordIndex: idx, status: 'enriched', source: meta.source, identifier: isbn || doi, added });
+      edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
+      details[slotIdx] = { recordIndex: idx, status: 'enriched', source: meta.source, identifier: isbn || doi, added };
     } else {
-      details.push({ recordIndex: idx, status: 'complete', source: meta.source, identifier: isbn || doi, reason: 'Record already has publisher/pages/abstract/subjects' });
+      details[slotIdx] = { recordIndex: idx, status: 'complete', source: meta.source, identifier: isbn || doi, reason: 'Record already has publisher/pages/abstract/subjects' };
     }
   }
+
+  async function worker() {
+    while (cursor < safeIndices.length) {
+      const slot = cursor;
+      cursor += 1;
+      await processOne(slot);
+    }
+  }
+
+  const concurrency = Math.min(4, Math.max(1, safeIndices.length));
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
   return {
     checked: safeIndices.length,

@@ -36,7 +36,13 @@ function parseColumnHeader(header) {
 
 function stringifyExcelCell(value) {
   if (value == null) return '';
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+  if (typeof value === 'number') {
+    if (Number.isInteger(value) && Math.abs(value) >= 1e9) {
+      return BigInt(value).toString();
+    }
+    return String(value);
+  }
+  if (typeof value === 'string' || typeof value === 'boolean') {
     return String(value);
   }
   if (value instanceof Date) {
@@ -183,7 +189,34 @@ export function gridToCsv({ header, labelRow, rows }) {
 
 export function csvToGrid(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
-  const rows = parseCsv(clean, { relax_column_count: true });
+  const firstLine = clean.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
+  const tabCount = (firstLine.match(/\t/g) || []).length;
+  const commaCount = (firstLine.match(/,/g) || []).length;
+  const semiCount = (firstLine.match(/;/g) || []).length;
+  const delimiter =
+    tabCount > commaCount && tabCount > semiCount
+      ? '\t'
+      : semiCount > commaCount && semiCount > tabCount
+        ? ';'
+        : ',';
+
+  let rows;
+  try {
+    rows = parseCsv(clean, {
+      delimiter,
+      relax_column_count: true,
+      relax_quotes: true,
+      skip_empty_lines: true,
+      quote: delimiter === '\t' ? null : '"',
+    });
+  } catch {
+    rows = parseCsv(clean, {
+      delimiter,
+      relax_column_count: true,
+      skip_empty_lines: true,
+      quote: null,
+    });
+  }
   const [header, ...rest] = rows;
   return { header: header || [], rows: stripLabelRow(rest) };
 }
@@ -249,8 +282,18 @@ export async function xlsxToGrid(buffer) {
     if (!sheet) return { header: [], rows: [] };
 
     const rows = [];
+    const maxCols = Math.max(sheet.columnCount || 0, 1);
     sheet.eachRow((row) => {
-      rows.push(row.values.slice(1).map(stringifyExcelCell));
+      const colLimit = Math.max(maxCols, row.cellCount || 0);
+      const dense = [];
+      for (let c = 1; c <= colLimit; c += 1) {
+        dense.push(stringifyExcelCell(row.getCell(c).value));
+      }
+      // Trim trailing empty cells beyond header width when reading first row
+      while (rows.length === 0 && dense.length > 0 && dense[dense.length - 1] === '') {
+        dense.pop();
+      }
+      rows.push(dense);
     });
     const [header, ...rest] = rows;
     return { header: header || [], rows: stripLabelRow(rest) };

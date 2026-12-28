@@ -152,3 +152,14 @@ export async function getSessionBuffer(sessionId) {
     return null;
   }
 }
+
+/**
+ * Explicitly deletes a cached session file (called when user closes a file in the UI).
+ */
+export async function deleteSessionBuffer(sessionId) {
+  const clean = String(sessionId || '').trim();
+  if (!SESSION_ID_RE.test(clean)) return false;
+  if (!sessions.has(clean)) return false;
+  await evictSession(clean);
+  return true;
+}
