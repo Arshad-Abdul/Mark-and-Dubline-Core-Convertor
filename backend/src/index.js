@@ -1,31 +1,104 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import convertRouter from './routes/convert.js';
 import previewRouter from './routes/preview.js';
 import batchRouter from './routes/batch.js';
 import scopusRouter from './routes/scopus.js';
 import wosRouter from './routes/wos.js';
 import bookCatalogRouter from './routes/bookCatalog.js';
+import { MAX_FILE_SIZE_MB } from './lib/httpUtils.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 4000;
 
-app.use(cors({ exposedHeaders: ['Content-Disposition', 'X-Record-Count', 'X-Warnings-Count', 'X-Warnings', 'X-File-Count', 'X-Detected-Columns', 'X-Effective-Mapping'] }));
+if (process.env.TRUST_PROXY !== 'false') {
+  app.set('trust proxy', 1);
+}
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: false,
+  }),
+);
+
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  : null;
+
+app.use(
+  cors({
+    origin: allowedOrigins ? allowedOrigins : true,
+    exposedHeaders: [
+      'Content-Disposition',
+      'X-Record-Count',
+      'X-Warnings-Count',
+      'X-Warnings',
+      'X-File-Count',
+    ],
+  }),
+);
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: Math.max(30, parseInt(process.env.RATE_LIMIT_PER_MIN || '180', 10) || 180),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please wait a moment and try again.' },
+});
+
+app.use('/api', apiLimiter);
 app.use('/api/convert/batch', batchRouter);
 app.use('/api/convert', convertRouter);
 app.use('/api/preview', previewRouter);
 app.use('/api/scopus-to-dc', scopusRouter);
 app.use('/api/wos-to-dc', wosRouter);
 app.use('/api/book-catalog', bookCatalogRouter);
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, maxFileSizeMb: MAX_FILE_SIZE_MB }));
 
-// Global JSON error handler — catches multer and other middleware errors that
-// would otherwise fall through to Express's default HTML response.
-app.use((err, req, res, next) => {
+// Serve built frontend assets when deployed as a single server
+const frontendDist = path.resolve(__dirname, '../../frontend/dist');
+if (fs.existsSync(path.join(frontendDist, 'index.html'))) {
+  app.use(express.static(frontendDist));
+  app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
+    res.sendFile(path.join(frontendDist, 'index.html'));
+  });
+}
+
+// Global JSON error handler — catches multer and middleware errors cleanly
+app.use((err, _req, res, _next) => {
   console.error('[error]', err);
-  res.status(err.status || err.statusCode || 500).json({ error: err.message || 'Internal server error.' });
+
+  if (err && err.name === 'MulterError') {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        error: `File exceeds the ${MAX_FILE_SIZE_MB} MB upload limit.`,
+      });
+    }
+    if (err.code === 'LIMIT_FILE_COUNT') {
+      return res.status(400).json({ error: 'Too many files uploaded in a single batch.' });
+    }
+    return res.status(400).json({ error: err.message || 'Invalid file upload.' });
+  }
+
+  const status = err?.status || err?.statusCode || 500;
+  res.status(status).json({
+    error: status >= 500 ? (err?.message || 'Internal server error.') : (err?.message || 'Request failed.'),
+  });
 });
 
-app.listen(PORT, () => {
-  console.log(`MARC Convertor backend listening on http://localhost:${PORT}`);
-});
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`Catalog Convertor backend listening on http://localhost:${PORT}`);
+  });
+}
+
+export default app;

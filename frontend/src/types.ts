@@ -1,5 +1,7 @@
 export type MarcFormat = 'mrc' | 'mrk' | 'csv' | 'xlsx' | 'marcxml';
 
+export type AppMode = 'marc' | 'scopus' | 'wos' | 'book';
+
 export interface FormatInfo {
   id: MarcFormat;
   label: string;
@@ -9,18 +11,18 @@ export interface FormatInfo {
 
 export const FORMATS: FormatInfo[] = [
   { id: 'mrc', label: 'MARC Binary', extension: '.mrc', description: 'ISO 2709 binary MARC' },
-  { id: 'mrk', label: 'MARC Mnemonic', extension: '.mrk', description: 'MarcEdit-style text' },
+  { id: 'mrk', label: 'MARC Mnemonic', extension: '.mrk', description: 'MarcEdit breaker text' },
   { id: 'csv', label: 'CSV', extension: '.csv', description: 'Comma-separated values' },
   { id: 'xlsx', label: 'Excel', extension: '.xlsx', description: 'Excel workbook' },
-  { id: 'marcxml', label: 'MARCXML', extension: '.xml', description: 'MARC XML schema' },
+  { id: 'marcxml', label: 'MARCXML', extension: '.xml', description: 'Library of Congress XML' },
 ];
 
 export interface HistoryEntry {
   id: string;
+  tool: AppMode;
   filename: string;
   outputFilename: string;
-  inputFormat: MarcFormat;
-  outputFormat: MarcFormat;
+  outputLabel: string;
   recordCount: number;
   warningsCount: number;
   timestamp: number;

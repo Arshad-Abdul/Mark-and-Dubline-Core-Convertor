@@ -1,43 +1,23 @@
 import express from 'express';
-import multer from 'multer';
-import os from 'os';
-import path from 'path';
 import { promises as fs } from 'fs';
 import { convert, detectFormatFromFilename, SUPPORTED_FORMATS } from '../lib/convert.js';
+import {
+  createUpload,
+  encodeWarningsHeader,
+  fileFilter,
+  setDownloadHeaders,
+  storage,
+} from '../lib/httpUtils.js';
 
 const router = express.Router();
-
-const storage = multer.diskStorage({
-  destination: os.tmpdir(),
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, file.fieldname + '-' + uniqueSuffix + path.extname(file.originalname));
-  }
-});
-
-const fileFilter = (req, file, cb) => {
-  const forbiddenMimes = [
-    'application/x-msdownload', 'application/x-sh', 'application/x-bat', 
-    'application/x-dosexec'
-  ];
-  const ext = path.extname(file.originalname).toLowerCase();
-  
-  // Basic security check to prevent executable uploads
-  if (forbiddenMimes.includes(file.mimetype) || ['.exe', '.bat', '.sh', '.cmd', '.msi'].includes(ext)) {
-    return cb(new Error('Invalid file type uploaded. Executables are not allowed.'));
-  }
-  
-  cb(null, true);
-};
-
-const upload = multer({ storage, limits: { fileSize: 50 * 1024 * 1024, files: 50 }, fileFilter });
+const upload = createUpload();
 
 const MIME_TYPES = {
   mrc: 'application/marc',
-  mrk: 'text/plain',
+  mrk: 'text/plain; charset=utf-8',
   csv: 'text/csv; charset=utf-8',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  marcxml: 'application/xml',
+  marcxml: 'application/xml; charset=utf-8',
 };
 
 const EXTENSIONS = { mrc: 'mrc', mrk: 'mrk', csv: 'csv', xlsx: 'xlsx', marcxml: 'xml' };
@@ -65,25 +45,30 @@ router.post('/', upload.single('file'), async (req, res) => {
 
     const inputFormat = detectFormatFromFilename(req.file.originalname);
     if (!inputFormat) {
-      return res.status(400).json({ error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx or .xml.' });
+      return res.status(400).json({
+        error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx, .xls, or .xml.',
+      });
     }
 
     const options = parseConvertOptions(req.body);
     const fileBuffer = await fs.readFile(req.file.path);
     const { output, recordCount, warnings } = await convert(fileBuffer, inputFormat, outputFormat, options);
 
-    const baseName = req.file.originalname.replace(/\.[^.]+$/, '');
+    const baseName = req.file.originalname.replace(/\.[^.]+$/, '') || 'converted';
     const outName = `${baseName}.${EXTENSIONS[outputFormat]}`;
 
-    res.setHeader('Content-Type', MIME_TYPES[outputFormat]);
-    res.setHeader('Content-Disposition', `attachment; filename="${outName}"`);
+    setDownloadHeaders(res, outName, MIME_TYPES[outputFormat]);
     res.setHeader('X-Record-Count', String(recordCount));
     res.setHeader('X-Warnings-Count', String(warnings.length));
-    res.setHeader('X-Warnings', encodeURIComponent(JSON.stringify(warnings.slice(0, 50))));
+    const encodedWarnings = encodeWarningsHeader(warnings);
+    if (encodedWarnings) {
+      res.setHeader('X-Warnings', encodedWarnings);
+    }
     res.send(output);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Conversion failed.' });
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Conversion failed.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -93,4 +78,3 @@ router.post('/', upload.single('file'), async (req, res) => {
 
 export { upload, parseConvertOptions, MIME_TYPES, EXTENSIONS, storage, fileFilter };
 export default router;
-

@@ -310,6 +310,61 @@ describe('Book Catalog Mapper', () => {
     const parsed = parseCsv(result.csv, { columns: true });
     expect(parsed[0].isbn).toBe('978-0190050108');
   });
+
+  test('preserves single-subject rows when other CSV rows have multiple subjects (no data loss)', async () => {
+    const csvInput = [
+      'title,author,subject',
+      '"Single Subject Book","Author One","World History"',
+      '"Multi Subject Book","Author Two","Physics; Quantum Mechanics; Optics; Lasers; Photonics; Metrology"',
+    ].join('\n');
+
+    const result = await convertToBookCatalogCsv(Buffer.from(csvInput, 'utf-8'), {
+      filename: 'mixed_subjects.csv',
+      splitSubjects: true,
+    });
+
+    expect(result.targetColumns).toContain('subject_6');
+    const parsed = parseCsv(result.csv, { columns: true });
+    expect(parsed[0].subject).toBe('World History');
+    expect(parsed[0].subject_2).toBe('');
+    expect(parsed[1].subject).toBe('Physics');
+    expect(parsed[1].subject_6).toBe('Metrology');
+  });
+
+  test('extractValidIsbn validates check digits and rejects timestamps or random 10-digit numbers', () => {
+    expect(extractValidIsbn('timestamp 2022031508 and id 1234567890')).toBe('');
+    expect(extractValidIsbn('valid isbn-10: 0134685997')).toBe('0134685997');
+    expect(extractValidIsbn('invalid isbn-13: 9780190050099')).toBe('');
+    expect(extractValidIsbn('valid isbn-13: 9780190050092')).toBe('9780190050092');
+  });
+
+  test('cleanPages returns blank for non-paginated extents and volumes', () => {
+    expect(cleanPages('1 online resource.')).toBe('');
+    expect(cleanPages('Volume 1')).toBe('');
+    expect(cleanPages('1 online resource (xii, 779 pages).')).toBe('779');
+    expect(cleanPages('256 p.')).toBe('256');
+  });
+
+  test('previewLimit returns direct preview rows and preserves autoMapping', async () => {
+    const csvInput = [
+      'isbn,isbn,title,publisher',
+      '9780190050108,9780190050092,"Book A","Press A"',
+      '9780190051006,9780190050993,"Book B","Press B"',
+    ].join('\n');
+
+    const result = await convertToBookCatalogCsv(Buffer.from(csvInput, 'utf-8'), {
+      filename: 'dupes.csv',
+      previewLimit: 1,
+      mapping: { publisher: 'title' },
+    });
+
+    expect(result.recordCount).toBe(2);
+    expect(result.rows.length).toBe(1);
+    expect(result.detectedColumns).toContain('isbn');
+    expect(result.detectedColumns).toContain('isbn_2');
+    expect(result.autoMapping.publisher).toBe('publisher');
+    expect(result.effectiveMapping.publisher).toBe('title');
+  });
 });
 
 

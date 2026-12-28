@@ -5,7 +5,8 @@ import { formatFieldContent, parseFieldContent } from './fieldFormat.js';
 // not blank lines, since real-world exports aren't always consistently
 // blank-line-separated.
 export function parseMarcMnemonic(text) {
-  const lines = text.split(/\r\n|\r|\n/);
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const lines = clean.split(/\r\n|\r|\n/);
   const records = [];
   let current = null;
 

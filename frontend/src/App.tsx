@@ -1,92 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
-  Library,
-  FileCode2,
-  GraduationCap,
-  Globe,
-  Sun,
-  Moon,
-  Download,
-  CheckCircle2,
-  AlertCircle,
+  AlertTriangle,
   BookOpen,
+  FileCode2,
+  Globe,
+  GraduationCap,
+  Moon,
+  Sun,
 } from 'lucide-react';
-import Dropzone from './components/Dropzone';
-import FormatPicker from './components/FormatPicker';
-import History from './components/History';
-import TagFilter from './components/TagFilter';
-import PreviewTable from './components/PreviewTable';
-import WarningsPanel from './components/WarningsPanel';
+import MarcConverter from './components/MarcConverter';
 import ScopusConverter from './components/ScopusConverter';
 import WosConverter from './components/WosConverter';
 import BookCatalogConverter from './components/BookCatalogConverter';
-import { convertFile, convertBatch, previewFile } from './api';
-import type { HistoryEntry, MarcFormat, PreviewResult } from './types';
+import History from './components/History';
+import { checkHealth } from './api';
+import type { AppMode, HistoryEntry } from './types';
 
-type AppMode = 'marc' | 'scopus' | 'wos' | 'book';
-
-const HISTORY_KEY = 'marc-convertor-history';
+const HISTORY_KEY = 'marc-convertor-history-v2';
 const THEME_KEY = 'marc-convertor-theme';
-const SETTINGS_KEY = 'marc-convertor-settings';
-
-function detectFormat(filename: string): MarcFormat | null {
-  const ext = filename.split('.').pop()?.toLowerCase();
-  if (ext === 'xls') return 'xlsx';
-  if (ext === 'xml') return 'marcxml';
-  if (ext === 'mrc' || ext === 'mrk' || ext === 'csv' || ext === 'xlsx') return ext;
-  return null;
-}
 
 function loadHistory(): HistoryEntry[] {
   try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
   } catch {
     return [];
   }
 }
 
-interface Settings {
-  outputFormat: MarcFormat;
-  includeLabels: boolean;
-}
-
-function loadSettings(): Settings {
-  try {
-    return { outputFormat: 'csv', includeLabels: true, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
-  } catch {
-    return { outputFormat: 'csv', includeLabels: true };
-  }
-}
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
+const TABS: readonly {
+  id: AppMode;
+  label: string;
+  shortLabel: string;
+  icon: typeof FileCode2;
+}[] = [
+  { id: 'marc',   label: 'MARC21 Conversion',          shortLabel: 'MARC21',       icon: FileCode2 },
+  { id: 'scopus', label: 'Scopus → Dublin Core',       shortLabel: 'Scopus → DC',  icon: GraduationCap },
+  { id: 'wos',    label: 'Web of Science → Dublin Core', shortLabel: 'WoS → DC',   icon: Globe },
+  { id: 'book',   label: 'Catalog → Book CSV',         shortLabel: 'Book Catalog', icon: BookOpen },
+];
 
 export default function App() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [settings, setSettings] = useState<Settings>(loadSettings);
-  const [isConverting, setIsConverting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [lastWarnings, setLastWarnings] = useState<string[]>([]);
-  const [lastWarningsCount, setLastWarningsCount] = useState(0);
-  const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
   const [mode, setMode] = useState<AppMode>('marc');
+  const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
+  const [apiOffline, setApiOffline] = useState(false);
   const [isDark, setIsDark] = useState(
-    () => localStorage.getItem(THEME_KEY) === 'dark' ||
-      (!localStorage.getItem(THEME_KEY) && window.matchMedia('(prefers-color-scheme: dark)').matches),
+    () =>
+      localStorage.getItem(THEME_KEY) === 'dark' ||
+      (!localStorage.getItem(THEME_KEY) &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches),
   );
-
-  const [preview, setPreview] = useState<PreviewResult | null>(null);
-  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
-  const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -94,300 +57,142 @@ export default function App() {
   }, [isDark]);
 
   useEffect(() => {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch {
+      // Ignore quota errors
+    }
   }, [history]);
 
+  // Real backend health check — stays quiet when healthy, alerts only if unreachable
   useEffect(() => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  }, [settings]);
-
-  const inputFormat = useMemo(() => (files.length === 1 ? detectFormat(files[0].name) : null), [files]);
-
-  useEffect(() => {
-    if (files.length !== 1) {
-      setPreview(null);
-      setSelectedTags(new Set());
-      return;
-    }
-    let cancelled = false;
-    setIsPreviewLoading(true);
-    setError(null);
-    previewFile(files[0])
-      .then((result) => {
-        if (cancelled) return;
-        setPreview(result);
-        setSelectedTags(new Set(result.tags.map((t) => t.tag)));
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Preview failed.');
-      })
-      .finally(() => {
-        if (!cancelled) setIsPreviewLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [files]);
-
-  const handleFilesSelected = (newFiles: File[]) => {
-    setError(null);
-    setSuccess(null);
-    setFiles((prev) => {
-      const merged = [...prev, ...newFiles];
-      const seen = new Set<string>();
-      return merged.filter((f) => {
-        const key = `${f.name}-${f.size}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+    let active = true;
+    checkHealth().then((result) => {
+      if (active) setApiOffline(!result.ok);
     });
-  };
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleRemoveFile = (index: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const setOutputFormat = (outputFormat: MarcFormat) => setSettings((s) => ({ ...s, outputFormat }));
-  const setIncludeLabels = (includeLabels: boolean) => setSettings((s) => ({ ...s, includeLabels }));
-
-  const handleConvert = async () => {
-    if (files.length === 0) return;
-
-    setIsConverting(true);
-    setError(null);
-    setSuccess(null);
-    setLastWarnings([]);
-    setLastWarningsCount(0);
-
-    const includeTags = preview && selectedTags.size < preview.tags.length ? Array.from(selectedTags) : undefined;
-    const options = { includeLabels: settings.includeLabels, includeTags };
-
-    try {
-      if (files.length === 1) {
-        if (!inputFormat) {
-          throw new Error('Could not detect the input format. Use a .mrc, .mrk, .csv, .xlsx or .xml file.');
-        }
-        const result = await convertFile(files[0], settings.outputFormat, options);
-        downloadBlob(result.blob, result.filename);
-        setSuccess(`Successfully converted ${result.recordCount} record${result.recordCount === 1 ? '' : 's'} → ${result.filename}`);
-        setLastWarnings(result.warnings);
-        setLastWarningsCount(result.warnings.length);
-        setHistory((prev) => [
-          {
-            id: crypto.randomUUID(),
-            filename: files[0].name,
-            outputFilename: result.filename,
-            inputFormat,
-            outputFormat: settings.outputFormat,
-            recordCount: result.recordCount,
-            warningsCount: result.warnings.length,
-            timestamp: Date.now(),
-          },
-          ...prev,
-        ].slice(0, 20));
-      } else {
-        const result = await convertBatch(files, settings.outputFormat, options);
-        downloadBlob(result.blob, 'converted-files.zip');
-        setSuccess(`Successfully converted ${result.fileCount} files, ${result.recordCount.toLocaleString()} total records → converted-files.zip`);
-        setLastWarningsCount(result.warningsCount);
-        setHistory((prev) => [
-          {
-            id: crypto.randomUUID(),
-            filename: `${files.length} files`,
-            outputFilename: 'converted-files.zip',
-            inputFormat: 'mrc' as MarcFormat,
-            outputFormat: settings.outputFormat,
-            recordCount: result.recordCount,
-            warningsCount: result.warningsCount,
-            timestamp: Date.now(),
-          },
-          ...prev,
-        ].slice(0, 20));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Conversion failed.');
-    } finally {
-      setIsConverting(false);
-    }
-  };
+  const handleRecordHistory = useCallback((entry: HistoryEntry) => {
+    setHistory((prev) => [entry, ...prev].slice(0, 20));
+  }, []);
 
   return (
-    <div className="min-h-screen bg-slate-50/70 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased font-sans">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-
-        {/* Institutional App Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8 pb-6 border-b border-slate-200/80 dark:border-slate-800">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 dark:bg-blue-600 text-white shadow-xs shrink-0">
-              <Library className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight text-slate-950 dark:text-white">
-                  Metadata Ingestion Suite
-                </h1>
-                <span className="hidden sm:inline-flex items-center rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/80 px-2 py-0.5 text-[10px] font-mono font-medium text-blue-700 dark:text-blue-300">
-                  DSpace 5–8 Ready
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Institutional Repository Interchange · Web of Science, Scopus &amp; MARC21
+    <div className="min-h-screen bg-[#F7F6F2] dark:bg-[#111317] text-zinc-900 dark:text-zinc-100 antialiased">
+      {/* Top navigation bar */}
+      <header className="border-b border-[#E4E2DA] dark:border-[#242832] bg-white dark:bg-[#16191F]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <svg
+              viewBox="0 0 32 32"
+              fill="none"
+              aria-hidden="true"
+              className="h-8 w-8 shrink-0"
+            >
+              <rect width="32" height="32" rx="6" className="fill-[#1B365D] dark:fill-blue-600" />
+              <rect x="6" y="7" width="20" height="18" rx="2" fill="#F7F6F2" />
+              <line x1="6" y1="12" x2="26" y2="12" stroke="#1B365D" strokeWidth="1.5" />
+              <line x1="10" y1="16" x2="22" y2="16" stroke="#475569" strokeWidth="1.5" strokeLinecap="round" />
+              <line x1="10" y1="19.5" x2="18" y2="19.5" stroke="#475569" strokeWidth="1.5" strokeLinecap="round" />
+              <circle cx="16" cy="22.5" r="1.15" fill="#1B365D" />
+            </svg>
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 leading-tight truncate">
+                Catalog Convertor
+              </h1>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                MARC21, DSpace Dublin Core, and book catalog exports
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/80 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Engine Active</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsDark((d) => !d)}
-              className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-8 h-8 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer"
-              aria-label="Toggle dark mode"
-            >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-          </div>
-        </header>
-
-        {/* Mode Navigation Tabs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 mb-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-200/60 dark:bg-slate-900/80 p-1.5">
-          {([
-            ['marc',   FileCode2,     'MARC Conversion',              'MARC21'],
-            ['scopus', GraduationCap, 'Scopus → Dublin Core',         'Scopus → DC'],
-            ['wos',    Globe,         'Web of Science → Dublin Core', 'WoS → DC'],
-            ['book',   BookOpen,      'CSV / MARC → Book Catalog',    'Catalog → Books'],
-          ] as const).map(([m, Icon, fullLabel, shortLabel]) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMode(m)}
-              className={`flex items-center justify-center gap-2 rounded-lg py-2.5 px-3 text-xs sm:text-sm font-medium transition-all text-center whitespace-nowrap cursor-pointer
-                ${mode === m
-                  ? 'bg-white dark:bg-slate-800 text-blue-900 dark:text-blue-200 shadow-xs border border-slate-200/80 dark:border-slate-700 font-semibold'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100/50 dark:hover:bg-slate-800/40'}`}
-            >
-              <Icon className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
-              <span className="hidden xl:inline">{fullLabel}</span>
-              <span className="xl:hidden">{shortLabel}</span>
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => setIsDark((d) => !d)}
+            className="rounded-md border border-[#DCD9D0] dark:border-[#2E333E] bg-[#FBFAF7] dark:bg-[#1D212A] h-8 w-8 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:border-[#B9B4A7] dark:hover:border-[#434A59] transition-colors cursor-pointer shrink-0"
+            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
         </div>
 
-        {/* Main Work Area Card */}
-        <main className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-6 sm:p-7 shadow-xs">
+        {/* Underline mode tabs */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <nav
+            role="tablist"
+            aria-label="Conversion workflows"
+            className="flex items-center gap-1 overflow-x-auto -mb-px"
+          >
+            {TABS.map(({ id, label, shortLabel, icon: Icon }) => {
+              const isSelected = mode === id;
+              return (
+                <button
+                  key={id}
+                  id={`tab-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  aria-controls={`panel-${id}`}
+                  onClick={() => setMode(id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer
+                    ${isSelected
+                      ? 'border-[#1B365D] dark:border-blue-400 text-[#1B365D] dark:text-blue-200 font-semibold'
+                      : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:border-zinc-300 dark:hover:border-zinc-700'}`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="hidden md:inline">{label}</span>
+                  <span className="md:hidden">{shortLabel}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
 
-          {/* ── Book Catalog mode ── */}
-          {mode === 'book' && <BookCatalogConverter />}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {apiOffline && (
+          <div
+            role="alert"
+            className="mb-5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
+          >
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                The conversion backend is currently unreachable. Uploads and previews will not work until
+                the service comes back online.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                checkHealth().then((r) => setApiOffline(!r.ok));
+              }}
+              className="rounded border border-amber-400/80 dark:border-amber-700 px-2.5 py-1 text-[11px] font-medium hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors cursor-pointer shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
-          {/* ── Scopus mode ── */}
-          {mode === 'scopus' && <ScopusConverter />}
+        {/* All four tool panels remain mounted so switching tabs preserves uploaded files and edits */}
+        <div id="panel-marc" role="tabpanel" aria-labelledby="tab-marc" className={mode === 'marc' ? '' : 'hidden'}>
+          <MarcConverter onRecordHistory={handleRecordHistory} />
+        </div>
+        <div id="panel-scopus" role="tabpanel" aria-labelledby="tab-scopus" className={mode === 'scopus' ? '' : 'hidden'}>
+          <ScopusConverter onRecordHistory={handleRecordHistory} />
+        </div>
+        <div id="panel-wos" role="tabpanel" aria-labelledby="tab-wos" className={mode === 'wos' ? '' : 'hidden'}>
+          <WosConverter onRecordHistory={handleRecordHistory} />
+        </div>
+        <div id="panel-book" role="tabpanel" aria-labelledby="tab-book" className={mode === 'book' ? '' : 'hidden'}>
+          <BookCatalogConverter onRecordHistory={handleRecordHistory} />
+        </div>
 
-          {/* ── Web of Science mode ── */}
-          {mode === 'wos' && <WosConverter />}
-
-          {/* ── MARC mode ── */}
-          {mode === 'marc' && (
-            <div className="flex flex-col gap-6">
-              <Dropzone files={files} onFilesSelected={handleFilesSelected} onRemoveFile={handleRemoveFile} />
-
-              {files.length === 1 && (
-                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 px-3 py-2 rounded-lg border border-slate-200/60 dark:border-slate-800">
-                  <span>Detected source format:</span>
-                  <span className="font-mono font-semibold text-blue-700 dark:text-blue-300 uppercase">
-                    {inputFormat || 'unknown'}
-                  </span>
-                </div>
-              )}
-
-              <div>
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2.5">
-                  Target Export Format
-                </h2>
-                <FormatPicker value={settings.outputFormat} onChange={setOutputFormat} disabledFormat={inputFormat} />
-              </div>
-
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={settings.includeLabels}
-                  onChange={(e) => setIncludeLabels(e.target.checked)}
-                  className="accent-blue-600 rounded"
-                />
-                <span>Include human-readable field descriptors in CSV/Excel header (e.g. "245$a Title")</span>
-              </label>
-
-              {isPreviewLoading && (
-                <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
-                  <div className="h-3.5 w-3.5 border-2 border-slate-400/30 border-t-slate-600 rounded-full animate-spin" />
-                  <span>Generating schema inspection preview…</span>
-                </div>
-              )}
-
-              {preview && !isPreviewLoading && (
-                <div className="flex flex-col gap-5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <TagFilter tags={preview.tags} selected={selectedTags} onChange={setSelectedTags} />
-                  <PreviewTable
-                    header={preview.header}
-                    labelRow={preview.labelRow}
-                    rows={preview.rows}
-                    recordCount={preview.recordCount}
-                    previewCount={preview.previewCount}
-                  />
-                  <WarningsPanel warnings={preview.warnings} totalCount={preview.warningsCount} />
-                </div>
-              )}
-
-              {files.length > 1 && (
-                <p className="text-xs text-slate-400 bg-slate-50 dark:bg-slate-950 p-3 rounded-lg border border-slate-200/60 dark:border-slate-800">
-                  Batch mode active: {files.length} files selected. All detected MARC tags will be preserved; a conversion audit report will be bundled in the download zip.
-                </p>
-              )}
-
-              {error && (
-                <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs p-3.5 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                  <span>{error}</span>
-                </div>
-              )}
-
-              {success && (
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs p-3.5 flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                  <span>{success}</span>
-                </div>
-              )}
-
-              {!preview && <WarningsPanel warnings={lastWarnings} totalCount={lastWarningsCount} />}
-
-              <button
-                type="button"
-                onClick={handleConvert}
-                disabled={files.length === 0 || isConverting}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-700 hover:bg-blue-800 active:bg-blue-900 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 disabled:cursor-not-allowed text-white font-medium text-sm py-3.5 px-4 shadow-sm transition-all cursor-pointer"
-              >
-                {isConverting ? (
-                  <>
-                    <div className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>Processing Conversion…</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="h-4 w-4" />
-                    <span>{files.length > 1 ? `Convert ${files.length} Files & Download Archive` : 'Convert & Download'}</span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-
-        </main>
-
-        {mode === 'marc' && <History entries={history} onClear={() => setHistory([])} />}
-      </div>
+        <History entries={history} onClear={() => setHistory([])} />
+      </main>
     </div>
   );
 }

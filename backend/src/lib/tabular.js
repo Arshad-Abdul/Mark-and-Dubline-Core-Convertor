@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import * as XLSX from 'xlsx';
 import { parse as parseCsv } from 'csv-parse/sync';
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { isControlTag } from './fieldFormat.js';
@@ -33,13 +34,34 @@ function parseColumnHeader(header) {
   return { tag, code: code || null };
 }
 
+function stringifyExcelCell(value) {
+  if (value == null) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (typeof value === 'object') {
+    if (Array.isArray(value.richText)) {
+      return value.richText.map((part) => part?.text ?? '').join('');
+    }
+    if (value.text != null) {
+      return String(value.text);
+    }
+    if (value.result !== undefined) {
+      return value.result == null ? '' : stringifyExcelCell(value.result);
+    }
+    if (value.hyperlink != null) {
+      return String(value.hyperlink);
+    }
+  }
+  return String(value);
+}
+
 // Converts canonical records into a { header, labelRow, rows } grid, one row
 // per record. Columns are one per control tag (LDR, 001-009), and one per
-// (tag, subfield code) for data fields, sorted in MARC tag order. Cell values
-// are plain text - no indicator placeholders or subfield-delimiter symbols
-// leak into the data. `header` always stays a plain tag/code (e.g. "245$a")
-// so it round-trips cleanly; `labelRow` is an optional second header row with
-// human-readable field names (e.g. "Title") for display only.
+// (tag, subfield code) for data fields, sorted in MARC tag order.
 export function recordsToGrid(records, { includeLabels = true } = {}) {
   const columns = new Map(); // key -> { tag, code }
 
@@ -100,10 +122,7 @@ export function recordsToGrid(records, { includeLabels = true } = {}) {
   return { header, labelRow, rows };
 }
 
-// Converts a { header, rows } grid back into canonical records. Since
-// subfields are flattened into separate columns, repeated subfields/fields are
-// reconstructed positionally from the `|`-joined values; indicators are not
-// recoverable from tabular data and default to blank.
+// Converts a { header, rows } grid back into canonical records.
 export function gridToRecords({ header, rows }) {
   const columns = header.map((key) => parseColumnHeader(key));
 
@@ -193,14 +212,55 @@ export async function gridToXlsx({ header, labelRow, rows }) {
   return workbook.xlsx.writeBuffer();
 }
 
-export async function xlsxToGrid(buffer) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
-  const sheet = workbook.worksheets[0];
-  const rows = [];
-  sheet.eachRow((row) => {
-    rows.push(row.values.slice(1).map((v) => (v == null ? '' : String(v))));
-  });
-  const [header, ...rest] = rows;
+function readLegacyXlsToGrid(buffer) {
+  const wb = XLSX.read(buffer, { type: 'buffer' });
+  const firstSheetName = wb.SheetNames[0];
+  if (!firstSheetName) return { header: [], rows: [] };
+  const sheet = wb.Sheets[firstSheetName];
+  for (const cellAddress in sheet) {
+    if (cellAddress[0] === '!') continue;
+    const cell = sheet[cellAddress];
+    if (cell && cell.t === 'n' && typeof cell.v === 'number') {
+      if (Number.isInteger(cell.v) && Math.abs(cell.v) >= 1e9) {
+        cell.w = BigInt(cell.v).toString();
+      }
+    }
+  }
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+  const normalized = rows.map((row) => (Array.isArray(row) ? row.map((v) => (v == null ? '' : String(v))) : []));
+  const [header, ...rest] = normalized;
   return { header: header || [], rows: stripLabelRow(rest) };
+}
+
+export async function xlsxToGrid(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+
+  // BIFF8 legacy binary .xls magic header (D0 CF 11 E0) is not supported by ExcelJS
+  const isLegacyBiff8 =
+    buf.length >= 4 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0;
+
+  if (isLegacyBiff8) {
+    return readLegacyXlsToGrid(buf);
+  }
+
+  try {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buf);
+    const sheet = workbook.worksheets[0];
+    if (!sheet) return { header: [], rows: [] };
+
+    const rows = [];
+    sheet.eachRow((row) => {
+      rows.push(row.values.slice(1).map(stringifyExcelCell));
+    });
+    const [header, ...rest] = rows;
+    return { header: header || [], rows: stripLabelRow(rest) };
+  } catch (err) {
+    // Fallback to SheetJS for legacy/non-standard Excel files saved with .xlsx extension
+    try {
+      return readLegacyXlsToGrid(buf);
+    } catch {
+      throw err;
+    }
+  }
 }

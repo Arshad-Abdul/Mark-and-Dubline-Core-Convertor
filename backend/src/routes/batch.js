@@ -2,11 +2,23 @@ import express from 'express';
 import JSZip from 'jszip';
 import { promises as fs } from 'fs';
 import { convert, detectFormatFromFilename, SUPPORTED_FORMATS } from '../lib/convert.js';
+import { MAX_BATCH_FILES, setDownloadHeaders } from '../lib/httpUtils.js';
 import { upload, parseConvertOptions, EXTENSIONS } from './convert.js';
 
 const router = express.Router();
 
-router.post('/', upload.array('files', 50), async (req, res) => {
+function makeUniqueFilename(usedNames, baseName, extension) {
+  let candidate = `${baseName}.${extension}`;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${baseName} (${counter}).${extension}`;
+    counter += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+router.post('/', upload.array('files', MAX_BATCH_FILES), async (req, res) => {
   try {
     if (!req.files || req.files.length === 0) {
       return res.status(400).json({ error: 'No files uploaded.' });
@@ -20,6 +32,7 @@ router.post('/', upload.array('files', 50), async (req, res) => {
     const options = parseConvertOptions(req.body);
     const zip = new JSZip();
     const report = [];
+    const usedNames = new Set(['conversion-report.json']);
 
     for (const file of req.files) {
       const inputFormat = detectFormatFromFilename(file.originalname);
@@ -31,8 +44,8 @@ router.post('/', upload.array('files', 50), async (req, res) => {
       try {
         const fileBuffer = await fs.readFile(file.path);
         const { output, recordCount, warnings } = await convert(fileBuffer, inputFormat, outputFormat, options);
-        const baseName = file.originalname.replace(/\.[^.]+$/, '');
-        const outName = `${baseName}.${EXTENSIONS[outputFormat]}`;
+        const baseName = file.originalname.replace(/\.[^.]+$/, '') || 'converted';
+        const outName = makeUniqueFilename(usedNames, baseName, EXTENSIONS[outputFormat]);
         zip.file(outName, output);
         report.push({ file: file.originalname, status: 'converted', outputFile: outName, recordCount, warnings });
       } catch (err) {
@@ -47,8 +60,7 @@ router.post('/', upload.array('files', 50), async (req, res) => {
     const convertedCount = report.filter((r) => r.status === 'converted').length;
 
     const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', 'attachment; filename="converted-files.zip"');
+    setDownloadHeaders(res, 'converted-files.zip', 'application/zip');
     res.setHeader('X-File-Count', String(convertedCount));
     res.setHeader('X-Record-Count', String(totalRecords));
     res.setHeader('X-Warnings-Count', String(totalWarnings));

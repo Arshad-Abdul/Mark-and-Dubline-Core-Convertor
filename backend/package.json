@@ -11,11 +11,13 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
-    "csv-parse": "^5.5.6",
+    "csv-parse": "^7.0.3",
     "csv-stringify": "^6.5.0",
     "exceljs": "^4.4.0",
     "express": "^4.19.2",
+    "express-rate-limit": "^8.7.6",
     "fast-xml-parser": "^5.9.3",
+    "helmet": "^9.0.0",
     "jszip": "^3.10.1",
     "multer": "^2.0.1",
     "xlsx": "^0.18.5"

@@ -1,14 +1,12 @@
 import express from 'express';
-import multer from 'multer';
 import { promises as fs } from 'fs';
-import { parse as parseCsv } from 'csv-parse/sync';
 import { convertToBookCatalogCsv, BOOK_CATALOG_COLUMNS } from '../lib/bookCatalogMapper.js';
-import { storage, fileFilter } from './convert.js';
+import { createUpload, getFileExtension, setDownloadHeaders } from '../lib/httpUtils.js';
 
 const router = express.Router();
-const upload = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 }, fileFilter });
+const upload = createUpload({ maxFiles: 1 });
 
-const ALLOWED_EXTS = ['csv', 'tsv', 'txt', 'xlsx', 'xls', 'mrc', 'mrk', 'xml', 'marcxml'];
+const ALLOWED_EXTS = new Set(['csv', 'tsv', 'txt', 'xlsx', 'xls', 'mrc', 'mrk', 'xml', 'marcxml']);
 
 function parseJsonField(val, fallback = {}) {
   if (!val) return fallback;
@@ -24,8 +22,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
 
-    const ext = req.file.originalname.split('.').pop().toLowerCase();
-    if (!ALLOWED_EXTS.includes(ext)) {
+    const ext = getFileExtension(req.file.originalname);
+    if (!ALLOWED_EXTS.has(ext)) {
       return res.status(400).json({
         error: 'Please upload a file in CSV, TSV, TXT, Excel (.xlsx, .xls), MARC21 (.mrc), MarcEdit (.mrk), or MARCXML (.xml) format.',
       });
@@ -39,11 +37,13 @@ router.post('/preview', upload.single('file'), async (req, res) => {
 
     const fileBuffer = await fs.readFile(req.file.path);
     const {
-      csv,
+      header,
+      rows,
       recordCount,
       detectedColumns,
       columnLabels,
       effectiveMapping,
+      autoMapping,
       targetColumns,
       hasMultipleSubjects,
     } = await convertToBookCatalogCsv(fileBuffer, {
@@ -53,26 +53,25 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       customOverrides,
       splitSubjects,
       excelSafeIsbn,
+      previewLimit: 10,
     });
-
-    const cleanCsv = csv.replace(/^\uFEFF/, '');
-    const allRows = parseCsv(cleanCsv, { relax_column_count: true });
-    const [header, ...rows] = allRows;
 
     res.json({
       recordCount,
       detectedColumns,
       columnLabels,
       effectiveMapping,
+      autoMapping,
       targetColumns: targetColumns || header || BOOK_CATALOG_COLUMNS,
       hasMultipleSubjects,
       header: header || targetColumns || BOOK_CATALOG_COLUMNS,
-      rows: rows.slice(0, 10),
-      previewCount: Math.min(10, rows.length),
+      rows,
+      previewCount: rows.length,
     });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Preview failed.' });
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Preview failed.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -84,8 +83,8 @@ router.post('/convert', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
 
-    const ext = req.file.originalname.split('.').pop().toLowerCase();
-    if (!ALLOWED_EXTS.includes(ext)) {
+    const ext = getFileExtension(req.file.originalname);
+    if (!ALLOWED_EXTS.has(ext)) {
       return res.status(400).json({
         error: 'Please upload a file in CSV, TSV, TXT, Excel (.xlsx, .xls), MARC21 (.mrc), MarcEdit (.mrk), or MARCXML (.xml) format.',
       });
@@ -98,7 +97,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     const excelSafeIsbn = req.body.excelSafeIsbn === 'true' || req.body.excelSafeIsbn === true;
 
     const fileBuffer = await fs.readFile(req.file.path);
-    const { csv, recordCount, detectedColumns, effectiveMapping, targetColumns } = await convertToBookCatalogCsv(fileBuffer, {
+    const { csv, recordCount } = await convertToBookCatalogCsv(fileBuffer, {
       filename: req.file.originalname,
       mapping,
       customDefaults,
@@ -106,15 +105,15 @@ router.post('/convert', upload.single('file'), async (req, res) => {
       splitSubjects,
       excelSafeIsbn,
     });
-    const baseName = req.file.originalname.replace(/\.[^.]+$/, '');
+    const baseName = req.file.originalname.replace(/\.[^.]+$/, '') || 'books';
 
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${baseName}_standard_books.csv"`);
+    setDownloadHeaders(res, `${baseName}_standard_books.csv`, 'text/csv; charset=utf-8');
     res.setHeader('X-Record-Count', String(recordCount));
     res.send(Buffer.from('\uFEFF' + csv, 'utf-8'));
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Conversion failed.' });
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Conversion failed.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

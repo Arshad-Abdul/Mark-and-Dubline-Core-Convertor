@@ -1,5 +1,15 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
+import {
+  buildLookup,
+  formatIssn,
+  multiJoin,
+  normalizeDoi,
+  stripLineBreaks,
+  toIso,
+} from './dublinCoreUtils.js';
+
+export const ALLOWED_WOS_ID_FIELDS = ['dc.identifier.wos', 'dc.identifier.other'];
 
 // Order matches the required DSpace CSV column layout.
 export const DEFAULT_DC_ELEMENTS = [
@@ -18,48 +28,6 @@ export const DEFAULT_DC_ELEMENTS = [
   'dc.rights',
   'dc.description.provenance',
 ];
-
-// Language name → ISO 639-1 code
-const LANGUAGE_ISO = {
-  'english': 'en', 'french': 'fr', 'german': 'de', 'spanish': 'es',
-  'portuguese': 'pt', 'italian': 'it', 'dutch': 'nl', 'russian': 'ru',
-  'chinese': 'zh', 'japanese': 'ja', 'korean': 'ko', 'arabic': 'ar',
-  'hindi': 'hi', 'turkish': 'tr', 'polish': 'pl', 'swedish': 'sv',
-  'danish': 'da', 'norwegian': 'no', 'finnish': 'fi', 'czech': 'cs',
-  'hungarian': 'hu', 'greek': 'el', 'romanian': 'ro', 'ukrainian': 'uk',
-  'hebrew': 'he', 'indonesian': 'id', 'malay': 'ms', 'thai': 'th',
-  'vietnamese': 'vi', 'persian': 'fa', 'bengali': 'bn',
-};
-
-function toIso(language) {
-  if (!language) return '';
-  const clean = language.trim().toLowerCase();
-  if (/^[a-z]{2,3}$/.test(clean)) return clean;
-  return LANGUAGE_ISO[clean] || language.trim();
-}
-
-// Case-insensitive column lookup for a row.
-function buildLookup(row) {
-  const map = new Map();
-  for (const [k, v] of Object.entries(row)) {
-    map.set(k.trim().toLowerCase(), v == null ? '' : String(v).trim());
-  }
-  return (...names) => {
-    for (const name of names) {
-      const val = map.get(name.toLowerCase());
-      if (val) return val;
-    }
-    return '';
-  };
-}
-
-// DSpace uses || as the multi-value delimiter — ; is treated as literal text.
-function multiJoin(values) {
-  return values
-    .flatMap((v) => (v || '').split(';').map((s) => s.trim()))
-    .filter(Boolean)
-    .join('||');
-}
 
 function buildAuthors(get, maxAuthors) {
   // WoS headers: "Author Full Names", "Authors", "AF", "AU"
@@ -88,32 +56,10 @@ function buildAuthors(get, maxAuthors) {
 }
 
 function buildSubject(get) {
-  // WoS Author Keywords (DE) + Keywords Plus (ID) + Categories (WC)
+  // WoS Author Keywords (DE) + Keywords Plus (ID)
   const authorKw = get('Author Keywords', 'DE');
   const plusKw = get('Keywords Plus', 'ID', 'Keywords');
   return multiJoin([authorKw, plusKw]);
-}
-
-function formatIssn(value) {
-  if (!value) return '';
-  const parts = String(value)
-    .split(/[;,|]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  return parts
-    .map((part) => {
-      if (/^[0-9A-Za-z]{4}-[0-9A-Za-z]{4}$/.test(part)) {
-        return part.toUpperCase();
-      }
-      const clean = part.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
-      if (clean.length >= 5 && clean.length <= 8) {
-        const padded = clean.padStart(8, '0');
-        return `${padded.slice(0, 4)}-${padded.slice(4)}`;
-      }
-      return part;
-    })
-    .join('||');
 }
 
 function buildSource(get) {
@@ -164,16 +110,16 @@ function buildYear(get) {
   if (year) return year;
   const dateStr = get('Publication Date', 'PD', 'Early Access Date', 'EA');
   if (dateStr) {
-    const m = dateStr.match(/\b(19\d\d|20\d\d)\b/);
+    const m = dateStr.match(/\b(1[789]\d{2}|20\d{2}|2100)\b/);
     if (m) return m[1];
   }
   return '';
 }
 
-function buildDoi(get) {
-  const rawDoi = get('DOI', 'DI', 'DOI Link');
-  if (!rawDoi) return '';
-  return rawDoi.replace(/^https?:\/\/doi\.org\//i, '').trim();
+function buildIssns(get) {
+  const printIssn = get('ISSN', 'SN');
+  const eIssn = get('eISSN', 'EI');
+  return formatIssn([printIssn, eIssn].filter(Boolean).join(';'));
 }
 
 function mapRowToDC(row, { maxAuthors = 0, wosIdField = 'dc.identifier.wos' } = {}) {
@@ -188,68 +134,68 @@ function mapRowToDC(row, { maxAuthors = 0, wosIdField = 'dc.identifier.wos' } = 
     'dc.publisher': get('Publisher', 'PU'),
     'dc.date.issued': buildYear(get),
     'dc.type': get('Document Type', 'DT'),
-    'dc.identifier.doi': buildDoi(get),
-    'dc.identifier.issn': formatIssn(get('ISSN', 'SN', 'eISSN', 'EI')),
+    'dc.identifier.doi': normalizeDoi(get('DOI', 'DI', 'DOI Link')),
+    'dc.identifier.issn': buildIssns(get),
     'dc.source': buildSource(get),
     'dc.language.iso': toIso(get('Language', 'LA')),
     'dc.rights': get('Open Access Designations', 'Open Access', 'OA'),
     'dc.description.provenance': 'Web of Science',
   };
 
-  // Map the WoS unique identifier to the chosen field (dc.identifier.wos or dc.identifier.other)
   mapped[wosIdField] = wosId;
-
   return mapped;
 }
 
 /**
  * Converts Web of Science tabular data (Buffer from CSV, TSV, TXT, XLSX, XLS)
  * into a DSpace metadata-import Dublin Core CSV string.
- *
- * @param {Buffer} buffer
- * @param {object} options
- * @param {string} [options.filename='']
- * @param {number} [options.maxAuthors=0]
- * @param {string} [options.collectionHandle='']
- * @param {string} [options.wosIdField='dc.identifier.wos']
- * @returns {Promise<{ csv: string, recordCount: number, detectedColumns: string[] }>}
  */
-export async function wosToDublinCoreCsv(buffer, {
-  filename = '',
-  maxAuthors = 0,
-  collectionHandle = '',
-  wosIdField = 'dc.identifier.wos',
-} = {}) {
+export async function wosToDublinCoreCsv(
+  buffer,
+  {
+    filename = '',
+    maxAuthors = 0,
+    collectionHandle = '',
+    wosIdField = 'dc.identifier.wos',
+    previewLimit = 0,
+  } = {},
+) {
+  const safeIdField = ALLOWED_WOS_ID_FIELDS.includes(wosIdField) ? wosIdField : 'dc.identifier.wos';
   const records = await loadTabularRecords(buffer, filename);
 
   if (!records || records.length === 0) {
-    throw new Error('No records found in the uploaded Web of Science file.');
+    const err = new Error('No records found in the uploaded Web of Science file.');
+    err.status = 400;
+    throw err;
   }
 
-  // Customize DC elements if user selected dc.identifier.other instead of dc.identifier.wos
-  const dcElements = DEFAULT_DC_ELEMENTS.map((el) => (el === 'dc.identifier.wos' ? wosIdField : el));
-
-  // DSpace CSV requirement: id and collection must be first two columns
+  const dcElements = DEFAULT_DC_ELEMENTS.map((el) => (el === 'dc.identifier.wos' ? safeIdField : el));
   const HEADER = ['id', 'collection', ...dcElements];
+  const detectedColumns = Object.keys(records[0] || {});
+  const slice = previewLimit > 0 ? records.slice(0, previewLimit) : records;
 
-  const rows = records.map((row) => {
-    const mapped = mapRowToDC(row, { maxAuthors, wosIdField });
-    // DSpace's MetadataImport CSV parser does not support multi-line quoted cells.
-    // Strip all newlines from every field value so each record stays on one CSV line.
-    return [
-      '+',
-      collectionHandle,
-      ...dcElements.map((el) => (mapped[el] || '').replace(/\r?\n/g, ' ')),
-    ];
+  const rows = slice.map((row) => {
+    const mapped = mapRowToDC(row, { maxAuthors, wosIdField: safeIdField });
+    return ['+', collectionHandle, ...dcElements.map((el) => stripLineBreaks(mapped[el]))];
   });
 
-  // Windows CRLF for Excel compatibility
+  if (previewLimit > 0) {
+    return {
+      csv: '',
+      header: HEADER,
+      rows,
+      recordCount: records.length,
+      detectedColumns,
+    };
+  }
+
   const csv = stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
 
   return {
     csv,
+    header: HEADER,
+    rows,
     recordCount: records.length,
-    detectedColumns: Object.keys(records[0] || {}),
+    detectedColumns,
   };
 }
-

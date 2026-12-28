@@ -17,7 +17,9 @@ router.post('/', upload.single('file'), async (req, res) => {
 
     const inputFormat = detectFormatFromFilename(req.file.originalname);
     if (!inputFormat) {
-      return res.status(400).json({ error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx or .xml.' });
+      return res.status(400).json({
+        error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx, .xls, or .xml.',
+      });
     }
 
     const fileBuffer = await fs.readFile(req.file.path);
@@ -39,7 +41,8 @@ router.post('/', upload.single('file'), async (req, res) => {
     });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Preview failed.' });
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Preview failed.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

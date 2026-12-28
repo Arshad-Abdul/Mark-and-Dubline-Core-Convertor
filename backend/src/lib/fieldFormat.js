@@ -6,6 +6,7 @@ export function isControlTag(tag) {
 
 // Renders the portion of a field that follows the tag, e.g. `10$aTitle :$bSubtitle /`
 // for data fields, or the raw value for control fields / LDR.
+// Escapes literal '$' inside subfield values to MarcEdit's `{dollar}` token.
 export function formatFieldContent(field) {
   if (isControlTag(field.tag)) {
     return field.value ?? '';
@@ -13,12 +14,18 @@ export function formatFieldContent(field) {
   const ind1 = field.ind1 === ' ' || !field.ind1 ? '\\' : field.ind1;
   const ind2 = field.ind2 === ' ' || !field.ind2 ? '\\' : field.ind2;
   const subfields = (field.subfields || [])
-    .map((sf) => `$${sf.code}${sf.value}`)
+    .map((sf) => `$${sf.code}${String(sf.value ?? '').replace(/\$/g, '{dollar}')}`)
     .join('');
   return `${ind1}${ind2}${subfields}`;
 }
 
+function unescapeMnemonic(val) {
+  return String(val || '').replace(/\{dollar\}/g, '$');
+}
+
 // Parses the portion of a field that follows the tag back into a field object.
+// Handles MarcEdit `{dollar}` escapes and literal currency `$` immediately after a
+// subfield code (e.g. `$c$49.99`) without splitting into bogus subfields.
 export function parseFieldContent(tag, content) {
   if (isControlTag(tag)) {
     return { tag, value: content };
@@ -29,12 +36,36 @@ export function parseFieldContent(tag, content) {
   const ind2 = rawInd2 === '\\' ? ' ' : rawInd2;
   const rest = content.slice(2);
   const subfields = [];
+
   if (rest.length > 0) {
-    const parts = rest.split('$').slice(1); // first split chunk is empty (before first $)
-    for (const part of parts) {
-      if (part.length === 0) continue;
-      subfields.push({ code: part[0], value: part.slice(1) });
+    let current = null;
+    for (let i = 0; i < rest.length; i += 1) {
+      const ch = rest[i];
+      const next = rest[i + 1];
+
+      const isSubfieldStart =
+        ch === '$' &&
+        next !== undefined &&
+        /[0-9A-Za-z]/.test(next) &&
+        !(current && current.value.length === 0);
+
+      if (isSubfieldStart) {
+        if (current) {
+          current.value = unescapeMnemonic(current.value);
+          subfields.push(current);
+        }
+        current = { code: next, value: '' };
+        i += 1; // consumed subfield code
+      } else if (current) {
+        current.value += ch;
+      }
+    }
+
+    if (current) {
+      current.value = unescapeMnemonic(current.value);
+      subfields.push(current);
     }
   }
+
   return { tag, ind1, ind2, subfields };
 }

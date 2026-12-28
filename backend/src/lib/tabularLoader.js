@@ -1,5 +1,17 @@
 import * as XLSX from 'xlsx';
 import { parse as parseCsv } from 'csv-parse/sync';
+import { getFileExtension } from './httpUtils.js';
+
+function disambiguateHeaders(headers) {
+  const counts = new Map();
+  return headers.map((raw, idx) => {
+    const base = String(raw ?? '').trim() || `column_${idx + 1}`;
+    const key = base.toLowerCase();
+    const seen = counts.get(key) || 0;
+    counts.set(key, seen + 1);
+    return seen === 0 ? base : `${base}_${seen + 1}`;
+  });
+}
 
 /**
  * Loads tabular data from a Buffer (CSV, TSV, TXT, XLSX, XLS)
@@ -10,7 +22,7 @@ import { parse as parseCsv } from 'csv-parse/sync';
  * @returns {Promise<Array<Record<string, string>>>}
  */
 export async function loadTabularRecords(buffer, filename = '') {
-  const ext = (filename.split('.').pop() || '').toLowerCase();
+  const ext = getFileExtension(filename);
 
   // 1. Try Excel parsing if extension is .xlsx, .xls, .xlsb, or .xlsm
   // Check magic bytes:
@@ -85,7 +97,7 @@ export async function loadTabularRecords(buffer, filename = '') {
   try {
     return parseCsv(text, {
       delimiter,
-      columns: true,
+      columns: disambiguateHeaders,
       skip_empty_lines: true,
       relax_column_count: true,
       relax_quotes: true,
@@ -97,7 +109,7 @@ export async function loadTabularRecords(buffer, filename = '') {
     console.warn(`Initial CSV parse failed (${parseErr.message}), retrying with quote: null fallback.`);
     return parseCsv(text, {
       delimiter,
-      columns: true,
+      columns: disambiguateHeaders,
       skip_empty_lines: true,
       relax_column_count: true,
       quote: null,

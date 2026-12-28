@@ -4,23 +4,30 @@ import { isControlTag } from './fieldFormat.js';
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
+  removeNSPrefix: true,
   isArray: (name) => ['record', 'controlfield', 'datafield', 'subfield'].includes(name),
   parseTagValue: false,
   parseAttributeValue: false,
   trimValues: false,
 });
 
+// Strip illegal XML 1.0 control characters before entity escaping.
+// eslint-disable-next-line no-control-regex
+const ILLEGAL_XML_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
+
 function escapeXml(value) {
   return String(value ?? '')
+    .replace(ILLEGAL_XML_CHARS, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
 
-// Parses MARCXML text into canonical records.
+// Parses MARCXML text (including namespace-prefixed `<marc:collection>`) into canonical records.
 export function parseMarcXml(text) {
-  const doc = parser.parse(text);
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const doc = parser.parse(clean);
   const collection = doc.collection || doc;
   const rawRecords = collection.record || [];
 

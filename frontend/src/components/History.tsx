@@ -1,61 +1,73 @@
-import type { HistoryEntry } from '../types';
-import { History as HistoryIcon, Clock, Trash2, ArrowRight } from 'lucide-react';
+import type { AppMode, HistoryEntry } from '../types';
+import { ArrowRight, Clock, Trash2 } from 'lucide-react';
 
 interface Props {
   entries: HistoryEntry[];
   onClear: () => void;
 }
 
+const TOOL_LABELS: Record<AppMode, string> = {
+  marc: 'MARC21',
+  scopus: 'Scopus',
+  wos: 'Web of Science',
+  book: 'Book Catalog',
+};
+
 export default function History({ entries, onClear }: Props) {
   if (entries.length === 0) return null;
 
   return (
-    <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800">
-      <div className="flex items-center justify-between mb-3 px-1">
-        <div className="flex items-center gap-2">
-          <HistoryIcon className="h-4 w-4 text-slate-500" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Recent Batch Conversions
-          </h2>
-        </div>
+    <section aria-label="Recent conversions" className="mt-8 pt-6 border-t border-[#E4E2DA] dark:border-[#262A33]">
+      <div className="flex items-center justify-between mb-3">
+        <h2 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+          Recent Conversions ({entries.length})
+        </h2>
         <button
           type="button"
           onClick={onClear}
-          className="flex items-center gap-1 text-xs text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+          className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-rose-700 dark:text-zinc-400 dark:hover:text-rose-400 transition-colors cursor-pointer"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          <span>Clear history</span>
+          <span>Clear</span>
         </button>
       </div>
 
-      <ul className="flex flex-col gap-2">
+      <ul className="divide-y divide-[#ECEAE2] dark:divide-[#242832] rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21]">
         {entries.map((entry) => (
           <li
             key={entry.id}
-            className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 text-xs shadow-xs"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-2.5 text-xs"
           >
             <div className="flex flex-col gap-0.5 min-w-0">
-              <div className="flex items-center gap-1.5 font-medium text-slate-900 dark:text-slate-100">
-                <span className="truncate max-w-[200px]">{entry.filename}</span>
-                <ArrowRight className="h-3 w-3 text-slate-400 shrink-0" />
-                <span className="text-blue-700 dark:text-blue-400 font-mono truncate max-w-[200px]">{entry.outputFilename}</span>
+              <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
+                <span className="truncate max-w-[220px]">{entry.filename}</span>
+                <ArrowRight className="h-3 w-3 text-zinc-400 shrink-0" />
+                <span className="font-mono text-[#1B365D] dark:text-blue-300 truncate max-w-[240px]">
+                  {entry.outputFilename}
+                </span>
               </div>
-              <div className="flex items-center gap-2 text-slate-400 text-[11px]">
+              <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400 text-[11px]">
                 <Clock className="h-3 w-3 shrink-0" />
                 <span>{new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                 <span>·</span>
-                <span>{entry.recordCount.toLocaleString()} record{entry.recordCount === 1 ? '' : 's'}</span>
+                <span>{TOOL_LABELS[entry.tool] || entry.tool}</span>
+                <span>·</span>
+                <span>
+                  {entry.recordCount.toLocaleString()} {entry.recordCount === 1 ? 'record' : 'records'}
+                </span>
                 {entry.warningsCount > 0 && (
-                  <span className="text-amber-600 dark:text-amber-400 font-medium">· {entry.warningsCount} warnings</span>
+                  <span className="text-amber-700 dark:text-amber-400">
+                    · {entry.warningsCount} {entry.warningsCount === 1 ? 'warning' : 'warnings'}
+                  </span>
                 )}
               </div>
             </div>
-            <span className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 text-[11px] font-mono font-semibold uppercase shrink-0 ml-3">
-              {entry.outputFormat}
+            <span className="font-mono text-[11px] font-medium uppercase text-zinc-600 dark:text-zinc-300 bg-[#F3F1EB] dark:bg-[#232731] px-2 py-0.5 rounded self-start sm:self-center shrink-0">
+              {entry.outputLabel}
             </span>
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }

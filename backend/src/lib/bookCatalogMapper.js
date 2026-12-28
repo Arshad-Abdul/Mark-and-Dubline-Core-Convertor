@@ -5,6 +5,7 @@ import { parseMarcMnemonic } from './marcMnemonic.js';
 import { parseMarcXml } from './marcXml.js';
 import { recordsToGrid } from './tabular.js';
 import { getFieldLabel, getSubfieldLabel } from './marcDictionary.js';
+import { getFileExtension } from './httpUtils.js';
 
 export const BOOK_CATALOG_COLUMNS = [
   'title',
@@ -22,23 +23,25 @@ export const BOOK_CATALOG_COLUMNS = [
 ];
 
 export const COLUMN_DEFINITIONS = {
-  title:       { label: 'Book Title',               description: 'Book title',                     required: true },
-  author:      { label: 'Author(s)',                description: 'Author name(s)',                 required: false },
-  isbn:        { label: 'ISBN',                     description: 'ISBN-10 or ISBN-13',             required: false },
-  publisher:   { label: 'Publisher',                description: 'Publisher name',                 required: false },
-  year:        { label: 'Publication Year',         description: 'Publication year (YYYY)',        required: false },
-  subject:     { label: 'Subject 1 (Primary)',      description: 'e.g. Computer Science, Physics', required: false },
-  subject_2:   { label: 'Subject 2',                description: 'Secondary subject',              required: false },
-  subject_3:   { label: 'Subject 3',                description: 'Tertiary subject',               required: false },
-  subject_4:   { label: 'Subject 4',                description: 'Additional subject',              required: false },
-  subject_5:   { label: 'Subject 5',                description: 'Additional subject',              required: false },
-  description: { label: 'Description / Abstract',   description: 'Book description or abstract',   required: false },
-  coverUrl:    { label: 'Cover Image URL',          description: 'https:// URL to cover image',    required: false },
-  category:    { label: 'Category / Genre',         description: 'Category or genre',              required: false },
-  pages:       { label: 'Page Count',               description: 'Number of pages',                required: false },
-  url:         { label: 'Resource / Book URL',      description: 'Link to book / e-book',          required: false },
-  price:       { label: 'Price',                    description: 'Price in local currency',        required: false },
+  title:       { label: 'Book Title',             description: 'Book title',                     required: true },
+  author:      { label: 'Author(s)',              description: 'Author name(s)',                 required: false },
+  isbn:        { label: 'ISBN',                   description: 'ISBN-10 or ISBN-13',             required: false },
+  publisher:   { label: 'Publisher',              description: 'Publisher name',                 required: false },
+  year:        { label: 'Publication Year',       description: 'Publication year (YYYY)',        required: false },
+  subject:     { label: 'Subject 1 (Primary)',    description: 'Primary subject heading',        required: false },
+  subject_2:   { label: 'Subject 2',              description: 'Secondary subject',              required: false },
+  subject_3:   { label: 'Subject 3',              description: 'Tertiary subject',               required: false },
+  subject_4:   { label: 'Subject 4',              description: 'Additional subject',             required: false },
+  subject_5:   { label: 'Subject 5',              description: 'Additional subject',             required: false },
+  description: { label: 'Description / Abstract', description: 'Book description or abstract',   required: false },
+  coverUrl:    { label: 'Cover Image URL',        description: 'https:// URL to cover image',    required: false },
+  category:    { label: 'Category / Genre',       description: 'Category or genre',              required: false },
+  pages:       { label: 'Page Count',             description: 'Number of pages',                required: false },
+  url:         { label: 'Resource / Book URL',    description: 'Link to book / e-book',          required: false },
+  price:       { label: 'Price',                  description: 'Price in local currency',        required: false },
 };
+
+const EMPTY_PRICE_RE = /^(?:no price|unpriced|free|n\/?a)$/i;
 
 // Prioritized aliases for auto-detection across CSV, Excel, and MARC (.mrc, .mrk, .xml)
 const FIELD_ALIASES = {
@@ -139,18 +142,15 @@ function cleanAuthorName(str) {
 
 /**
  * Loads catalog records from any file: MARC (.mrc, .mrk, .xml), CSV, TSV, TXT, Excel (.xlsx, .xls)
- * @param {Buffer} buffer
- * @param {string} [filename='']
- * @returns {Promise<{ records: Array<Record<string, string>>, detectedColumns: string[], columnLabels: Record<string, string>, hasMultipleSubjects: boolean }>}
  */
 export async function loadCatalogRecords(buffer, filename = '') {
-  const ext = (filename.split('.').pop() || '').toLowerCase();
+  const ext = getFileExtension(filename);
 
   let marcRecords = null;
 
   // 1. Check if MRC (binary MARC21)
   const isMrcExt = ext === 'mrc';
-  const isMrcSignature = buffer.length >= 25 && /^\d{5}/.test(buffer.slice(0, 5).toString('binary'));
+  const isMrcSignature = buffer.length >= 25 && /^\d{5}/.test(buffer.subarray(0, 5).toString('ascii'));
   if (isMrcExt || isMrcSignature) {
     try {
       const parsed = parseMarcBinary(buffer);
@@ -163,7 +163,7 @@ export async function loadCatalogRecords(buffer, filename = '') {
   // 2. Check if MRK (MarcEdit / Mnemonic text)
   if (!marcRecords) {
     const isMrkExt = ext === 'mrk';
-    const textSample = buffer.slice(0, 2000).toString('utf-8');
+    const textSample = buffer.subarray(0, 2000).toString('utf-8').replace(/^\uFEFF/, '');
     const isMrkSignature = /^=(LDR|\d{3})\s/m.test(textSample);
     if (isMrkExt || isMrkSignature) {
       try {
@@ -178,8 +178,8 @@ export async function loadCatalogRecords(buffer, filename = '') {
   // 3. Check if XML / MARCXML
   if (!marcRecords) {
     const isXmlExt = ext === 'xml' || ext === 'marcxml';
-    const textSample = buffer.slice(0, 2000).toString('utf-8');
-    const isXmlMarc = textSample.includes('<record') || textSample.includes('<collection');
+    const textSample = buffer.subarray(0, 2000).toString('utf-8');
+    const isXmlMarc = /<(?:\w+:)?(?:record|collection)\b/.test(textSample);
     if (isXmlExt && isXmlMarc) {
       try {
         const parsed = parseMarcXml(buffer.toString('utf-8'));
@@ -216,7 +216,7 @@ export async function loadCatalogRecords(buffer, filename = '') {
       const tB = (obj['245$b'] || '').replace(/\s*[:/=;,]\s*$/, '').trim();
       obj['245$a+$b'] = tA && tB ? `${tA}: ${tB}` : (tA || tB || obj['246$a'] || obj['130$a'] || '');
 
-      // 2. Authors (Combine 100$a, 700$a, 110$a, or 245$c)
+      // 2. Authors (Combine 100$a, 700$a, 110$a, 710$a, or 245$c)
       const authorsList = [];
       if (obj['100$a']) {
         authorsList.push(...obj['100$a'].split(' | ').map(cleanAuthorName));
@@ -226,6 +226,9 @@ export async function loadCatalogRecords(buffer, filename = '') {
       }
       if (authorsList.length === 0 && obj['110$a']) {
         authorsList.push(...obj['110$a'].split(' | ').map(cleanAuthorName));
+      }
+      if (authorsList.length === 0 && obj['710$a']) {
+        authorsList.push(...obj['710$a'].split(' | ').map(cleanAuthorName));
       }
       if (authorsList.length === 0 && obj['245$c']) {
         const rawC = obj['245$c'].replace(/^(?:edited by|by|written by|compiled by)\s+/i, '').replace(/\.$/, '').trim();
@@ -248,9 +251,9 @@ export async function loadCatalogRecords(buffer, filename = '') {
       }
       obj['MARC_YEAR'] = yr;
 
-      // 6. Subjects (600-699: 600, 610, 611, 630, 650, 651, 653, 654, 655, etc.) - EACH SUBJECT IN ITS OWN FIELD
+      // 6. Subjects (600-699) — each subject heading in its own field
       const subjectFields = (marcRecords[recordIdx]?.fields || []).filter(
-        (f) => f.tag && /^6\d\d$/.test(f.tag)
+        (f) => f.tag && /^6\d\d$/.test(f.tag),
       );
 
       const subjects = [];
@@ -275,7 +278,6 @@ export async function loadCatalogRecords(buffer, filename = '') {
         }
       }
 
-      // Fallback if no 6xx fields found in raw fields: check grid values
       if (subjects.length === 0) {
         const fallbackSubjs = [
           ...(obj['650$a'] ? obj['650$a'].split(' | ') : []),
@@ -305,9 +307,9 @@ export async function loadCatalogRecords(buffer, filename = '') {
       // 9. Pages
       obj['MARC_PAGES'] = obj['300$a'] || '';
 
-      // 10. Price (Sanitize literal "No price" so manual price or fallback applies)
+      // 10. Price (Sanitize placeholder values so fallback/manual values apply)
       let priceVal = obj['020$c'] || obj['365$b'] || '';
-      if (/^(?:no price|unpriced|free|n\/?a)$/i.test(priceVal.trim())) {
+      if (EMPTY_PRICE_RE.test(priceVal.trim())) {
         priceVal = '';
       }
       obj['MARC_PRICE'] = priceVal;
@@ -362,26 +364,40 @@ export async function loadCatalogRecords(buffer, filename = '') {
     columnLabels[c] = c;
   }
 
-  // Check if CSV has a subject column with multiple values separated by semicolon
+  // Check if CSV has a subject column with multiple values separated by semicolon or pipe.
+  // IMPORTANT: populate subject_1 for EVERY row (including single-subject rows) so
+  // single-subject rows are never wiped out when split-subject columns are generated.
   const subjectKey = detectedColumns.find((c) => /^(subject|subjects|keywords|topic)$/i.test(c));
   if (subjectKey) {
-    for (const r of rows) {
-      const val = r[subjectKey];
-      if (val && (val.includes(';') || val.includes('|'))) {
-        hasMultipleSubjects = true;
-        const parts = val.split(/[;|]/).map((s) => s.trim()).filter(Boolean);
-        r['subject_1'] = parts[0] || '';
-        r['subject_2'] = parts[1] || '';
-        r['subject_3'] = parts[2] || '';
-        r['subject_4'] = parts[3] || '';
-        r['subject_5'] = parts[4] || '';
-      }
-    }
+    let maxCsvSubjects = 1;
+    const splitPerRow = rows.map((r) => {
+      const val = String(r[subjectKey] ?? '').trim();
+      if (!val) return [];
+      const parts = val.split(/[;|]/).map((s) => s.trim()).filter(Boolean);
+      const unique = [...new Set(parts)];
+      if (unique.length > 1) hasMultipleSubjects = true;
+      if (unique.length > maxCsvSubjects) maxCsvSubjects = unique.length;
+      return unique;
+    });
+
     if (hasMultipleSubjects) {
-      for (let i = 1; i <= 5; i++) {
-        detectedColumns.unshift(`subject_${i}`);
-        columnLabels[`subject_${i}`] = `Subject ${i}`;
+      const cappedMax = Math.min(15, maxCsvSubjects);
+      rows.forEach((r, idx) => {
+        const parts = splitPerRow[idx];
+        for (let i = 0; i < cappedMax; i++) {
+          r[`subject_${i + 1}`] = parts[i] || '';
+        }
+      });
+
+      const syntheticSubjectCols = [];
+      for (let i = 1; i <= cappedMax; i++) {
+        const key = `subject_${i}`;
+        if (!detectedColumns.includes(key)) {
+          syntheticSubjectCols.push(key);
+        }
+        columnLabels[key] = `Subject ${i}`;
       }
+      detectedColumns.unshift(...syntheticSubjectCols);
     }
   }
 
@@ -390,11 +406,6 @@ export async function loadCatalogRecords(buffer, filename = '') {
 
 /**
  * Automatically detects the best source column match for each of the target columns.
- * Prioritizes aliases in their defined order.
- *
- * @param {string[]} sourceHeaders
- * @param {string[]} [targetColumns=BOOK_CATALOG_COLUMNS]
- * @returns {Record<string, string | null>}
  */
 export function autoDetectMapping(sourceHeaders = [], targetColumns = BOOK_CATALOG_COLUMNS, options = {}) {
   const mapping = {};
@@ -408,11 +419,11 @@ export function autoDetectMapping(sourceHeaders = [], targetColumns = BOOK_CATAL
   for (const targetCol of targetColumns) {
     if (targetCol === 'subject' && options.splitSubjects !== false) {
       if (sourceHeaders.includes('MARC_SUBJECT_1') || sourceHeaders.includes('subject_1')) {
-        continue; // let alias matching assign MARC_SUBJECT_1 or subject_1 to subject
+        continue;
       }
     }
     const exact = sourceHeaders.find(
-      (h) => !usedHeaders.has(h) && normalizeHeader(h) === normalizeHeader(targetCol)
+      (h) => !usedHeaders.has(h) && normalizeHeader(h) === normalizeHeader(targetCol),
     );
     if (exact) {
       mapping[targetCol] = exact;
@@ -423,7 +434,7 @@ export function autoDetectMapping(sourceHeaders = [], targetColumns = BOOK_CATAL
   // 2. Alias matches in priority order
   for (const targetCol of targetColumns) {
     if (mapping[targetCol]) continue;
-    
+
     let aliases = FIELD_ALIASES[targetCol] || [];
     if (targetCol.startsWith('subject_')) {
       const num = targetCol.replace('subject_', '');
@@ -437,18 +448,14 @@ export function autoDetectMapping(sourceHeaders = [], targetColumns = BOOK_CATAL
         `keyword ${num}`,
       ];
     } else if (targetCol === 'subject' && options.splitSubjects === false) {
-      aliases = [
-        'MARC_SUBJECTS',
-        ...aliases,
-      ];
+      aliases = ['MARC_SUBJECTS', ...aliases];
     }
 
-    // Exact alias match by priority order of aliases
     let matched = null;
     for (const alias of aliases) {
       const normAlias = normalizeHeader(alias);
       const found = sourceHeaders.find(
-        (h) => !usedHeaders.has(h) && normalizeHeader(h) === normAlias
+        (h) => !usedHeaders.has(h) && normalizeHeader(h) === normAlias,
       );
       if (found) {
         matched = found;
@@ -456,7 +463,6 @@ export function autoDetectMapping(sourceHeaders = [], targetColumns = BOOK_CATAL
       }
     }
 
-    // Substring / word match fallback
     if (!matched) {
       for (const alias of aliases) {
         const normA = normalizeHeader(alias);
@@ -504,33 +510,55 @@ export function expandScientificNotation(str) {
 }
 
 /**
+ * Validates an ISBN-13 check digit (EAN-13 modulo 10).
+ */
+export function isValidIsbn13(rawDigits) {
+  const digits = String(rawDigits || '').replace(/[\s-]/g, '');
+  if (!/^97[89]\d{10}$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < 13; i += 1) {
+    sum += Number(digits[i]) * (i % 2 === 0 ? 1 : 3);
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * Validates an ISBN-10 check digit (modulo 11).
+ */
+export function isValidIsbn10(rawDigits) {
+  const clean = String(rawDigits || '').replace(/[\s-]/g, '').toUpperCase();
+  if (!/^\d{9}[\dX]$/.test(clean)) return false;
+  let sum = 0;
+  for (let i = 0; i < 10; i += 1) {
+    const val = clean[i] === 'X' ? 10 : Number(clean[i]);
+    sum += val * (10 - i);
+  }
+  return sum % 11 === 0;
+}
+
+/**
  * Normalizes an ISBN value: removes prefixes, expands scientific notation, preserves digits and hyphens.
  */
 export function cleanIsbn(val) {
   if (!val) return '';
   let str = String(val).trim();
 
-  // 1. Expand scientific notation if coming from Excel (e.g. 9.780190050108E+12 or 9.78019E+12)
   if (/[eE]\+?\d+/i.test(str)) {
     str = expandScientificNotation(str);
   }
 
-  // 2. Strip prefixes like "ISBN:", "ISBN-13:", "ISBN-10:"
   const stripped = str.replace(/^(?:isbn(?:-?1[03])?[:\s]*)/i, '').trim();
 
-  // 3. Match 13-digit ISBN (starts with 978 or 979, with optional hyphens)
   const match13 = stripped.match(/\b(97[89][-\s]?(?:\d[-\s]?){9}[\dXx])\b/);
   if (match13) {
     return match13[1].replace(/\s+/g, '-').trim();
   }
 
-  // 4. Match 10-digit ISBN (with optional hyphens)
   const match10 = stripped.match(/\b(?:\d[-\s]?){9}[\dXx]\b/);
   if (match10) {
     return match10[0].replace(/\s+/g, '-').trim();
   }
 
-  // 5. Fallback to any general ISBN sequence
   const matchGen = stripped.match(/[0-9]{1,5}[-\s]?[0-9]+[-\s]?[0-9]+[-\s]?[0-9]+[-\s]?[0-9Xx]/);
   if (matchGen) {
     return matchGen[0].replace(/\s+/g, '-').trim();
@@ -540,27 +568,25 @@ export function cleanIsbn(val) {
 }
 
 /**
- * Extracts a valid 13-digit or 10-digit ISBN from any string (URL, DOI, note, text).
- * Discards values ending with 4 or more zeros (which indicate float truncation like 9780190000000).
+ * Extracts a check-digit-validated 13-digit or 10-digit ISBN from any string (URL, DOI, note).
+ * Discards float-truncated patterns (ending in 4+ zeros) and random 10-digit numbers/timestamps.
  */
 export function extractValidIsbn(val) {
   if (!val) return '';
   const str = String(val);
 
-  // Look for 13-digit ISBN (starts with 978 or 979)
-  const matches13 = str.matchAll(/\b(97[89][-\s]?(?:\d[-\s]?){9}[\dXx])\b/g);
+  const matches13 = str.matchAll(/\b(97[89][-\s]?(?:\d[-\s]?){9}\d)\b/g);
   for (const m of matches13) {
     const rawDigits = m[1].replace(/[\s-]/g, '');
-    if (rawDigits.length === 13 && !/0{4,}$/.test(rawDigits)) {
+    if (rawDigits.length === 13 && !/0{4,}$/.test(rawDigits) && isValidIsbn13(rawDigits)) {
       return m[1].replace(/\s+/g, '-').trim();
     }
   }
 
-  // Look for 10-digit ISBN
   const matches10 = str.matchAll(/\b(?:\d[-\s]?){9}[\dXx]\b/g);
   for (const m of matches10) {
     const rawDigits = m[0].replace(/[\s-]/g, '');
-    if (rawDigits.length === 10 && !/0{4,}$/.test(rawDigits)) {
+    if (rawDigits.length === 10 && !/0{4,}$/.test(rawDigits) && isValidIsbn10(rawDigits)) {
       return m[0].replace(/\s+/g, '-').trim();
     }
   }
@@ -569,16 +595,14 @@ export function extractValidIsbn(val) {
 }
 
 /**
- * Tries to recover a valid 10- or 13-digit ISBN from other fields in the record
- * (such as URL, DOI, 776$z, 020$z, 024$a, notes, description) when the primary ISBN
- * column was truncated or corrupted by Excel's scientific notation (e.g. 9.78E+12 or 9780190000000).
+ * Tries to recover a valid check-digit-verified ISBN from other fields in the record
+ * (URL, DOI, 776$z, 020$z, 024$a, etc.) when the primary ISBN column was truncated by Excel.
  */
 export function recoverIsbnFromRecord(record) {
   if (!record || typeof record !== 'object') return '';
 
-  // 1. Check priority fields first: url, doi, 856$u, 776$z, 020$z, 024$a, link
   const priorityKeys = [
-    'url', 'doi', '856$u', '776$z', '020$z', '024$a', 'link', 'permalink', 'identifier', 'id'
+    'url', 'doi', '856$u', '776$z', '020$z', '024$a', 'link', 'permalink', 'identifier', 'id',
   ];
 
   for (const k of priorityKeys) {
@@ -588,10 +612,9 @@ export function recoverIsbnFromRecord(record) {
     }
   }
 
-  // 2. Scan remaining fields (excluding author, publisher, year, pages)
+  const skipKeys = /^(?:LDR|00[1-9]|author|publisher|year|pages|MARC_YEAR|MARC_PAGES|MARC_AUTHORS|MARC_PUBLISHER)$/i;
   for (const [k, v] of Object.entries(record)) {
-    if (priorityKeys.includes(k) || !v) continue;
-    if (/^(?:author|publisher|year|pages)$/i.test(k)) continue;
+    if (priorityKeys.includes(k) || !v || skipKeys.test(k)) continue;
     const candidate = extractValidIsbn(v);
     if (candidate) return candidate;
   }
@@ -600,9 +623,8 @@ export function recoverIsbnFromRecord(record) {
 }
 
 /**
- * Formats a clean 13-digit or 10-digit ISBN with standard prefix hyphens so Microsoft Excel
- * will treat it as text and NEVER convert it into scientific notation (e.g. 9.78E+12).
- * e.g. "9780190050108" -> "978-0190050108"
+ * Formats a clean 13-digit ISBN with a prefix hyphen so Microsoft Excel
+ * treats it as text instead of scientific notation (9.78E+12).
  */
 export function formatExcelSafeIsbn(val) {
   if (!val) return '';
@@ -626,13 +648,27 @@ export function extractYear(val) {
 }
 
 /**
- * Cleans page numbers, e.g. "ix, 342 p." -> "342" or "256 pages" -> "256".
+ * Cleans page numbers:
+ * - "450" -> "450"
+ * - "ix, 342 p." -> "342"
+ * - "1 online resource (xii, 779 pages)." -> "779"
+ * - "1 online resource." -> ""
+ * - "Volume 1" -> ""
  */
 export function cleanPages(val) {
   if (!val) return '';
   const str = String(val).trim();
-  const match = str.match(/\b(\d+)\s*(?:p(?:ages?|\.)?|$)/i);
-  return match ? match[1] : str;
+  if (/^\d+$/.test(str)) return str;
+
+  const pageMatch = str.match(/\b(\d+)\s*(?:p(?:ages?|gs?|p)?\.?|leaves|leaf)\b/i);
+  if (pageMatch) return pageMatch[1];
+
+  // Non-paginated physical extent strings (e.g. "1 online resource.", "1 volume (unpaged)")
+  if (/(?:online\s+resource|unpaged|volumes?|vols?\.?|audio|video|disc|cm\b)/i.test(str)) {
+    return '';
+  }
+
+  return str;
 }
 
 /**
@@ -646,7 +682,7 @@ export function cleanPunctuation(val) {
 }
 
 /**
- * Sanitizes multi-line text into clean single-line or normalized representation.
+ * Sanitizes multi-line text into clean single-line representation.
  */
 export function sanitizeText(val) {
   if (val == null) return '';
@@ -665,7 +701,7 @@ export function resolveTargetColumns(options = {}, records = []) {
     return options.targetColumns;
   }
 
-  const shouldSplit = options.splitSubjects !== false; // enabled by default if multiple subjects exist
+  const shouldSplit = options.splitSubjects !== false;
 
   let maxSubjectCount = 1;
   if (shouldSplit) {
@@ -695,34 +731,32 @@ export function resolveTargetColumns(options = {}, records = []) {
 /**
  * Transforms records from ANY format (MARC .mrc/.mrk/.xml, CSV, Excel, TSV)
  * into standard Book Catalog CSV format.
- *
- * Each subject is cleanly output in its own column (subject, subject_2, subject_3...).
- *
- * @param {Buffer} fileBuffer
- * @param {object} options
- * @param {string} [options.filename='']
- * @param {boolean} [options.splitSubjects=true]
- * @param {string[]} [options.targetColumns]
- * @param {Record<string, string | null>} [options.mapping={}]
- * @param {Record<string, string>} [options.customDefaults={}]
- * @param {Record<string, string>} [options.customOverrides={}]
- * @returns {Promise<{ csv: string, recordCount: number, detectedColumns: string[], columnLabels: Record<string, string>, effectiveMapping: Record<string, string | null>, targetColumns: string[], hasMultipleSubjects: boolean }>}
  */
 export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
-  const { records, detectedColumns, columnLabels, hasMultipleSubjects } = await loadCatalogRecords(fileBuffer, options.filename || '');
+  const { records, detectedColumns, columnLabels, hasMultipleSubjects } = await loadCatalogRecords(
+    fileBuffer,
+    options.filename || '',
+  );
   if (!records || records.length === 0) {
-    throw new Error('The uploaded file does not contain any valid records.');
+    const err = new Error('The uploaded file does not contain any valid records.');
+    err.status = 400;
+    throw err;
   }
 
   const targetColumns = resolveTargetColumns(options, records);
-  const suggestedMapping = autoDetectMapping(detectedColumns, targetColumns, options);
-  const effectiveMapping = { ...suggestedMapping, ...(options.mapping || {}) };
+  const autoMapping = autoDetectMapping(detectedColumns, targetColumns, options);
+  const effectiveMapping = { ...autoMapping, ...(options.mapping || {}) };
   const customDefaults = options.customDefaults || {};
   const customOverrides = options.customOverrides || {};
+  const previewLimit = options.previewLimit > 0 ? options.previewLimit : 0;
 
+  const slice = previewLimit > 0 ? records.slice(0, previewLimit) : records;
   const rows = [];
-  for (const record of records) {
+  const previewRows = [];
+
+  for (const record of slice) {
     const row = {};
+    const arrayRow = [];
     for (const col of targetColumns) {
       let val = '';
 
@@ -732,7 +766,7 @@ export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
         const sourceCol = effectiveMapping[col];
         val = sourceCol && record[sourceCol] != null ? String(record[sourceCol]).trim() : '';
 
-        if (col === 'price' && /^(?:no price|unpriced|n\/?a)$/i.test(val)) {
+        if (col === 'price' && EMPTY_PRICE_RE.test(val)) {
           val = '';
         }
 
@@ -745,8 +779,6 @@ export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
       if (col === 'isbn') {
         val = cleanIsbn(val);
         const digitsOnly = val.replace(/\D/g, '');
-        // If ISBN was truncated or corrupted by Excel float scientific notation
-        // (e.g. 9780190000000 or 9780000000000), or empty/short, recover from url/doi/record
         if (!val || (digitsOnly.length === 13 && /0{4,}$/.test(digitsOnly)) || digitsOnly.length < 10) {
           const recovered = recoverIsbnFromRecord(record);
           if (recovered) {
@@ -767,8 +799,29 @@ export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
       }
 
       row[col] = val;
+      if (previewLimit > 0) arrayRow.push(val);
     }
-    rows.push(row);
+
+    if (previewLimit > 0) {
+      previewRows.push(arrayRow);
+    } else {
+      rows.push(row);
+    }
+  }
+
+  if (previewLimit > 0) {
+    return {
+      csv: '',
+      header: targetColumns,
+      rows: previewRows,
+      recordCount: records.length,
+      detectedColumns,
+      columnLabels,
+      autoMapping,
+      effectiveMapping,
+      targetColumns,
+      hasMultipleSubjects,
+    };
   }
 
   const csv = stringifyCsv(rows, {
@@ -780,9 +833,12 @@ export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
 
   return {
     csv,
+    header: targetColumns,
+    rows: [],
     recordCount: rows.length,
     detectedColumns,
     columnLabels,
+    autoMapping,
     effectiveMapping,
     targetColumns,
     hasMultipleSubjects,

@@ -3,6 +3,7 @@ import { parseMarcMnemonic, writeMarcMnemonic } from './marcMnemonic.js';
 import { parseMarcXml, writeMarcXml } from './marcXml.js';
 import { recordsToGrid, gridToRecords, gridToCsv, csvToGrid, gridToXlsx, xlsxToGrid } from './tabular.js';
 import { validateRecords } from './validate.js';
+import { getFileExtension } from './httpUtils.js';
 
 export const SUPPORTED_FORMATS = ['mrc', 'mrk', 'csv', 'xlsx', 'marcxml'];
 
@@ -43,7 +44,8 @@ export async function writeOutput(records, format, options = {}) {
 const EXTENSION_TO_FORMAT = { xls: 'xlsx', xml: 'marcxml' };
 
 export function detectFormatFromFilename(filename) {
-  const ext = filename.split('.').pop().toLowerCase();
+  const ext = getFileExtension(filename);
+  if (!ext) return null;
   if (EXTENSION_TO_FORMAT[ext]) return EXTENSION_TO_FORMAT[ext];
   if (SUPPORTED_FORMATS.includes(ext)) return ext;
   return null;

@@ -1,51 +1,59 @@
-# MARC Convertor
+# Catalog Convertor
 
-Convert library catalog records between **.mrc** (MARC21 binary / ISO 2709), **.mrk** (MARC mnemonic/breaker text), **CSV**, **Excel (.xlsx)**, and **MARCXML (.xml)** — in the browser, with a drag-and-drop UI.
+Web utility for converting library and institutional repository metadata across four workflows:
 
-## Structure
+1. **MARC21 Conversion** — convert single files or multi-file batches between Binary MARC (`.mrc`), MarcEdit Mnemonic (`.mrk`), MARCXML (`.xml`), CSV (`.csv`), and Excel (`.xlsx`, `.xls` input) with tag filtering, validation warnings, and full UTF-8 preservation.
+2. **Scopus → DSpace Dublin Core** — convert Elsevier Scopus CSV/TSV/Excel exports into DSpace 5–8 batch metadata-import CSV (`id`, `collection`, and 14 Dublin Core fields).
+3. **Web of Science → DSpace Dublin Core** — convert Clarivate Web of Science `.xls`, `.xlsx`, UTF-16LE `.txt`/`.tsv`, and `.csv` exports into DSpace Dublin Core CSV (combining print `ISSN` and `eISSN`, normalizing DOIs, and supporting `dc.identifier.wos` or `dc.identifier.other`).
+4. **Catalog → Standard Book CSV** — map any `.mrc`, `.mrk`, `.xml`, `.csv`, `.tsv`, or Excel file into a 12-column Book Catalog CSV (`title`, `author`, `isbn`, `publisher`, `year`, `subject` + split subject columns, `description`, `coverUrl`, `category`, `pages`, `url`, `price`), with manual field overrides, fallback values, Excel-safe hyphenated ISBN formatting, and check-digit-validated ISBN recovery from DOI/URL fields.
 
-- `backend/` — Express API. Parses the uploaded file into a canonical record model and re-serializes it into the requested format. All conversion logic lives in `backend/src/lib/`:
-  - `marcBinary.js` — ISO 2709 (.mrc) reader/writer
-  - `marcMnemonic.js` — .mrk reader/writer (record boundaries are driven by `=LDR`, not blank lines)
-  - `marcXml.js` — MARCXML reader/writer
-  - `tabular.js` — record ⇄ grid mapping (one column per tag/subfield, with optional human-readable labels), plus CSV/XLSX reader/writer
-  - `marcDictionary.js` — MARC21 field/subfield label lookup used for readable headers
-  - `validate.js` — sanity checks (missing leader/title, duplicate control numbers, malformed tags) surfaced as warnings
-  - `convert.js` — orchestrator: format detection, field filtering, warnings
-  - `routes/convert.js` — single-file conversion; `routes/preview.js` — preview + tag list without downloading; `routes/batch.js` — multi-file conversion zipped together
-- `frontend/` — Vite + React + TypeScript + Tailwind UI. Drag-and-drop (multi-file) upload, live preview with a tag/field checklist, output format picker, readable-header toggle, warnings panel, and locally-persisted conversion history/settings (no accounts, no server-side storage).
+## Project Structure
 
-## Running locally
+- `backend/` — Express API (`PORT=4000` by default). Serves `/api/*` endpoints and automatically serves `frontend/dist` in single-server production deployments.
+- `frontend/` — React + TypeScript + Vite + Tailwind UI (`localhost:5176` in dev and preview, proxying `/api` to `localhost:4000`).
 
-From the project root:
+## Local Development
 
 ```bash
-npm run install:all   # installs backend + frontend dependencies
-npm run dev            # starts backend (:4000) and frontend (:5173) together
+npm run install:all   # install backend and frontend dependencies
+npm run dev           # start backend (:4000) and frontend (:5176, LAN-exposed)
 ```
 
-Then open http://localhost:5173 — Vite proxies `/api` requests to the backend.
+For localhost-only dev without LAN binding, run `npm run dev:local`.
 
-To expose the frontend on your local network (e.g. to test from a phone), use `npm run dev:host` instead.
+## Testing & Verification
 
-If you'd rather run them in separate terminals: `npm run dev --prefix backend` and `npm run dev --prefix frontend`.
+```bash
+npm test              # backend Jest suite
+npm run lint          # frontend ESLint check
+npm run build         # TypeScript check + Vite production bundle
+```
 
-## Features
+## Hosting & Production Deployment
 
-- **Single or batch conversion** — drop one file for a direct download, or several files at once for a zip (with a bundled `conversion-report.json`).
-- **Live preview** — for single-file conversions, see the first 20 records as a table before downloading, plus the full list of fields detected with counts.
-- **Field filtering** — uncheck any tag in the preview to exclude it from the output (applies to every output format, not just CSV/Excel).
-- **Readable headers** — toggle whether CSV/Excel column headers include MARC field/subfield names (e.g. `245$a Title`) or stay as plain tags (e.g. `245$a`) for cleaner round-tripping.
-- **Validation warnings** — missing leader/title, duplicate control numbers, and malformed tags are flagged without blocking the conversion.
-- **Conversion history & settings** — your last-used output format, header preference, and recent conversions persist locally between visits.
+### Option A: Single-Server Hosting (Render, Railway, Fly.io, VPS, Docker)
 
-## Notes on the CSV/Excel representation
+Build the frontend and start the Express server — Express automatically serves `frontend/dist` alongside `/api`:
 
-Each row is one MARC record; each column is one control field or one (tag, subfield code) pair, e.g. `245$a`, `245$b`, `264$c`, sorted in tag order. Cell values are plain text — no `$` or indicator placeholders embedded in the data. Repeated subfields/fields are joined with ` | ` within a cell and reconstructed positionally when converting back to `.mrc`/`.mrk`/`.xml`. Indicators are not preserved through the tabular formats (they default to blank on the way back); direct `.mrc` ↔ `.mrk` ↔ `.xml` conversion is unaffected and fully lossless, including indicators.
+```bash
+npm run install:all
+npm run build
+npm start
+```
 
-`.xls` uploads are accepted and treated as `.xlsx` (legacy binary `.xls` writing isn't supported).
+### Option B: Split Hosting (e.g. Vercel / Netlify + Backend Server)
 
-## Known limitations
+1. Deploy `backend/` with `CORS_ORIGIN` set to your frontend origin (comma-separated if multiple).
+2. Deploy `frontend/` with `VITE_API_URL=https://your-api-domain.example` set at build time.
 
-- Very large files (50MB+ or tens of thousands of records) are processed entirely in memory rather than streamed — fine for typical exports, but not optimized for huge batch jobs.
-- Field/subfield labels cover the ~150 most common MARC21 bibliographic tags; uncommon or local/custom tags will show without a label.
+### Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `4000` | Backend HTTP port |
+| `CORS_ORIGIN` | `*` (reflected) | Comma-separated allowed frontend origins |
+| `MAX_FILE_SIZE_MB` | `50` | Maximum upload size per file (MB) |
+| `MAX_BATCH_FILES` | `50` | Maximum files per MARC batch upload |
+| `RATE_LIMIT_PER_MIN` | `180` | Max API requests per minute per IP |
+| `TRUST_PROXY` | `true` (`1`) | Set to `false` only if not behind a reverse proxy |
+| `VITE_API_URL` | `""` (same origin) | Optional backend base URL for split frontend hosting |
