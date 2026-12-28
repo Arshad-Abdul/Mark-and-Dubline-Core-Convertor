@@ -5,7 +5,8 @@ import { parseMarcBinary, writeMarcBinary } from '../src/lib/marcBinary.js';
 import { parseMarcXml } from '../src/lib/marcXml.js';
 import { applyMarcOperations } from '../src/lib/marcOperations.js';
 import { validateRecordsDetailed } from '../src/lib/validate.js';
-import { csvToGrid, xlsxToGrid } from '../src/lib/tabular.js';
+import { csvToGrid, gridToRecords, recordsToGrid, xlsxToGrid } from '../src/lib/tabular.js';
+import { decodeMarc8 } from '../src/lib/marc8.js';
 import { parseInput } from '../src/lib/convert.js';
 
 describe('Deep Audit Fixes (P0/P1/P2 Regressions)', () => {
@@ -218,5 +219,78 @@ describe('Deep Audit Fixes (P0/P1/P2 Regressions)', () => {
     const er = await fetch(`${baseUrl}/api/scopus-to-dc`, { method: 'POST', body: ef });
     expect(er.status).toBe(200);
     expect(er.headers.get('x-record-count')).toBe('1');
+  });
+
+  it('decodes legacy MARC-8 (ANSEL) combining diacritics & special letters cleanly in .mrc files', () => {
+    // MARC-8: 0xE2 + 'a' -> 'á', 0xE4 + 'n' -> 'ñ', 0xE8 + 'u' -> 'ü', 0xA6 -> 'Œ', 0xB1 -> 'ł'
+    const marc8Bytes = Buffer.from([
+      0x47, 0x61, 0x72, 0x63, 0xe2, 0x69, 0x61, // García
+      0x20, 0x50, 0x65, 0xe4, 0x6e, 0x61, // Peña
+      0x20, 0x4d, 0xe8, 0x75, 0x6c, 0x6c, 0x65, 0x72, // Müller
+      0x20, 0xa6, 0xb1, // Œł
+    ]);
+    expect(decodeMarc8(marc8Bytes)).toBe('García Peña Müller Œł');
+
+    // Build a genuine ISO 2709 binary record with blank leader[9] (' ') and MARC-8 field bytes
+    const dataField = Buffer.concat([Buffer.from('1 \x1fa', 'ascii'), marc8Bytes, Buffer.from([0x1e])]);
+    const dir = Buffer.from(`100${String(dataField.length).padStart(4, '0')}00000\x1e`, 'ascii');
+    const baseAddr = 24 + dir.length;
+    const totalLen = baseAddr + dataField.length + 1;
+    const leader = `${String(totalLen).padStart(5, '0')}nam  22${String(baseAddr).padStart(5, '0')} i 4500`;
+    const mrcBuf = Buffer.concat([Buffer.from(leader, 'ascii'), dir, dataField, Buffer.from([0x1d])]);
+
+    const parsed = parseMarcBinary(mrcBuf);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].fields[0].subfields[0].value).toBe('García Peña Müller Œł');
+  });
+
+  it('preserves repeatable subfield alignment and optional indicators on lossless CSV round-trip', () => {
+    const records = parseMarcMnemonic(
+      [
+        '=LDR  00400nam a2200145 i 4500',
+        '=245  04$aThe Handbook',
+        '=650  \\0$aEconomics',
+        '=650  \\0$aHistory$xIndia',
+        '=856  40$uhttps://example.org/full',
+        '=856  42$uhttps://example.org/cover.jpg',
+      ].join('\n'),
+    );
+
+    const grid = recordsToGrid(records, { includeLabels: false, includeIndicators: true });
+    expect(grid.header).toContain('245$ind');
+    expect(grid.header).toContain('856$ind');
+    expect(grid.rows[0][grid.header.indexOf('650$x')]).toBe(' | India');
+
+    const rebuilt = gridToRecords(grid);
+    expect(rebuilt[0].fields.find((f) => f.tag === '245').ind2).toBe('4');
+    const f650s = rebuilt[0].fields.filter((f) => f.tag === '650');
+    expect(f650s[0].subfields).toEqual([{ code: 'a', value: 'Economics' }]);
+    expect(f650s[1].subfields).toEqual([
+      { code: 'a', value: 'History' },
+      { code: 'x', value: 'India' },
+    ]);
+    const f856s = rebuilt[0].fields.filter((f) => f.tag === '856');
+    expect(f856s[0].ind2).toBe('0');
+    expect(f856s[1].ind2).toBe('2');
+  });
+
+  it('exports only matching subset records when filterQuery is provided to /api/convert', async () => {
+    const three = [
+      '=LDR  00100nam a2200049 i 4500\n=001  A1\n=245  00$aQuantum Physics',
+      '=LDR  00100nam a2200049 i 4500\n=001  A2\n=245  00$aOrganic Chemistry',
+      '=LDR  00100nam a2200049 i 4500\n=001  A3\n=245  00$aQuantum Computing',
+    ].join('\n\n');
+
+    const form = new FormData();
+    form.append('file', new Blob([three], { type: 'text/plain' }), 'subset.mrk');
+    form.append('outputFormat', 'mrk');
+    form.append('filterQuery', 'quantum');
+    const res = await fetch(`${baseUrl}/api/convert`, { method: 'POST', body: form });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-record-count')).toBe('2');
+    const text = await res.text();
+    expect(text).toContain('Quantum Physics');
+    expect(text).toContain('Quantum Computing');
+    expect(text).not.toContain('Organic Chemistry');
   });
 });

@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   Loader2,
   Pencil,
   Save,
@@ -32,6 +33,9 @@ interface MarcAllRecordsViewProps {
   onSavePageEdits: (edits: Record<number, string>) => void;
   onRetry?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onExportMatches?: (query: string) => void;
+  isExportingMatches?: boolean;
+  outputFormatLabel?: string;
 }
 
 function splitEditedBlocks(rawText: string): string[] {
@@ -70,6 +74,9 @@ export default function MarcAllRecordsView({
   onSavePageEdits,
   onRetry,
   onDirtyChange,
+  onExportMatches,
+  isExportingMatches = false,
+  outputFormatLabel = 'MRC',
 }: MarcAllRecordsViewProps) {
   const [searchInput, setSearchInput] = useState(globalQuery);
   const [jumpValue, setJumpValue] = useState('');
@@ -277,6 +284,25 @@ export default function MarcAllRecordsView({
 
           {!bulkEditMode ? (
             <>
+              {globalQuery.trim() && matchedRecords > 0 && onExportMatches && (
+                <button
+                  type="button"
+                  disabled={isExportingMatches || isLoading}
+                  onClick={() => onExportMatches(globalQuery.trim())}
+                  title={`Export all ${matchedRecords.toLocaleString()} matching records as ${outputFormatLabel}`}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-40 cursor-pointer"
+                >
+                  {isExportingMatches ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Download className="h-3 w-3" />
+                  )}
+                  <span>
+                    Export {matchedRecords.toLocaleString()} Matches ({outputFormatLabel})
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={items.length === 0 || isLoading}

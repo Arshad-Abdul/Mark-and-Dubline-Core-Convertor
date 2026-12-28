@@ -1,4 +1,5 @@
 import { isControlTag } from './fieldFormat.js';
+import { decodeMarc8, looksLikeMarc8 } from './marc8.js';
 
 const FIELD_TERMINATOR = 0x1e;
 const RECORD_TERMINATOR = 0x1d;
@@ -9,12 +10,15 @@ const RECORD_TERMINATOR_CHAR = '\x1d';
 
 const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
-function decodeBytes(buf) {
-  // Prefer strict UTF-8 (handles modern UTF-8 exports even when leader[9] was left blank),
-  // falling back cleanly to Latin-1 for legacy single-byte records.
+function decodeBytes(buf, isUtf8Leader) {
+  // Always prefer strict UTF-8 (handles modern UTF-8 exports even when leader[9] was left blank).
   try {
     return utf8FatalDecoder.decode(buf);
   } catch {
+    // Non-UTF-8 bytes: if leader[9] is blank (MARC-8) or ANSEL markers are present, decode MARC-8 -> NFC Unicode.
+    if (!isUtf8Leader || looksLikeMarc8(buf)) {
+      return decodeMarc8(buf);
+    }
     return buf.toString('latin1');
   }
 }
@@ -75,6 +79,7 @@ export function parseMarcBinary(buffer) {
 
 function parseOneRecord(recordBuf) {
   const leader = recordBuf.subarray(0, 24).toString('ascii');
+  const isUtf8Leader = leader[9] === 'a';
   const baseAddress = parseInt(leader.slice(12, 17), 10);
 
   if (Number.isNaN(baseAddress) || baseAddress < 25 || baseAddress > recordBuf.length) {
@@ -100,7 +105,7 @@ function parseOneRecord(recordBuf) {
       end -= 1;
     }
 
-    const fieldData = decodeBytes(dataBuf.subarray(start, end));
+    const fieldData = decodeBytes(dataBuf.subarray(start, end), isUtf8Leader);
 
     if (isControlTag(tag)) {
       fields.push({ tag, value: fieldData });

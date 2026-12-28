@@ -22,10 +22,11 @@ function columnKey(tag, code) {
 }
 
 function columnLabel(tag, code) {
+  if (code === 'ind') return `${getFieldLabel(tag) || tag} — Indicators`;
   return (code ? getSubfieldLabel(tag, code) : getFieldLabel(tag)) || '';
 }
 
-const HEADER_PREFIX_RE = /^(LDR|[0-9A-Za-z]{3})(?:\$([0-9A-Za-z]))?/;
+const HEADER_PREFIX_RE = /^(LDR|[0-9A-Za-z]{3})(?:\$(ind|[0-9A-Za-z]))?/;
 
 function parseColumnHeader(header) {
   const match = String(header).match(HEADER_PREFIX_RE);
@@ -66,9 +67,11 @@ function stringifyExcelCell(value) {
 }
 
 // Converts canonical records into a { header, labelRow, rows } grid, one row
-// per record. Columns are one per control tag (LDR, 001-009), and one per
-// (tag, subfield code) for data fields, sorted in MARC tag order.
-export function recordsToGrid(records, { includeLabels = true } = {}) {
+// per record. Columns are one per control tag (LDR, 001-009), optional `<tag>$ind`
+// indicator columns (when `includeIndicators` is true), and one per (tag, subfield code)
+// for data fields, sorted in MARC tag order. Repeatable fields pad empty subfield slots
+// so occurrence indices stay lossless on round-trip.
+export function recordsToGrid(records, { includeLabels = true, includeIndicators = false } = {}) {
   const columns = new Map(); // key -> { tag, code }
 
   for (const record of records) {
@@ -78,6 +81,10 @@ export function recordsToGrid(records, { includeLabels = true } = {}) {
         const key = columnKey(field.tag, null);
         if (!columns.has(key)) columns.set(key, { tag: field.tag, code: null });
       } else {
+        if (includeIndicators) {
+          const indKey = columnKey(field.tag, 'ind');
+          if (!columns.has(indKey)) columns.set(indKey, { tag: field.tag, code: 'ind' });
+        }
         for (const sf of field.subfields || []) {
           const key = columnKey(field.tag, sf.code);
           if (!columns.has(key)) columns.set(key, { tag: field.tag, code: sf.code });
@@ -91,6 +98,8 @@ export function recordsToGrid(records, { includeLabels = true } = {}) {
     const colB = columns.get(b);
     const tagDiff = tagSortKey(colA.tag) - tagSortKey(colB.tag);
     if (tagDiff !== 0) return tagDiff;
+    if (colA.code === 'ind' && colB.code !== 'ind') return -1;
+    if (colB.code === 'ind' && colA.code !== 'ind') return 1;
     return (colA.code || '').localeCompare(colB.code || '');
   });
 
@@ -103,12 +112,53 @@ export function recordsToGrid(records, { includeLabels = true } = {}) {
     };
 
     push('LDR', record.leader || '');
+
+    // Group datafields by tag to preserve exact occurrence slot alignment across repeatable fields
+    const dataFieldsByTag = new Map();
     for (const field of record.fields) {
       if (isControlTag(field.tag)) {
         push(columnKey(field.tag, null), field.value ?? '');
       } else {
-        for (const sf of field.subfields || []) {
-          push(columnKey(field.tag, sf.code), sf.value);
+        if (!dataFieldsByTag.has(field.tag)) dataFieldsByTag.set(field.tag, []);
+        dataFieldsByTag.get(field.tag).push(field);
+      }
+    }
+
+    for (const [tag, occs] of dataFieldsByTag.entries()) {
+      if (includeIndicators) {
+        const indKey = columnKey(tag, 'ind');
+        for (const field of occs) {
+          const i1 = !field.ind1 || field.ind1 === ' ' ? '\\' : field.ind1;
+          const i2 = !field.ind2 || field.ind2 === ' ' ? '\\' : field.ind2;
+          push(indKey, `${i1}${i2}`);
+        }
+      }
+
+      // Collect all subfield codes present in any occurrence of this tag on this record
+      const tagSubCodes = new Set();
+      for (const field of occs) {
+        for (const sf of field.subfields || []) tagSubCodes.add(sf.code);
+      }
+
+      if (occs.length === 1) {
+        for (const sf of occs[0].subfields || []) {
+          push(columnKey(tag, sf.code), sf.value ?? '');
+        }
+      } else {
+        // Pad missing subfield occurrences with '' so occurrence index i aligns across all columns of this tag
+        for (const code of tagSubCodes) {
+          const key = columnKey(tag, code);
+          const slots = occs.map((field) => {
+            const matched = (field.subfields || []).filter((sf) => sf.code === code);
+            return matched.length > 0 ? matched.map((sf) => sf.value ?? '').join(' ; ') : '';
+          });
+          // Trim trailing empty slots so `650$x` on occurrence 0 only doesn't add unnecessary trailing separators
+          while (slots.length > 0 && slots[slots.length - 1] === '') {
+            slots.pop();
+          }
+          if (slots.length > 0) {
+            values.set(key, slots);
+          }
         }
       }
     }
@@ -128,7 +178,8 @@ export function recordsToGrid(records, { includeLabels = true } = {}) {
   return { header, labelRow, rows };
 }
 
-// Converts a { header, rows } grid back into canonical records.
+// Converts a { header, rows } grid back into canonical records,
+// restoring exact indicators from `<tag>$ind` columns and aligned repeatable subfield slots.
 export function gridToRecords({ header, rows }) {
   const columns = header.map((key) => parseColumnHeader(key));
 
@@ -159,14 +210,24 @@ export function gridToRecords({ header, rows }) {
         continue;
       }
 
-      const occurrenceCount = Math.max(...[...codeMap.values()].map((v) => v.length));
+      const indSlots = codeMap.get('ind') || [];
+      const subfieldEntries = [...codeMap.entries()].filter(([code]) => code !== 'ind');
+      const occurrenceCount = Math.max(
+        0,
+        ...subfieldEntries.map(([, v]) => v.length),
+      );
       for (let i = 0; i < occurrenceCount; i++) {
         const subfields = [];
-        for (const [code, values] of codeMap.entries()) {
-          if (values[i] !== undefined) subfields.push({ code, value: values[i] });
+        for (const [code, values] of subfieldEntries) {
+          if (values[i] !== undefined && values[i] !== '') {
+            subfields.push({ code, value: values[i] });
+          }
         }
         if (subfields.length > 0) {
-          record.fields.push({ tag, ind1: ' ', ind2: ' ', subfields });
+          const rawInd = indSlots[i] || '  ';
+          const ind1 = !rawInd[0] || rawInd[0] === '\\' ? ' ' : rawInd[0];
+          const ind2 = !rawInd[1] || rawInd[1] === '\\' ? ' ' : rawInd[1];
+          record.fields.push({ tag, ind1, ind2, subfields });
         }
       }
     }

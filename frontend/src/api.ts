@@ -41,6 +41,12 @@ export interface HealthResult {
 function appendOptions(form: FormData, options?: ConvertOptions) {
   if (!options) return;
   form.append('includeLabels', String(options.includeLabels));
+  if (options.includeIndicators) {
+    form.append('includeIndicators', 'true');
+  }
+  if (options.filterQuery && options.filterQuery.trim()) {
+    form.append('filterQuery', options.filterQuery.trim());
+  }
   if (options.csvEncoding) {
     form.append('csvEncoding', options.csvEncoding);
   }

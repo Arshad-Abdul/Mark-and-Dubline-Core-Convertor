@@ -37,6 +37,10 @@ function parseJsonSafe(raw, fallback) {
 function parseConvertOptions(body) {
   const options = {};
   if (body.includeLabels !== undefined) options.includeLabels = body.includeLabels !== 'false';
+  if (body.includeIndicators !== undefined) options.includeIndicators = body.includeIndicators === 'true';
+  if (body.filterQuery !== undefined && String(body.filterQuery).trim()) {
+    options.filterQuery = String(body.filterQuery).trim();
+  }
   if (body.csvEncoding !== undefined) {
     options.csvEncoding = normalizeCsvEncoding(body.csvEncoding, 'utf8-bom');
   }

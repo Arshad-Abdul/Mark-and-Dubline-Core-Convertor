@@ -242,6 +242,8 @@ export interface AllRecordsPageResult {
 
 export interface ConvertOptions {
   includeLabels: boolean;
+  includeIndicators?: boolean;
+  filterQuery?: string;
   csvEncoding?: CsvEncoding;
   includeTags?: string[];
   operations?: MarcOperation[];

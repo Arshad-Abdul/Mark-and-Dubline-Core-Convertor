@@ -108,6 +108,18 @@ export async function convert(buffer, inputFormat, outputFormat, options = {}) {
     const applied = applyMarcOperations(records, options.operations || [], options.recordEdits || {});
     records = applied.records;
   }
+  if (options.filterQuery && String(options.filterQuery).trim()) {
+    const q = String(options.filterQuery).trim().toLowerCase();
+    records = records.filter((rec, idx) => {
+      if (String(idx + 1) === q) return true;
+      return writeMarcMnemonic([rec]).toLowerCase().includes(q);
+    });
+    if (records.length === 0) {
+      const err = new Error(`No records match filter "${options.filterQuery}".`);
+      err.status = 400;
+      throw err;
+    }
+  }
   const warnings = validateRecords(records);
   records = filterFields(records, options.includeTags);
   const output = await writeOutput(records, outputFormat, options);

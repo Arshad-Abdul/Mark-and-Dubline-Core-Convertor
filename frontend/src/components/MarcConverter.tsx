@@ -5,21 +5,14 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  BookOpenCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
-  FileCode2,
-  FileSpreadsheet,
-  FolderOpen,
   GitMerge,
-  Link2,
   Loader2,
   Scissors,
   Search,
-  ShieldCheck,
-  Wrench,
   X,
 } from 'lucide-react';
 import MarcBreakerView from './MarcBreakerView';
@@ -27,6 +20,12 @@ import MarcAllRecordsView from './MarcAllRecordsView';
 import MarcBatchToolsPanel from './MarcBatchToolsPanel';
 import MarcDiffView from './MarcDiffView';
 import CsvEncodingPicker from './CsvEncodingPicker';
+import MarcEmptyState from './marc/MarcEmptyState';
+import type { SampleTab } from './marc/MarcEmptyState';
+import MarcTableView from './marc/MarcTableView';
+import MarcTagsView from './marc/MarcTagsView';
+import MarcValidationView from './marc/MarcValidationView';
+import MarcLinksView from './marc/MarcLinksView';
 import {
   checkMarcLinks,
   convertBatch,
@@ -45,14 +44,6 @@ import {
   getCsvEncodingMeta,
   validateFilesAgainstLimits,
 } from '../constants/csvEncoding';
-import {
-  createSampleFile,
-  downloadSampleFile,
-  MARC_CSV_SAMPLE_FILENAME,
-  MARC_SAMPLE_FILENAME,
-  MARC_XML_SAMPLE_FILENAME,
-  SAMPLE_SNIPPETS,
-} from '../constants/sampleFiles';
 import { FORMATS } from '../types';
 import type {
   AllRecordItem,
@@ -73,6 +64,7 @@ const ACCEPTED_EXTENSIONS = '.mrc,.mrk,.csv,.xlsx,.xls,.xml';
 interface Settings {
   outputFormat: MarcFormat;
   includeLabels: boolean;
+  includeIndicators: boolean;
   csvEncoding: CsvEncoding;
 }
 
@@ -84,7 +76,6 @@ interface MarcConverterProps {
 
 type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'validation' | 'links';
 type RightPane = 'tools' | 'export';
-type SampleTab = 'mrk' | 'csv' | 'xml';
 
 const VALID_FORMATS = new Set<string>(FORMATS.map((f) => f.id));
 const VALID_ENCODINGS = new Set<string>(CSV_ENCODING_OPTIONS.map((e) => e.id));
@@ -111,10 +102,16 @@ function loadSettings(): Settings {
     return {
       outputFormat,
       includeLabels: typeof parsed?.includeLabels === 'boolean' ? parsed.includeLabels : true,
+      includeIndicators: typeof parsed?.includeIndicators === 'boolean' ? parsed.includeIndicators : false,
       csvEncoding,
     };
   } catch {
-    return { outputFormat: 'mrc', includeLabels: true, csvEncoding: 'utf8-bom' };
+    return {
+      outputFormat: 'mrc',
+      includeLabels: true,
+      includeIndicators: false,
+      csvEncoding: 'utf8-bom',
+    };
   }
 }
 
@@ -707,7 +704,7 @@ export default function MarcConverter({
     }
   };
 
-  const buildExportOptions = (forSingle = true) => {
+  const buildExportOptions = (forSingle = true, filterQuery?: string) => {
     const activeOps = operations.filter((o) => o.enabled !== false);
     const includeTags =
       forSingle && preview && selectedTags.size < preview.tags.length
@@ -715,11 +712,49 @@ export default function MarcConverter({
         : undefined;
     return {
       includeLabels: settings.includeLabels,
+      includeIndicators: settings.includeIndicators,
+      filterQuery: filterQuery?.trim() || undefined,
       csvEncoding: effectiveOutputFormat === 'csv' ? settings.csvEncoding : undefined,
       includeTags,
       operations: activeOps.length > 0 ? activeOps : undefined,
       recordEdits: forSingle && Object.keys(recordEdits).length > 0 ? recordEdits : undefined,
     };
+  };
+
+  const handleExportMatchingSubset = async (query: string) => {
+    if (!activeFile || !query.trim()) return;
+    setIsConverting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const result = await convertFile(
+        activeFile,
+        effectiveOutputFormat,
+        buildExportOptions(true, query),
+        sessionByFileRef.current[activeFileKey] || null,
+      );
+      const base = result.filename.replace(/\.([^.]+)$/, '');
+      const ext = result.filename.split('.').pop() || effectiveOutputFormat;
+      const subsetName = `${base}_filtered.${ext}`;
+      downloadBlob(result.blob, subsetName);
+      setSuccess(
+        `Exported ${result.recordCount.toLocaleString()} matching records for "${query}" → ${subsetName}`,
+      );
+      onRecordHistory({
+        id: generateId(),
+        tool: 'marc',
+        filename: `${activeFile.name} (filtered)`,
+        outputFilename: subsetName,
+        outputLabel: `subset ${effectiveOutputFormat}`,
+        recordCount: result.recordCount,
+        warningsCount: result.warnings.length,
+        timestamp: Date.now(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Subset export failed.');
+    } finally {
+      setIsConverting(false);
+    }
   };
 
   const handleConvert = async () => {
@@ -981,20 +1016,6 @@ export default function MarcConverter({
   const isTabularOutput = effectiveOutputFormat === 'csv' || effectiveOutputFormat === 'xlsx';
   const enabledOpsCount = operations.filter((o) => o.enabled !== false).length;
 
-  const sampleKind = sampleTab === 'csv' ? 'marcCsv' : sampleTab === 'xml' ? 'marcXml' : 'marc';
-  const sampleFilename =
-    sampleTab === 'csv'
-      ? MARC_CSV_SAMPLE_FILENAME
-      : sampleTab === 'xml'
-        ? MARC_XML_SAMPLE_FILENAME
-        : MARC_SAMPLE_FILENAME;
-  const sampleSnippet =
-    sampleTab === 'csv'
-      ? SAMPLE_SNIPPETS.marcCsv
-      : sampleTab === 'xml'
-        ? SAMPLE_SNIPPETS.marcXml
-        : SAMPLE_SNIPPETS.marc;
-
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     dragDepthRef.current += 1;
@@ -1052,148 +1073,14 @@ export default function MarcConverter({
 
       {/* EMPTY WORKBENCH STATE */}
       {files.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-auto">
-          <div className="w-full max-w-3xl">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
-              <div>
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-                  MARC21 Workbench
-                </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  View, edit, check for errors, and convert library catalog files (.mrc, .mrk, .xml, .csv, .xlsx) into any MARC or spreadsheet format.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => syncFiles([createSampleFile(sampleKind)])}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
-                >
-                  <FileCode2 className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
-                  <span>Load Sample (.{sampleTab})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open File(s)…</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
-              <div>
-                <h3 className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
-                  Supported Formats
-                </h3>
-                <table className="w-full border-collapse">
-                  <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
-                    {FORMATS.map((fmt) => (
-                      <tr key={fmt.id}>
-                        <td className="py-1.5 font-mono text-[11px] font-semibold text-[#0F4C81] dark:text-blue-300 w-16">
-                          {fmt.extension}
-                        </td>
-                        <td className="py-1.5 font-medium text-zinc-800 dark:text-zinc-200">
-                          {fmt.label}
-                        </td>
-                        <td className="py-1.5 text-zinc-500 dark:text-zinc-400 text-right">
-                          {fmt.description}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div>
-                <h3 className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
-                  Built-In MarcEdit+ Capabilities
-                </h3>
-                <ul className="space-y-1.5 text-zinc-600 dark:text-zinc-400">
-                  <li>· Structured Field/Subfield Editor + <strong>All Records</strong> inline bulk editor</li>
-                  <li>· Full file-by-file inspect, verify &amp; edit in <strong>Bulk Multi-File</strong> mode</li>
-                  <li>· Targeted Subfield &amp; Indicator ops (<code className="font-mono text-zinc-800 dark:text-zinc-200">#1, #2+, #N, Where</code>) + Saved Presets</li>
-                  <li>· Koha Framework Validator, <strong>QA Audit .xlsx Report</strong> &amp; <strong>856$u Link Checker</strong></li>
-                  <li>· 1-click ISBN/DOI Enrichment (OpenLibrary/CrossRef), Split &amp; Join</li>
-                </ul>
-              </div>
-            </div>
-
-            {/* Multi-format Reference Sample Switcher (.mrk | .csv | .xml) */}
-            <div className="mt-5 p-3 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#181B20]">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-[11px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
-                    Reference Example
-                  </span>
-                  <div className="inline-flex rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 text-[11px] font-mono">
-                    {(['mrk', 'csv', 'xml'] as SampleTab[]).map((tab) => (
-                      <button
-                        key={tab}
-                        type="button"
-                        onClick={() => setSampleTab(tab)}
-                        className={`px-2 py-0.5 rounded cursor-pointer ${
-                          sampleTab === tab
-                            ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                            : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                        }`}
-                      >
-                        .{tab}
-                      </button>
-                    ))}
-                  </div>
-                  <span className="font-mono text-[10px] text-zinc-400 hidden sm:inline">
-                    {sampleFilename}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => syncFiles([createSampleFile(sampleKind)])}
-                    className="font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
-                  >
-                    Open in Workbench
-                  </button>
-                  <span className="text-zinc-300 dark:text-zinc-600">|</span>
-                  <button
-                    type="button"
-                    onClick={() => downloadSampleFile(sampleKind)}
-                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
-                  >
-                    <Download className="h-3 w-3" />
-                    <span>Download .{sampleTab}</span>
-                  </button>
-                </div>
-              </div>
-              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[11px] leading-[1.5] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
-                <code>{sampleSnippet}</code>
-              </pre>
-              {sampleTab === 'csv' && (
-                <p className="mt-1.5 text-[10px] text-zinc-500">
-                  Have a plain spreadsheet with headers like <code className="font-mono">Title, Author, ISBN</code> (without MARC tags)? Use the <strong>Excel/CSV → MARC</strong> tab above!
-                </p>
-              )}
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-[#EFEFEF] dark:border-[#232830] space-y-1 text-[11px] text-zinc-400 dark:text-zinc-500">
-              <p>
-                Tip: Drag and drop one or multiple files anywhere onto this window. In multi-file mode, click any file in the left queue to inspect, validate, and edit it individually.
-              </p>
-              <p className="font-mono text-[10px]">
-                Limits: Max {limits.maxFileSizeMb} MB / file · {limits.maxRecords.toLocaleString()} records ({limits.maxXlsxRecords.toLocaleString()} for .xlsx) · {limits.maxBatchFiles} files / {limits.maxBatchTotalMb} MB batch
-              </p>
-            </div>
-
-            {error && (
-              <div role="alert" className="mt-4 p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-          </div>
-        </div>
+        <MarcEmptyState
+          sampleTab={sampleTab}
+          onSelectSampleTab={setSampleTab}
+          onLoadSample={(sampleFile) => syncFiles([sampleFile])}
+          onOpenFilePicker={() => fileInputRef.current?.click()}
+          limits={limits}
+          error={error}
+        />
       ) : (
         /* ACTIVE 3-PANE WORKBENCH (BOTH SINGLE & BULK MULTI-FILE SUPPORT FULL INSPECT/EDIT!) */
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -1636,71 +1523,22 @@ export default function MarcConverter({
                       onDirtyChange={(dirty) => {
                         allRecordsDirtyRef.current = dirty;
                       }}
+                      onExportMatches={handleExportMatchingSubset}
+                      isExportingMatches={isConverting}
+                      outputFormatLabel={effectiveOutputFormat.toUpperCase()}
                     />
                   )}
 
                   {centerView === 'table' && (
-                    <div className="h-full overflow-auto">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
-                          <tr>
-                            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-10 text-center">
-                              #
-                            </th>
-                            {preview.header.map((col, idx) => (
-                              <th
-                                key={idx}
-                                className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
-                              >
-                                {col}
-                              </th>
-                            ))}
-                          </tr>
-                          {settings.includeLabels && preview.labelRow && (
-                            <tr className="bg-[#FAFAFA] dark:bg-[#171A20]">
-                              <th className="py-1 px-2 border-r border-b border-[#E5E5E5] dark:border-[#262B33]" />
-                              {preview.labelRow.map((lbl, idx) => (
-                                <th
-                                  key={idx}
-                                  className="py-1 px-2.5 font-normal italic text-[11px] text-zinc-500 border-r border-b border-[#E5E5E5] dark:border-[#262B33] whitespace-nowrap"
-                                >
-                                  {idx === 0 ? '' : lbl}
-                                </th>
-                              ))}
-                            </tr>
-                          )}
-                        </thead>
-                        <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                          {preview.rows.map((row, rIdx) => (
-                            <tr
-                              key={rIdx}
-                              onClick={() => {
-                                handleSelectRecord(rIdx);
-                                setCenterView('breaker');
-                              }}
-                              className={`cursor-pointer transition-colors ${
-                                rIdx === activeIndex
-                                  ? 'bg-[#E8EEF5] dark:bg-[#1E293B]'
-                                  : 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]'
-                              }`}
-                            >
-                              <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums">
-                                {rIdx + 1}
-                              </td>
-                              {row.map((cell, cIdx) => (
-                                <td
-                                  key={cIdx}
-                                  title={cell}
-                                  className="py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[230px] truncate text-zinc-800 dark:text-zinc-200"
-                                >
-                                  {cell || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                    <MarcTableView
+                      preview={preview}
+                      includeLabels={settings.includeLabels}
+                      activeIndex={activeIndex}
+                      onSelectRow={(rIdx) => {
+                        handleSelectRecord(rIdx);
+                        setCenterView('breaker');
+                      }}
+                    />
                   )}
 
                   {centerView === 'diff' && (
@@ -1715,362 +1553,47 @@ export default function MarcConverter({
                   )}
 
                   {centerView === 'tags' && (
-                    <div className="h-full flex flex-col">
-                      <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                        <span className="text-zinc-600 dark:text-zinc-400">
-                          {files.length > 1
-                            ? `Tag checkboxes apply to Split Active File (${selectedTags.size}/${preview.tags.length}). To strip a tag across all ${files.length} files, use Batch Tools → Delete Field.`
-                            : `Check tags to include in export (${selectedTags.size} of ${preview.tags.length} selected)`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedTags(
-                              selectedTags.size === preview.tags.length
-                                ? new Set()
-                                : new Set(preview.tags.map((t) => t.tag)),
-                            )
-                          }
-                          className="text-[#0F4C81] dark:text-blue-400 font-medium hover:underline cursor-pointer"
-                        >
-                          {selectedTags.size === preview.tags.length ? 'Deselect all' : 'Select all'}
-                        </button>
-                      </div>
-                      <div className="flex-1 overflow-auto">
-                        <table className="w-full border-collapse text-left text-xs">
-                          <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
-                            <tr>
-                              <th className="py-1.5 px-4 w-10">Inc</th>
-                              <th className="py-1.5 px-3 font-mono w-20">Tag</th>
-                              <th className="py-1.5 px-3">MARC21 Field Name</th>
-                              <th className="py-1.5 px-4 text-right font-mono w-28">Occurrences</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                            {preview.tags.map(({ tag, count, label }) => {
-                              const checked = selectedTags.has(tag);
-                              const toggleTag = () => {
-                                const next = new Set(selectedTags);
-                                if (next.has(tag)) next.delete(tag);
-                                else next.add(tag);
-                                setSelectedTags(next);
-                              };
-                              return (
-                                <tr
-                                  key={tag}
-                                  onClick={toggleTag}
-                                  className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26] cursor-pointer"
-                                >
-                                  <td className="py-1.5 px-4">
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onChange={toggleTag}
-                                      aria-label={`Include tag ${tag}`}
-                                      className="accent-[#0F4C81] dark:accent-blue-500 cursor-pointer"
-                                    />
-                                  </td>
-                                  <td className="py-1.5 px-3 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
-                                    ={tag}
-                                  </td>
-                                  <td className="py-1.5 px-3 text-zinc-700 dark:text-zinc-300">
-                                    {label || <span className="text-zinc-400">Local / Custom Field</span>}
-                                  </td>
-                                  <td className="py-1.5 px-4 text-right font-mono text-zinc-600 dark:text-zinc-400 tabular-nums">
-                                    {count.toLocaleString()}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
+                    <MarcTagsView
+                      tags={preview.tags}
+                      selectedTags={selectedTags}
+                      fileCount={files.length}
+                      onChangeSelectedTags={setSelectedTags}
+                    />
                   )}
 
                   {centerView === 'validation' && (
-                    <div className="h-full flex flex-col">
-                      {/* Koha Readiness + QA Report + Batch ISBN/DOI Enrich bar */}
-                      <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <label className="inline-flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={kohaMode}
-                              onChange={(e) => handleToggleKohaMode(e.target.checked)}
-                              className="accent-[#0F4C81]"
-                            />
-                            <ShieldCheck className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
-                            <span>Koha Framework Check (008 / 942$c / 952)</span>
-                          </label>
-
-                          {preview.kohaReadiness && (
-                            <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400 tabular-nums">
-                              Koha-ready:{' '}
-                              <strong
-                                className={
-                                  preview.kohaReadiness.percent === 100
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : 'text-amber-700 dark:text-amber-400'
-                                }
-                              >
-                                {preview.kohaReadiness.ready}/{preview.kohaReadiness.total} (
-                                {preview.kohaReadiness.percent}%)
-                              </strong>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          {isEnriching && (
-                            <button
-                              type="button"
-                              onClick={handleCancelEnrich}
-                              className="px-2 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isEnriching}
-                            onClick={() =>
-                              handleEnrichRecords(
-                                Array.from({ length: Math.min(10, preview.recordCount) }, (_, i) => i),
-                              )
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
-                          >
-                            {isEnriching ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <BookOpenCheck className="h-3 w-3 text-[#0F4C81] dark:text-blue-400" />
-                            )}
-                            <span>Enrich First {Math.min(10, preview.recordCount)} (ISBN/DOI)</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isExportingQa}
-                            onClick={handleDownloadQaReport}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] disabled:opacity-45 cursor-pointer"
-                          >
-                            {isExportingQa ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <FileSpreadsheet className="h-3 w-3" />
-                            )}
-                            <span>Download QA Report (.xlsx)</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {preview.truncatedWarnings && (
-                        <div className="px-4 py-1.5 border-b border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 shrink-0">
-                          Showing first 200 of {preview.warningsCount.toLocaleString()} warnings. Click{' '}
-                          <strong>Download QA Report (.xlsx)</strong> to inspect the complete list.
-                        </div>
-                      )}
-
-                      <div className="flex-1 overflow-auto">
-                        {(preview.detailedWarnings || []).length === 0 ? (
-                          <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="h-5 w-5" />
-                            <span>
-                              No {kohaMode ? 'MARC21 or Koha framework' : 'validation'} warnings across{' '}
-                              {preview.recordCount.toLocaleString()} records.
-                            </span>
-                          </div>
-                        ) : (
-                          <table className="w-full border-collapse text-left text-xs">
-                            <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
-                              <tr>
-                                <th className="py-1.5 px-4 font-mono w-20">Record</th>
-                                <th className="py-1.5 px-3 font-mono w-16">Tag</th>
-                                <th className="py-1.5 px-3">Issue</th>
-                                <th className="py-1.5 px-4 text-right w-40">Action</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                              {(preview.detailedWarnings || []).map((w, i) => (
-                                <tr key={i} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                                  <td className="py-1.5 px-4 font-mono text-zinc-500 tabular-nums">
-                                    #{w.recordIndex + 1}
-                                  </td>
-                                  <td className="py-1.5 px-3 font-mono font-semibold text-amber-700 dark:text-amber-400">
-                                    {w.tag}
-                                  </td>
-                                  <td className="py-1.5 px-3 text-zinc-800 dark:text-zinc-200">{w.message}</td>
-                                  <td className="py-1.5 px-4 text-right whitespace-nowrap">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        handleSelectRecord(w.recordIndex);
-                                        setCenterView('breaker');
-                                      }}
-                                      className="text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer mr-2.5"
-                                    >
-                                      Inspect
-                                    </button>
-                                    {w.fixable && (
-                                      <button
-                                        type="button"
-                                        disabled={isQuickFixQueued(w.fixable)}
-                                        onClick={() => handleQuickFixFromWarning(w.fixable!)}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-45 cursor-pointer disabled:cursor-default"
-                                      >
-                                        <Wrench className="h-2.5 w-2.5" />
-                                        {isQuickFixQueued(w.fixable) ? 'Queued' : 'Auto-fix'}
-                                      </button>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        )}
-                      </div>
-                    </div>
+                    <MarcValidationView
+                      preview={preview}
+                      kohaMode={kohaMode}
+                      isEnriching={isEnriching}
+                      isExportingQa={isExportingQa}
+                      isQuickFixQueued={isQuickFixQueued}
+                      onToggleKohaMode={handleToggleKohaMode}
+                      onEnrichBatch={handleEnrichRecords}
+                      onCancelEnrich={handleCancelEnrich}
+                      onDownloadQaReport={handleDownloadQaReport}
+                      onInspectRecord={(idx) => {
+                        handleSelectRecord(idx);
+                        setCenterView('breaker');
+                      }}
+                      onQuickFix={handleQuickFixFromWarning}
+                    />
                   )}
 
                   {centerView === 'links' && (
-                    <div className="h-full flex flex-col">
-                      <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                        <div className="flex items-center gap-3">
-                          <span className="font-medium text-zinc-800 dark:text-zinc-200">
-                            856$u Live Link Health Audit
-                          </span>
-                          {linkAudit && (
-                            <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400 tabular-nums">
-                              Checked {linkAudit.summary.checked}/{linkAudit.summary.totalUniqueUrls} ·{' '}
-                              <span className="text-emerald-700 dark:text-emerald-400">{linkAudit.summary.ok} OK</span> ·{' '}
-                              <span className="text-amber-700 dark:text-amber-400">{linkAudit.summary.restricted} Auth/403</span> ·{' '}
-                              <span className="text-rose-700 dark:text-rose-400">{linkAudit.summary.broken} Broken</span>
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {linkAudit && (
-                            <label className="inline-flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={brokenLinksOnly}
-                                onChange={(e) => setBrokenLinksOnly(e.target.checked)}
-                                className="accent-[#0F4C81]"
-                              />
-                              <span>Broken only</span>
-                            </label>
-                          )}
-                          {isCheckingLinks && (
-                            <button
-                              type="button"
-                              onClick={handleCancelLinkAudit}
-                              className="px-2 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isCheckingLinks}
-                            onClick={handleRunLinkAudit}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#0F4C81] dark:bg-blue-600 text-white font-medium text-[11px] hover:bg-[#0B3B66] disabled:opacity-45 cursor-pointer"
-                          >
-                            {isCheckingLinks ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Link2 className="h-3 w-3" />
-                            )}
-                            <span>{isCheckingLinks ? 'Checking URLs…' : 'Run Link Audit (up to 50)'}</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex-1 overflow-auto">
-                        {!linkAudit ? (
-                          <div className="h-full flex flex-col items-center justify-center gap-2 p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
-                            <Link2 className="h-5 w-5 text-zinc-400" />
-                            <p className="max-w-md">
-                              Click <strong>Run Link Audit</strong> to check live HTTP reachability (404s, timeouts, redirects) across up to 50 unique <code className="font-mono">856$u</code> eBook URLs in this file.
-                            </p>
-                          </div>
-                        ) : visibleLinks.length === 0 ? (
-                          <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="h-5 w-5" />
-                            <span>
-                              {brokenLinksOnly
-                                ? 'No broken 856$u links found.'
-                                : 'No HTTP/HTTPS 856$u links found in this file.'}
-                            </span>
-                          </div>
-                        ) : (
-                          <table className="w-full border-collapse text-left text-xs">
-                            <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
-                              <tr>
-                                <th className="py-1.5 px-3 font-mono w-24">Status</th>
-                                <th className="py-1.5 px-2 font-mono w-16">Ind2</th>
-                                <th className="py-1.5 px-3">856$u URL</th>
-                                <th className="py-1.5 px-3 font-mono w-20 text-right">Time</th>
-                                <th className="py-1.5 px-3 text-right w-24">Record</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                              {visibleLinks.map((row, idx) => (
-                                <tr key={idx} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                                  <td className="py-1.5 px-3 font-mono text-[11px] whitespace-nowrap">
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded font-semibold ${
-                                        row.state === 'ok' || row.state === 'redirect'
-                                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
-                                          : row.state === 'restricted'
-                                            ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
-                                            : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300'
-                                      }`}
-                                    >
-                                      {row.status || row.state.toUpperCase()}
-                                    </span>
-                                  </td>
-                                  <td className="py-1.5 px-2 font-mono text-zinc-500">
-                                    {row.ind2 === ' ' ? '\\' : row.ind2}
-                                  </td>
-                                  <td className="py-1.5 px-3 font-mono text-[11px] max-w-[340px] truncate">
-                                    <a
-                                      href={row.url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="text-[#0F4C81] dark:text-blue-400 hover:underline"
-                                      title={row.note ? `${row.url} (${row.note})` : row.url}
-                                    >
-                                      {row.url}
-                                    </a>
-                                    {row.note && row.state !== 'ok' && (
-                                      <span className="ml-2 text-zinc-400 font-sans">({row.note})</span>
-                                    )}
-                                  </td>
-                                  <td className="py-1.5 px-3 font-mono text-[11px] text-zinc-500 text-right tabular-nums">
-                                    {row.latencyMs}ms
-                                  </td>
-                                  <td className="py-1.5 px-3 text-right whitespace-nowrap">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        handleSelectRecord(row.recordIndices[0]);
-                                        setCenterView('breaker');
-                                      }}
-                                      className="text-[11px] font-mono text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
-                                    >
-                                      #{row.recordIndices[0] + 1}
-                                      {row.recordIndices.length > 1 ? ` (+${row.recordIndices.length - 1})` : ''}
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        )}
-                      </div>
-                    </div>
+                    <MarcLinksView
+                      linkAudit={linkAudit}
+                      visibleLinks={visibleLinks}
+                      brokenLinksOnly={brokenLinksOnly}
+                      isCheckingLinks={isCheckingLinks}
+                      onToggleBrokenOnly={setBrokenLinksOnly}
+                      onRunAudit={handleRunLinkAudit}
+                      onCancelAudit={handleCancelLinkAudit}
+                      onInspectRecord={(idx) => {
+                        handleSelectRecord(idx);
+                        setCenterView('breaker');
+                      }}
+                    />
                   )}
                 </>
               )}
@@ -2160,19 +1683,38 @@ export default function MarcConverter({
                   </div>
 
                   {isTabularOutput && (
-                    <label
-                      htmlFor="marc-include-labels"
-                      className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
-                    >
-                      <input
-                        id="marc-include-labels"
-                        type="checkbox"
-                        checked={settings.includeLabels}
-                        onChange={(e) => setSettings((s) => ({ ...s, includeLabels: e.target.checked }))}
-                        className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
-                      />
-                      <span>Include MARC field name header row in CSV/Excel</span>
-                    </label>
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="marc-include-labels"
+                        className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                      >
+                        <input
+                          id="marc-include-labels"
+                          type="checkbox"
+                          checked={settings.includeLabels}
+                          onChange={(e) => setSettings((s) => ({ ...s, includeLabels: e.target.checked }))}
+                          className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
+                        />
+                        <span>Include MARC field name header row in CSV/Excel</span>
+                      </label>
+                      <label
+                        htmlFor="marc-include-indicators"
+                        className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                      >
+                        <input
+                          id="marc-include-indicators"
+                          type="checkbox"
+                          checked={settings.includeIndicators}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, includeIndicators: e.target.checked }))
+                          }
+                          className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
+                        />
+                        <span>
+                          Preserve indicators (<code className="font-mono">245$ind</code>) for lossless CSV→MARC round-trip
+                        </span>
+                      </label>
+                    </div>
                   )}
 
                   {effectiveOutputFormat === 'csv' && (
