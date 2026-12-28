@@ -63,6 +63,7 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
     const info = await inspectDelimitedForMarc(buffer, originalname);
     const { records } = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings: info.mappings,
+      kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
       previewLimit: 5,
     });
 

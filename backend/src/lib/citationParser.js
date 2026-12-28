@@ -30,9 +30,12 @@ export const CITATION_DC_ELEMENTS = [
 
 const LATEX_ACCENTS = [
   [/\\['´]\{?a\}?/g, 'á'], [/\\['´]\{?e\}?/g, 'é'], [/\\['´]\{?i\}?/g, 'í'], [/\\['´]\{?o\}?/g, 'ó'], [/\\['´]\{?u\}?/g, 'ú'],
+  [/\\['´]\{?A\}?/g, 'Á'], [/\\['´]\{?E\}?/g, 'É'], [/\\['´]\{?I\}?/g, 'Í'], [/\\['´]\{?O\}?/g, 'Ó'], [/\\['´]\{?U\}?/g, 'Ú'],
   [/\\`\{?a\}?/g, 'à'], [/\\`\{?e\}?/g, 'è'], [/\\`\{?o\}?/g, 'ò'], [/\\`\{?u\}?/g, 'ù'],
+  [/\\`\{?A\}?/g, 'À'], [/\\`\{?E\}?/g, 'È'], [/\\`\{?O\}?/g, 'Ò'], [/\\`\{?U\}?/g, 'Ù'],
   [/\\"\{?a\}?/g, 'ä'], [/\\"\{?o\}?/g, 'ö'], [/\\"\{?u\}?/g, 'ü'], [/\\"\{?e\}?/g, 'ë'],
-  [/\\~\{?n\}?/g, 'ñ'], [/\\~\{?a\}?/g, 'ã'], [/\\c\{c\}/g, 'ç'], [/\\ss\b/g, 'ß'],
+  [/\\"\{?A\}?/g, 'Ä'], [/\\"\{?O\}?/g, 'Ö'], [/\\"\{?U\}?/g, 'Ü'], [/\\"\{?E\}?/g, 'Ë'],
+  [/\\~\{?n\}?/g, 'ñ'], [/\\~\{?N\}?/g, 'Ñ'], [/\\~\{?a\}?/g, 'ã'], [/\\c\{c\}/g, 'ç'], [/\\c\{C\}/g, 'Ç'], [/\\ss\b/g, 'ß'],
   [/\\&/g, '&'], [/---/g, '—'], [/--/g, '–'],
 ];
 
@@ -239,11 +242,21 @@ export function parseRis(text) {
     current = null;
   };
 
+  let lastTag = '';
   for (const rawLine of lines) {
-    const match = rawLine.match(/^([A-Z0-9]{2})\s{2}-\s?(.*)$/);
-    if (!match) continue;
+    const match = rawLine.match(/^([A-Z0-9]{2})\s{1,2}-\s?(.*)$/);
+    if (!match) {
+      // Continuation lines in RIS abstracts / titles
+      if (current && rawLine.trim() && (lastTag === 'AB' || lastTag === 'N2' || lastTag === 'N1')) {
+        current.abstract = `${current.abstract} ${rawLine.trim()}`.trim();
+      } else if (current && rawLine.trim() && (lastTag === 'TI' || lastTag === 'T1')) {
+        current.title = `${current.title} ${rawLine.trim()}`.trim();
+      }
+      continue;
+    }
     const [, tag, rawVal] = match;
     const val = rawVal.trim();
+    lastTag = tag;
 
     if (tag === 'TY') {
       pushCurrent();
@@ -273,6 +286,7 @@ export function parseRis(text) {
 
     if (tag === 'ER') {
       pushCurrent();
+      lastTag = '';
       continue;
     }
 
@@ -286,11 +300,11 @@ export function parseRis(text) {
     else if (tag === 'IS' && !current.issue) current.issue = val;
     else if (tag === 'SP' && !current.sp) current.sp = val;
     else if (tag === 'EP' && !current.ep) current.ep = val;
-    else if ((tag === 'PY' || tag === 'Y1') && !current.year) {
+    else if ((tag === 'PY' || tag === 'Y1' || tag === 'DA') && !current.year) {
       current.year = val.match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || val.slice(0, 4);
     } else if (tag === 'PB' && !current.publisher) current.publisher = val;
     else if (tag === 'CY' && !current.place) current.place = val;
-    else if (tag === 'DO' && !current.doi) current.doi = val;
+    else if ((tag === 'DO' || tag === 'DI') && !current.doi) current.doi = val;
     else if (tag === 'SN') {
       const digits = val.replace(/[^0-9Xx]/g, '');
       if (digits.length === 10 || digits.length === 13) {
@@ -299,7 +313,7 @@ export function parseRis(text) {
         current.issns.push(val);
       }
     } else if ((tag === 'UR' || tag === 'L2') && !current.url) current.url = val;
-    else if ((tag === 'AB' || tag === 'N2') && !current.abstract) current.abstract = val;
+    else if ((tag === 'AB' || tag === 'N2' || tag === 'N1') && !current.abstract) current.abstract = val;
     else if (tag === 'KW' && val) current.keywords.push(val);
     else if (tag === 'LA' && !current.language) current.language = val;
     else if (tag === 'ID' && !current.id) current.id = val;
@@ -314,7 +328,7 @@ export function parseCitationBuffer(buffer, filename = '') {
   const ext = String(filename || '').split('.').pop()?.toLowerCase();
 
   let detectedFormat = 'bibtex';
-  if (ext === 'ris' || /^TY\s{2}-/m.test(text)) {
+  if (ext === 'ris' || /^TY\s{1,2}-/m.test(text)) {
     detectedFormat = 'ris';
   }
 
@@ -393,11 +407,12 @@ export function citationsToDublinCore(
   };
 }
 
-export function citationsToMarcRecords(buffer, { filename = '', deduplicate = false } = {}) {
+export function citationsToMarcRecords(buffer, { filename = '', deduplicate = false, previewLimit = 0 } = {}) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
   const mappedForDedup = entries.map((e) => citationToDcMap(e));
   const { uniqueIndices } = detectDublinCoreDuplicates(mappedForDedup);
-  const active = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
+  const activeAll = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
+  const active = previewLimit > 0 ? activeAll.slice(0, previewLimit) : activeAll;
 
   const rawRecords = active.map((entry) => {
     const fields = [];
@@ -448,7 +463,13 @@ export function citationsToMarcRecords(buffer, { filename = '', deduplicate = fa
       fields.push({ tag: '264', ind1: ' ', ind2: '1', subfields: sfs });
     }
     if (entry.pages) {
-      fields.push({ tag: '300', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: `${entry.pages} pages.` }] });
+      const cleanPages = String(entry.pages).trim();
+      const pageLabel = /[-–]/.test(cleanPages)
+        ? `pp. ${cleanPages}.`
+        : /pages?/i.test(cleanPages)
+          ? cleanPages
+          : `${cleanPages} pages.`;
+      fields.push({ tag: '300', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: pageLabel }] });
     }
     if (entry.abstract) {
       fields.push({ tag: '520', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.abstract }] });
@@ -474,6 +495,11 @@ export function citationsToMarcRecords(buffer, { filename = '', deduplicate = fa
       fields.push({ tag: '856', ind1: '4', ind2: '0', subfields: [{ code: 'u', value: targetUrl }] });
     }
 
+    fields.sort((a, b) => {
+      const na = parseInt(a.tag, 10);
+      const nb = parseInt(b.tag, 10);
+      return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
+    });
     return { leader: '00000nam a2200000 i 4500', fields };
   });
 

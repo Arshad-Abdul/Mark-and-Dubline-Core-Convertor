@@ -1,5 +1,6 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
+import { assertRecordLimit } from './httpUtils.js';
 import {
   buildLookup,
   detectDublinCoreDuplicates,
@@ -170,6 +171,7 @@ export async function wosToDublinCoreCsv(
     err.status = 400;
     throw err;
   }
+  assertRecordLimit(records.length);
 
   const dcElements = DEFAULT_DC_ELEMENTS.map((el) => (el === 'dc.identifier.wos' ? safeIdField : el));
   const HEADER = ['id', 'collection', ...dcElements];

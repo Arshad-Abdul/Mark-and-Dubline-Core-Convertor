@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   FileSpreadsheet,
   FolderOpen,
@@ -19,11 +21,13 @@ import {
 } from '../constants/sampleFiles';
 import type { DelimitedColumnMapping, HistoryEntry, ServerLimits } from '../types';
 import {
+  copyToClipboard,
   downloadBlob,
   formatFileSize,
   generateId,
   parseContentDispositionFilename,
 } from '../utils';
+import MarcSyntaxBlock from './MarcSyntaxBlock';
 
 interface DelimitedToMarcProps {
   onRecordHistory: (entry: HistoryEntry) => void;
@@ -56,6 +60,7 @@ export default function DelimitedToMarcConverter({
   const [isLoading, setIsLoading] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [copiedPreview, setCopiedPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -101,6 +106,9 @@ export default function DelimitedToMarcConverter({
 
       const form = new FormData();
       form.append('file', next);
+      if (kohaItemType942c.trim()) {
+        form.append('kohaItemType942c', kohaItemType942c.trim());
+      }
 
       fetch(apiUrl('/api/delimited-to-marc/inspect'), {
         method: 'POST',
@@ -127,21 +135,24 @@ export default function DelimitedToMarcConverter({
           if (!controller.signal.aborted) setIsLoading(false);
         });
     },
-    [limits],
+    [kohaItemType942c, limits],
   );
 
-  const appendBuildParams = (form: FormData) => {
-    form.append('mappings', JSON.stringify(mappings));
-    form.append('generateLeader', String(generateLeader));
-    form.append('generate008', String(generate008));
-    form.append('generateRda', String(generateRda));
-    form.append('fix245Indicators', String(fix245Indicators));
-    if (kohaItemType942c.trim()) {
-      form.append('kohaItemType942c', kohaItemType942c.trim());
-    }
-  };
+  const appendBuildParams = useCallback(
+    (form: FormData) => {
+      form.append('mappings', JSON.stringify(mappings));
+      form.append('generateLeader', String(generateLeader));
+      form.append('generate008', String(generate008));
+      form.append('generateRda', String(generateRda));
+      form.append('fix245Indicators', String(fix245Indicators));
+      if (kohaItemType942c.trim()) {
+        form.append('kohaItemType942c', kohaItemType942c.trim());
+      }
+    },
+    [fix245Indicators, generate008, generateLeader, generateRda, kohaItemType942c, mappings],
+  );
 
-  const refreshMarcPreview = async () => {
+  const refreshMarcPreview = useCallback(async () => {
     if (!file) return;
     setIsPreviewing(true);
     setError(null);
@@ -164,7 +175,26 @@ export default function DelimitedToMarcConverter({
     } finally {
       setIsPreviewing(false);
     }
-  };
+  }, [appendBuildParams, file]);
+
+  // Auto-refresh Live .mrk Preview whenever user toggles MARC options or edits mappings while on preview tab
+  useEffect(() => {
+    if (activeView !== 'preview' || !file || mappings.length === 0) return;
+    const timer = setTimeout(() => {
+      refreshMarcPreview();
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [
+    activeView,
+    file,
+    fix245Indicators,
+    generate008,
+    generateLeader,
+    generateRda,
+    kohaItemType942c,
+    mappings,
+    refreshMarcPreview,
+  ]);
 
   const handleExport = async () => {
     if (!file) return;
@@ -284,7 +314,7 @@ export default function DelimitedToMarcConverter({
                   Excel / CSV → MARC21 Field Mapper
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Visual MarcEdit Delimited Text Translator: upload any plain vendor Excel/CSV (Title, Author, ISBN, Publisher, URL, Barcode…) and map columns to MARC21 tags &amp; subfields.
+                  Convert any regular booklist Excel or CSV (Title, Author, ISBN, URL) into Koha-ready MARC21 catalog records.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -390,10 +420,7 @@ export default function DelimitedToMarcConverter({
                   type="button"
                   role="tab"
                   aria-selected={activeView === 'preview'}
-                  onClick={() => {
-                    setActiveView('preview');
-                    refreshMarcPreview();
-                  }}
+                  onClick={() => setActiveView('preview')}
                   className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
                     activeView === 'preview'
                       ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
@@ -534,20 +561,42 @@ export default function DelimitedToMarcConverter({
                 <div className="h-full flex flex-col">
                   <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex items-center justify-between text-xs shrink-0">
                     <span className="text-zinc-600 dark:text-zinc-400">
-                      Previewing first 5 of {recordCount.toLocaleString()} mapped MARC21 records
+                      Previewing first {Math.min(5, recordCount)} of {recordCount.toLocaleString()} mapped MARC21 records
                     </span>
-                    <button
-                      type="button"
-                      onClick={refreshMarcPreview}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      <span>Refresh</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!previewMrk}
+                        onClick={async () => {
+                          if (!previewMrk) return;
+                          const ok = await copyToClipboard(previewMrk);
+                          if (ok) {
+                            setCopiedPreview(true);
+                            setTimeout(() => setCopiedPreview(false), 1600);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
+                      >
+                        {copiedPreview ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedPreview ? 'Copied' : 'Copy .mrk'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={refreshMarcPreview}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
                   </div>
-                  <pre className="flex-1 overflow-auto p-4 font-mono text-[12px] leading-[1.6] text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words">
-                    {previewMrk || 'No MARC records generated yet.'}
-                  </pre>
+                  <div className="flex-1 overflow-auto p-4">
+                    {previewMrk ? (
+                      <MarcSyntaxBlock text={previewMrk} />
+                    ) : (
+                      <p className="text-xs text-zinc-500">No MARC records generated yet.</p>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

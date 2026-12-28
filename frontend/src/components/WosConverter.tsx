@@ -359,7 +359,7 @@ export default function WosConverter({
                   Web of Science → DSpace Dublin Core
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Convert Clarivate Excel (.xls, .xlsx), UTF-16LE tab-delimited (.txt, .tsv), and CSV exports into DSpace 5–8 CSV.
+                  Turn a Web of Science export file (Excel, tab-delimited, or CSV) into a ready-to-upload DSpace repository CSV.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">

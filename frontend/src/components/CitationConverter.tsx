@@ -32,6 +32,7 @@ import {
   generateId,
   parseContentDispositionFilename,
 } from '../utils';
+import MarcSyntaxBlock from './MarcSyntaxBlock';
 
 interface CitationPreview {
   detectedFormat: 'bibtex' | 'ris';
@@ -76,6 +77,7 @@ export default function CitationConverter({
   const [activeView, setActiveView] = useState<CitationView>('dc');
   const [handleWarning, setHandleWarning] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
+  const [copiedMrk, setCopiedMrk] = useState(false);
 
   const [preview, setPreview] = useState<CitationPreview | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -281,10 +283,10 @@ export default function CitationConverter({
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
               <div>
                 <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-                  BibTeX / RIS → DSpace Dublin Core &amp; MARC21
+                  BibTeX / RIS → DSpace &amp; MARC21
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Convert Zotero, Mendeley, Google Scholar, IEEE, and PubMed exports (.bib, .ris) into DSpace CSV or MARC21 (.mrc, .mrk, .xml).
+                  Convert reference files (.bib, .ris) from Zotero, Mendeley, Google Scholar, or IEEE into DSpace CSV or MARC21.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -465,9 +467,33 @@ export default function CitationConverter({
               )}
 
               {activeView === 'marc' && preview && (
-                <pre className="h-full overflow-auto p-4 font-mono text-[12px] leading-[1.6] text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words">
-                  {preview.previewMrk}
-                </pre>
+                <div className="h-full flex flex-col">
+                  <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex items-center justify-between text-xs shrink-0">
+                    <span className="text-zinc-600 dark:text-zinc-400">
+                      Previewing first {Math.min(5, preview.recordCount)} of{' '}
+                      {preview.recordCount.toLocaleString()} MARC21 records
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!preview.previewMrk}
+                      onClick={async () => {
+                        if (!preview.previewMrk) return;
+                        const ok = await copyToClipboard(preview.previewMrk);
+                        if (ok) {
+                          setCopiedMrk(true);
+                          setTimeout(() => setCopiedMrk(false), 1600);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
+                    >
+                      {copiedMrk ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedMrk ? 'Copied' : 'Copy .mrk'}</span>
+                    </button>
+                  </div>
+                  <div className="flex-1 overflow-auto p-4">
+                    <MarcSyntaxBlock text={preview.previewMrk} />
+                  </div>
+                </div>
               )}
 
               {activeView === 'duplicates' && (

@@ -149,9 +149,10 @@ describe('Advanced Library Tools (Koha, QA Report, SSRF Links, Delimited→MARC,
 
   it('parses BibTeX and RIS citations and exports both DSpace CSV and MARC21 via /api/citations', async () => {
     const bib = `@article{key1,
-      author = {Garc{\\'i}a, Mar{\\'i}a and M{\\"u}ller, Klaus},
+      author = {Garc{\\'i}a, Mar{\\'i}a and {\\"O}zdemir, {\\'E}mile},
       title = {The Future of Open Repositories},
       journal = {Library Journal},
+      pages = {112-128},
       year = {2025},
       doi = {10.1000/bib1}
     }\n@article{key2,
@@ -162,12 +163,13 @@ describe('Advanced Library Tools (Koha, QA Report, SSRF Links, Delimited→MARC,
     const parsedBib = parseBibtex(bib);
     expect(parsedBib).toHaveLength(2);
     expect(parsedBib[0].authors[0]).toBe('García, María');
-    expect(parsedBib[0].authors[1]).toBe('Müller, Klaus');
+    expect(parsedBib[0].authors[1]).toBe('Özdemir, Émile');
 
-    const ris = 'TY  - JOUR\nTI  - RIS Study\nAU  - Sharma, A.\nPY  - 2025\nDO  - 10.1000/ris1\nER  - \n';
+    const ris = 'TY  - JOUR\nTI  - RIS Study\nAU  - Sharma, A.\nAB  - First line of abstract\n  continued on second line.\nPY  - 2025\nDO  - 10.1000/ris1\nER  - \n';
     const parsedRis = parseRis(ris);
     expect(parsedRis).toHaveLength(1);
     expect(parsedRis[0].title).toBe('RIS Study');
+    expect(parsedRis[0].abstract).toBe('First line of abstract continued on second line.');
 
     // Preview detects 1 DOI duplicate
     const pForm = new FormData();
@@ -178,6 +180,7 @@ describe('Advanced Library Tools (Koha, QA Report, SSRF Links, Delimited→MARC,
     expect(pJson.detectedFormat).toBe('bibtex');
     expect(pJson.duplicateCount).toBe(1);
     expect(pJson.previewMrk).toContain('=245  14$aThe Future of Open Repositories');
+    expect(pJson.previewMrk).toContain('=300  \\\\$app. 112-128.');
 
     // Export deduplicated DSpace CSV
     const cForm = new FormData();

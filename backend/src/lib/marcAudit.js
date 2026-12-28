@@ -164,25 +164,21 @@ async function assertPublicHttpUrl(rawUrl) {
 
 async function probeSingleUrl(url, timeoutMs = 6000) {
   const start = Date.now();
-  const check = await assertPublicHttpUrl(url);
-  if (!check.allowed) {
-    return { status: 0, state: 'blocked', finalUrl: url, latencyMs: Date.now() - start, note: check.reason };
-  }
+  const MAX_REDIRECTS = 5;
 
-  const doFetch = async (method) => {
+  const doFetchHop = async (targetUrl, method) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, {
+      const res = await fetch(targetUrl, {
         method,
-        redirect: 'follow',
+        redirect: 'manual',
         signal: controller.signal,
         headers: {
           'User-Agent': 'MARC-Workbench-LinkChecker/1.0 (+library-catalog-audit)',
           ...(method === 'GET' ? { Range: 'bytes=0-1023' } : {}),
         },
       });
-      // Drain/cancel body quickly to free sockets
       try {
         await res.body?.cancel();
       } catch {
@@ -194,12 +190,57 @@ async function probeSingleUrl(url, timeoutMs = 6000) {
     }
   };
 
-  try {
-    let res = await doFetch('HEAD');
-    // Many academic publishers return 405/403 to HEAD but 200 to GET
-    if (res.status === 405 || res.status === 403 || res.status === 501) {
-      res = await doFetch('GET');
+  const fetchWithSafeRedirects = async (initialUrl, method) => {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const check = await assertPublicHttpUrl(currentUrl);
+      if (!check.allowed) {
+        return { blocked: true, reason: check.reason, finalUrl: currentUrl };
+      }
+      const res = await doFetchHop(currentUrl, method);
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) return { res, finalUrl: currentUrl };
+        try {
+          currentUrl = new URL(loc, currentUrl).toString();
+        } catch {
+          return { res, finalUrl: currentUrl };
+        }
+        if (hop === MAX_REDIRECTS) {
+          return { res, finalUrl: currentUrl, note: 'Too many redirects' };
+        }
+        continue;
+      }
+      return { res, finalUrl: currentUrl };
     }
+    return { blocked: true, reason: 'Too many redirects', finalUrl: initialUrl };
+  };
+
+  try {
+    let outcome = await fetchWithSafeRedirects(url, 'HEAD');
+    if (outcome.blocked) {
+      return {
+        status: 0,
+        state: 'blocked',
+        finalUrl: outcome.finalUrl,
+        latencyMs: Date.now() - start,
+        note: outcome.reason,
+      };
+    }
+    // Many academic publishers return 405/403/501 to HEAD but 200 to GET
+    if (outcome.res.status === 405 || outcome.res.status === 403 || outcome.res.status === 501) {
+      outcome = await fetchWithSafeRedirects(url, 'GET');
+      if (outcome.blocked) {
+        return {
+          status: 0,
+          state: 'blocked',
+          finalUrl: outcome.finalUrl,
+          latencyMs: Date.now() - start,
+          note: outcome.reason,
+        };
+      }
+    }
+    const { res, finalUrl } = outcome;
     const latencyMs = Date.now() - start;
     const state =
       res.status >= 200 && res.status < 300
@@ -213,9 +254,9 @@ async function probeSingleUrl(url, timeoutMs = 6000) {
     return {
       status: res.status,
       state,
-      finalUrl: res.url || url,
+      finalUrl,
       latencyMs,
-      note: res.statusText || '',
+      note: outcome.note || res.statusText || '',
     };
   } catch (err) {
     return {
@@ -296,13 +337,14 @@ function extractIsbnFromRecord(rec) {
 function extractDoiFromRecord(rec) {
   for (const f of rec.fields || []) {
     if (f.tag === '024' && Array.isArray(f.subfields)) {
-      const raw = f.subfields.find((s) => s.code === 'a')?.value || '';
-      if (/^10\.\d{4,}\//.test(raw.trim())) return raw.trim();
+      const raw = (f.subfields.find((s) => s.code === 'a')?.value || '').trim();
+      const cleaned = raw.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '').replace(/[.),;]+$/, '');
+      if (/^10\.\d{4,}\/\S+/.test(cleaned)) return cleaned;
     }
     if (f.tag === '856' && Array.isArray(f.subfields)) {
       const u = f.subfields.find((s) => s.code === 'u')?.value || '';
       const m = u.match(/doi\.org\/(10\.\d{4,}\/[^\s?#]+)/i);
-      if (m) return m[1];
+      if (m) return m[1].replace(/[.),;]+$/, '');
     }
   }
   return '';
@@ -325,49 +367,95 @@ async function fetchJsonWithTimeout(url, timeoutMs = 6000) {
   }
 }
 
+function parseCrossRefMessage(msg) {
+  if (!msg) return null;
+  const year = String(
+    msg.published?.['date-parts']?.[0]?.[0] ||
+      msg['published-print']?.['date-parts']?.[0]?.[0] ||
+      msg['published-online']?.['date-parts']?.[0]?.[0] ||
+      msg.issued?.['date-parts']?.[0]?.[0] ||
+      '',
+  );
+  const rawAbs = String(msg.abstract || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    source: 'CrossRef',
+    publisher: msg.publisher || '',
+    place: msg['publisher-location'] || '',
+    year,
+    pages: msg.page ? `${msg.page} pages.` : '',
+    abstract: rawAbs,
+    subjects: (msg.subject || []).slice(0, 5),
+    authors: (msg.author || [])
+      .map((a) => [a.family, a.given].filter(Boolean).join(', '))
+      .filter(Boolean),
+  };
+}
+
 async function lookupMetadata(isbn, doi) {
+  let olMeta = null;
+
   // 1. Try OpenLibrary Books API for ISBN
   if (isbn) {
     const olUrl = `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(isbn)}&format=json&jscmd=data`;
     const data = await fetchJsonWithTimeout(olUrl);
     const book = data?.[`ISBN:${isbn}`];
     if (book) {
-      return {
+      const noteText =
+        typeof book.notes === 'string'
+          ? book.notes
+          : book.notes?.value || book.excerpts?.[0]?.text || '';
+      olMeta = {
         source: 'OpenLibrary',
         publisher: book.publishers?.[0]?.name || '',
         place: book.publish_places?.[0]?.name || '',
         year: (book.publish_date || '').match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || '',
         pages: book.number_of_pages ? `${book.number_of_pages} pages.` : '',
-        abstract: typeof book.notes === 'string' ? book.notes : book.notes?.value || '',
+        abstract: noteText,
         subjects: (book.subjects || []).slice(0, 5).map((s) => s.name).filter(Boolean),
         authors: (book.authors || []).map((a) => a.name).filter(Boolean),
       };
     }
   }
 
-  // 2. Fallback to CrossRef API (by DOI or ISBN query)
-  if (doi) {
-    const cr = await fetchJsonWithTimeout(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
-    const msg = cr?.message;
-    if (msg) {
-      const year = String(msg.published?.['date-parts']?.[0]?.[0] || msg.issued?.['date-parts']?.[0]?.[0] || '');
-      const rawAbs = String(msg.abstract || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      return {
-        source: 'CrossRef',
-        publisher: msg.publisher || '',
-        place: msg['publisher-location'] || '',
-        year,
-        pages: msg.page ? `${msg.page} pages.` : '',
-        abstract: rawAbs,
-        subjects: (msg.subject || []).slice(0, 5),
-        authors: (msg.author || [])
-          .map((a) => [a.family, a.given].filter(Boolean).join(', '))
-          .filter(Boolean),
-      };
+  // 2. Query CrossRef (by DOI, or by ISBN filter if OpenLibrary missed or lacks abstract/subjects)
+  let crMeta = null;
+  const needsCrossRef =
+    !olMeta ||
+    !olMeta.abstract ||
+    olMeta.subjects.length === 0 ||
+    !olMeta.publisher;
+
+  if (needsCrossRef) {
+    if (doi) {
+      const cr = await fetchJsonWithTimeout(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+      crMeta = parseCrossRefMessage(cr?.message);
+    }
+    if (!crMeta && isbn) {
+      const crSearch = await fetchJsonWithTimeout(
+        `https://api.crossref.org/works?filter=isbn:${encodeURIComponent(isbn)}&rows=1`,
+      );
+      crMeta = parseCrossRefMessage(crSearch?.message?.items?.[0]);
     }
   }
 
-  return null;
+  if (!olMeta && !crMeta) return null;
+  if (!olMeta) return crMeta;
+  if (!crMeta) return olMeta;
+
+  // Merge richest fields from both sources
+  return {
+    source: 'OpenLibrary + CrossRef',
+    publisher: olMeta.publisher || crMeta.publisher,
+    place: olMeta.place || crMeta.place,
+    year: olMeta.year || crMeta.year,
+    pages: olMeta.pages || crMeta.pages,
+    abstract: olMeta.abstract || crMeta.abstract,
+    subjects: olMeta.subjects.length > 0 ? olMeta.subjects : crMeta.subjects,
+    authors: olMeta.authors.length > 0 ? olMeta.authors : crMeta.authors,
+  };
 }
 
 /**
@@ -439,7 +527,11 @@ export async function enrichMarcRecords(records, targetIndices = [0]) {
     }
 
     if (added.length > 0) {
-      fields.sort((a, b) => (parseInt(a.tag, 10) || 999) - (parseInt(b.tag, 10) || 999));
+      fields.sort((a, b) => {
+        const na = parseInt(a.tag, 10);
+        const nb = parseInt(b.tag, 10);
+        return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
+      });
       edits[idx] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
       details.push({ recordIndex: idx, status: 'enriched', source: meta.source, identifier: isbn || doi, added });
     } else {

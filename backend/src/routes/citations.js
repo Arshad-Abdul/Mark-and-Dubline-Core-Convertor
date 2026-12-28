@@ -35,6 +35,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const marc = citationsToMarcRecords(buffer, {
       filename: req.file.originalname,
       deduplicate,
+      previewLimit: 5,
     });
 
     res.json({
@@ -46,7 +47,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       header: dc.header,
       rows: dc.rows,
       previewCount: dc.rows.length,
-      previewMrk: writeMarcMnemonic(marc.records.slice(0, 5)).trimEnd(),
+      previewMrk: writeMarcMnemonic(marc.records).trimEnd(),
     });
   } catch (err) {
     console.error(err);

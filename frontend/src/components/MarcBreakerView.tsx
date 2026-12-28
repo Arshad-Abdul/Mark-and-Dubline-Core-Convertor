@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { copyToClipboard, generateId } from '../utils';
+import { MARC_CONTROL_TAGS, renderMarcLine } from '../utils/marcHighlight';
 
 interface MarcBreakerViewProps {
   recordIndex: number;
@@ -49,7 +50,7 @@ interface ParsedRecord {
   fields: EditableField[];
 }
 
-const CONTROL_TAGS = new Set(['LDR', '001', '002', '003', '004', '005', '006', '007', '008', '009']);
+const CONTROL_TAGS = MARC_CONTROL_TAGS;
 
 function unescapeDollar(val: string): string {
   return val.replace(/\{dollar\}/g, '$');
@@ -156,64 +157,6 @@ function serializeStructuredToMrk(rec: ParsedRecord): string {
   return lines.join('\n');
 }
 
-function renderSubfieldsColored(rest: string) {
-  const tokens: { isCode: boolean; text: string }[] = [];
-  let i = 0;
-  let buffer = '';
-
-  while (i < rest.length) {
-    if (rest[i] === '$' && i + 1 < rest.length && /[0-9A-Za-z]/.test(rest[i + 1])) {
-      if (buffer) {
-        tokens.push({ isCode: false, text: buffer });
-        buffer = '';
-      }
-      tokens.push({ isCode: true, text: `$${rest[i + 1]}` });
-      i += 2;
-    } else {
-      buffer += rest[i];
-      i += 1;
-    }
-  }
-  if (buffer) tokens.push({ isCode: false, text: buffer });
-
-  return tokens.map((tok, idx) =>
-    tok.isCode ? (
-      <span key={idx} className="text-[#B91C1C] dark:text-[#F87171] font-semibold">
-        {tok.text}
-      </span>
-    ) : (
-      <span key={idx} className="text-zinc-900 dark:text-zinc-100">
-        {tok.text}
-      </span>
-    ),
-  );
-}
-
-function renderMarcLine(line: string) {
-  const match = line.match(/^(=(\S{3}))(\s{1,2})(.*)$/);
-  if (!match) return <span className="text-zinc-600 dark:text-zinc-400">{line}</span>;
-
-  const [, fullTag, tag, sep, content] = match;
-  if (CONTROL_TAGS.has(tag)) {
-    return (
-      <>
-        <span className="text-[#0D6E6E] dark:text-[#5EEAD4] font-semibold">{fullTag}</span>
-        <span>{sep}</span>
-        <span className="text-zinc-700 dark:text-zinc-300">{content}</span>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <span className="text-[#0F4C81] dark:text-[#7DD3FC] font-semibold">{fullTag}</span>
-      <span>{sep}</span>
-      <span className="text-[#B45309] dark:text-[#FBBF24] font-medium">{content.slice(0, 2)}</span>
-      {renderSubfieldsColored(content.slice(2))}
-    </>
-  );
-}
-
 export default function MarcBreakerView({
   recordIndex,
   mrkText,
@@ -272,12 +215,38 @@ export default function MarcBreakerView({
       setExpandedFieldId(invalid.id);
       return;
     }
+    const invalidSubField = structured.fields.find(
+      (f) => !f.isControl && f.subfields.some((sf) => !/^[0-9A-Za-z]$/.test(sf.code.trim())),
+    );
+    if (invalidSubField) {
+      setValidationError(
+        `Invalid or empty subfield code in =${invalidSubField.tag}. Every subfield code must be a single letter or digit (e.g. a, b, e, u).`,
+      );
+      setExpandedFieldId(invalidSubField.id);
+      return;
+    }
     const serialized = serializeStructuredToMrk(structured);
     setValidationError(null);
     setStructuredDirty(false);
     setExpandedFieldId(null);
     onSaveEdit(recordIndex, serialized);
   }, [onSaveEdit, recordIndex, structured]);
+
+  const handleApplyRaw = useCallback(() => {
+    const hasMarcLine = rawDraft
+      .split(/\r?\n/)
+      .some((l) => /^=[0-9A-Za-z]{3}(?:\s|$)/.test(l.trimEnd()));
+    if (!hasMarcLine) {
+      setValidationError(
+        'Raw MARC text must include at least one valid field line starting with =TAG (e.g. =LDR or =245).',
+      );
+      return;
+    }
+    setValidationError(null);
+    onSaveEdit(recordIndex, rawDraft);
+    setStructuredDirty(false);
+    setRawEditing(false);
+  }, [onSaveEdit, rawDraft, recordIndex]);
 
   const handleCancelStructured = () => {
     setStructured(parseMrkToStructured(mrkText));
@@ -295,8 +264,7 @@ export default function MarcBreakerView({
           handleApplyStructured();
         } else if (editorMode === 'raw' && rawEditing) {
           e.preventDefault();
-          onSaveEdit(recordIndex, rawDraft);
-          setRawEditing(false);
+          handleApplyRaw();
         }
       } else if (e.key === 'Escape' && expandedFieldId) {
         setExpandedFieldId(null);
@@ -304,7 +272,7 @@ export default function MarcBreakerView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editorMode, expandedFieldId, handleApplyStructured, onSaveEdit, rawDraft, rawEditing, recordIndex, structuredDirty]);
+  }, [editorMode, expandedFieldId, handleApplyRaw, handleApplyStructured, rawEditing, structuredDirty]);
 
   const handleUpdateField = (fieldId: string, patch: Partial<EditableField>) => {
     mutateStructured((prev) => ({
@@ -559,11 +527,7 @@ export default function MarcBreakerView({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onSaveEdit(recordIndex, rawDraft);
-                  setStructuredDirty(false);
-                  setRawEditing(false);
-                }}
+                onClick={handleApplyRaw}
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] dark:hover:bg-blue-500 cursor-pointer"
               >
                 <Save className="h-3 w-3" />

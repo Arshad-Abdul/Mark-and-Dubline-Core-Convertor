@@ -209,9 +209,10 @@ export default function MarcConverter({
 
   const hasActiveEdits = useMemo(() => {
     const enabledOps = operations.filter((o) => o.enabled !== false);
-    const hasFilteredTags = preview !== null && selectedTags.size < preview.tags.length;
+    const hasFilteredTags =
+      files.length === 1 && preview !== null && selectedTags.size < preview.tags.length;
     return enabledOps.length > 0 || totalManualEditsCount > 0 || hasFilteredTags;
-  }, [operations, totalManualEditsCount, preview, selectedTags]);
+  }, [files.length, operations, totalManualEditsCount, preview, selectedTags]);
 
   // Allow exporting back to same format whenever edits/operations/tag filters are active
   const disabledOutputFormat = !hasActiveEdits ? inputFormat : null;
@@ -391,6 +392,15 @@ export default function MarcConverter({
         setUndoStack([]);
         setRedoStack([]);
         setPerFileEdits({});
+      } else {
+        const remainingNames = new Set(nextFiles.map((f) => f.name));
+        setPerFileEdits((prev) => {
+          const cleaned: Record<string, Record<number, string>> = {};
+          for (const [fname, map] of Object.entries(prev)) {
+            if (remainingNames.has(fname)) cleaned[fname] = map;
+          }
+          return cleaned;
+        });
       }
 
       if (nextFiles.length > 0) {
@@ -939,7 +949,7 @@ export default function MarcConverter({
                   MARC21 Workbench
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Inspect, validate (MARC21 + Koha), batch-edit, enrich via ISBN/DOI, audit links, split/join, and convert single or bulk files.
+                  View, edit, check for errors, and convert library catalog files (.mrc, .mrk, .xml, .csv, .xlsx) into any MARC or spreadsheet format.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1402,6 +1412,38 @@ export default function MarcConverter({
               </div>
             )}
 
+            {/* Always-visible inline status / error feedback banner across all center views */}
+            {(error || success) && (
+              <div
+                role={error ? 'alert' : 'status'}
+                className={`px-3 py-1.5 border-b text-[11px] flex items-center justify-between gap-2 shrink-0 ${
+                  error
+                    ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+                    : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  {error ? (
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">{error || success}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setSuccess(null);
+                  }}
+                  aria-label="Dismiss notification"
+                  className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 p-0.5"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
             {/* Center View Body */}
             <div className="flex-1 min-h-0 overflow-hidden relative">
               {isPreviewLoading && (
@@ -1438,6 +1480,7 @@ export default function MarcConverter({
 
                   {centerView === 'all' && (
                     <MarcAllRecordsView
+                      key={activeFileKey}
                       items={allRecordsItems}
                       totalRecords={preview.recordCount}
                       matchedRecords={allRecordsMatched}
@@ -1533,9 +1576,11 @@ export default function MarcConverter({
 
                   {centerView === 'tags' && (
                     <div className="h-full flex flex-col">
-                      <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex items-center justify-between text-xs shrink-0">
+                      <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
                         <span className="text-zinc-600 dark:text-zinc-400">
-                          Check tags to include in export ({selectedTags.size} of {preview.tags.length} selected)
+                          {files.length > 1
+                            ? `Tag checkboxes apply to Split Active File (${selectedTags.size}/${preview.tags.length}). To strip a tag across all ${files.length} files, use Batch Tools → Delete Field.`
+                            : `Check tags to include in export (${selectedTags.size} of ${preview.tags.length} selected)`}
                         </span>
                         <button
                           type="button"
@@ -2047,7 +2092,7 @@ export default function MarcConverter({
                       {totalManualEditsCount > 0 && (
                         <div>· {totalManualEditsCount} manually edited record(s)</div>
                       )}
-                      {preview && selectedTags.size < preview.tags.length && (
+                      {files.length === 1 && preview && selectedTags.size < preview.tags.length && (
                         <div>· Tag filter active ({selectedTags.size}/{preview.tags.length} tags)</div>
                       )}
                     </div>

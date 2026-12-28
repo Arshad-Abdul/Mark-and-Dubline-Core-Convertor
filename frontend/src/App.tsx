@@ -27,9 +27,9 @@ function loadHistory(): HistoryEntry[] {
 
 const ALL_TABS: readonly { id: AppMode; label: string; shortLabel: string }[] = [
   { id: 'marc',      label: 'MARC21 Workbench',       shortLabel: 'MARC21' },
-  { id: 'delimited', label: 'Excel/CSV → MARC',       shortLabel: 'CSV → MARC' },
   { id: 'scopus',    label: 'Scopus → Dublin Core',   shortLabel: 'Scopus' },
   { id: 'wos',       label: 'WoS → Dublin Core',      shortLabel: 'WoS' },
+  { id: 'delimited', label: 'Excel/CSV → MARC',       shortLabel: 'CSV → MARC' },
   { id: 'citations', label: 'BibTeX / RIS',           shortLabel: 'Bib/RIS' },
   { id: 'book',      label: 'Catalog → Book CSV',     shortLabel: 'Book CSV' },
 ];
@@ -170,14 +170,14 @@ export default function App() {
         <div id="panel-marc" role="tabpanel" aria-labelledby="tab-marc" className={mode === 'marc' ? 'h-full' : 'hidden'}>
           <MarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
         </div>
-        <div id="panel-delimited" role="tabpanel" aria-labelledby="tab-delimited" className={mode === 'delimited' ? 'h-full' : 'hidden'}>
-          <DelimitedToMarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
-        </div>
         <div id="panel-scopus" role="tabpanel" aria-labelledby="tab-scopus" className={mode === 'scopus' ? 'h-full' : 'hidden'}>
           <ScopusConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
         </div>
         <div id="panel-wos" role="tabpanel" aria-labelledby="tab-wos" className={mode === 'wos' ? 'h-full' : 'hidden'}>
           <WosConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
+        </div>
+        <div id="panel-delimited" role="tabpanel" aria-labelledby="tab-delimited" className={mode === 'delimited' ? 'h-full' : 'hidden'}>
+          <DelimitedToMarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
         </div>
         <div id="panel-citations" role="tabpanel" aria-labelledby="tab-citations" className={mode === 'citations' ? 'h-full' : 'hidden'}>
           <CitationConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />

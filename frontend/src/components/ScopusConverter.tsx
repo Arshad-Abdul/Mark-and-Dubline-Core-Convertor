@@ -339,7 +339,7 @@ export default function ScopusConverter({
                   Scopus → DSpace Dublin Core
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                  Convert Elsevier Scopus exports (.csv, .xlsx, .xls, .tsv) into DSpace 5–8 batch metadata-import CSV.
+                  Turn a Scopus research export file (.csv, .xlsx, .xls, .tsv) into a ready-to-upload DSpace repository CSV.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">

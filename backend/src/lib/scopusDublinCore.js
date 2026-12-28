@@ -1,5 +1,6 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
+import { assertRecordLimit } from './httpUtils.js';
 import {
   buildLookup,
   detectDublinCoreDuplicates,
@@ -126,6 +127,7 @@ export async function scopusCsvToDublinCoreCsv(
     err.status = 400;
     throw err;
   }
+  assertRecordLimit(records.length);
 
   // DSpace CSV: id and collection must be the first two columns.
   const HEADER = ['id', 'collection', ...DC_ELEMENTS];
