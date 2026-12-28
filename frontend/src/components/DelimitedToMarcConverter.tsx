@@ -1,0 +1,680 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DragEvent } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FolderOpen,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react';
+import { apiUrl, readErrorMessage } from '../api';
+import { DEFAULT_SERVER_LIMITS, validateFilesAgainstLimits } from '../constants/csvEncoding';
+import {
+  createSampleFile,
+  downloadSampleFile,
+  SAMPLE_SNIPPETS,
+  VENDOR_CSV_SAMPLE_FILENAME,
+} from '../constants/sampleFiles';
+import type { DelimitedColumnMapping, HistoryEntry, ServerLimits } from '../types';
+import {
+  downloadBlob,
+  formatFileSize,
+  generateId,
+  parseContentDispositionFilename,
+} from '../utils';
+
+interface DelimitedToMarcProps {
+  onRecordHistory: (entry: HistoryEntry) => void;
+  limits?: ServerLimits;
+}
+
+type MapperView = 'map' | 'preview';
+type TargetMarcFormat = 'mrc' | 'mrk' | 'marcxml';
+
+const CONTROL_TAGS = new Set(['001', '002', '003', '004', '005', '006', '007', '008', '009']);
+
+export default function DelimitedToMarcConverter({
+  onRecordHistory,
+  limits = DEFAULT_SERVER_LIMITS,
+}: DelimitedToMarcProps) {
+  const [file, setFile] = useState<File | null>(null);
+  const [recordCount, setRecordCount] = useState(0);
+  const [mappings, setMappings] = useState<DelimitedColumnMapping[]>([]);
+  const [previewMrk, setPreviewMrk] = useState('');
+  const [activeView, setActiveView] = useState<MapperView>('map');
+
+  // Output & enrichment options
+  const [outputFormat, setOutputFormat] = useState<TargetMarcFormat>('mrc');
+  const [generateLeader, setGenerateLeader] = useState(true);
+  const [generate008, setGenerate008] = useState(true);
+  const [generateRda, setGenerateRda] = useState(true);
+  const [fix245Indicators, setFix245Indicators] = useState(true);
+  const [kohaItemType942c, setKohaItemType942c] = useState('BK');
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const [isDragging, setIsDragging] = useState(false);
+  const dragDepthRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const inspectFile = useCallback(
+    (next: File | null) => {
+      abortRef.current?.abort();
+      if (!next) {
+        sessionIdRef.current = null;
+        setFile(null);
+        setMappings([]);
+        setPreviewMrk('');
+        setRecordCount(0);
+        setError(null);
+        setSuccess(null);
+        return;
+      }
+
+      const limitErr = validateFilesAgainstLimits([next], limits);
+      if (limitErr) {
+        setError(limitErr);
+        return;
+      }
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setFile(next);
+      setIsLoading(true);
+      setError(null);
+      setSuccess(null);
+      setActiveView('map');
+
+      const form = new FormData();
+      form.append('file', next);
+
+      fetch(apiUrl('/api/delimited-to-marc/inspect'), {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not read spreadsheet'));
+          return res.json();
+        })
+        .then((data) => {
+          if (controller.signal.aborted) return;
+          if (data.sessionId) sessionIdRef.current = data.sessionId;
+          setRecordCount(data.recordCount || 0);
+          setMappings(data.mappings || []);
+          setPreviewMrk(data.previewMrk || '');
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setError(err instanceof Error ? err.message : 'Unable to read spreadsheet.');
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIsLoading(false);
+        });
+    },
+    [limits],
+  );
+
+  const appendBuildParams = (form: FormData) => {
+    form.append('mappings', JSON.stringify(mappings));
+    form.append('generateLeader', String(generateLeader));
+    form.append('generate008', String(generate008));
+    form.append('generateRda', String(generateRda));
+    form.append('fix245Indicators', String(fix245Indicators));
+    if (kohaItemType942c.trim()) {
+      form.append('kohaItemType942c', kohaItemType942c.trim());
+    }
+  };
+
+  const refreshMarcPreview = async () => {
+    if (!file) return;
+    setIsPreviewing(true);
+    setError(null);
+    try {
+      const send = async (useSession: string | null) => {
+        const form = new FormData();
+        if (useSession) form.append('sessionId', useSession);
+        else form.append('file', file);
+        appendBuildParams(form);
+        return fetch(apiUrl('/api/delimited-to-marc/preview'), { method: 'POST', body: form });
+      };
+      let res = await send(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (!res.ok) throw new Error(await readErrorMessage(res, 'Preview failed'));
+      const data = await res.json();
+      if (data.sessionId) sessionIdRef.current = data.sessionId;
+      setPreviewMrk(data.previewMrk || '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Preview failed.');
+    } finally {
+      setIsPreviewing(false);
+    }
+  };
+
+  const handleExport = async () => {
+    if (!file) return;
+    setIsExporting(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const send = async (useSession: string | null) => {
+        const form = new FormData();
+        if (useSession) form.append('sessionId', useSession);
+        else form.append('file', file);
+        form.append('outputFormat', outputFormat);
+        appendBuildParams(form);
+        return fetch(apiUrl('/api/delimited-to-marc/convert'), { method: 'POST', body: form });
+      };
+      let res = await send(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
+
+      const ext = outputFormat === 'marcxml' ? 'xml' : outputFormat;
+      const fallback = `${file.name.replace(/\.[^.]+$/, '')}.${ext}`;
+      const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback);
+      const count = Number(res.headers.get('X-Record-Count') || recordCount);
+      const warningsCount = Number(res.headers.get('X-Warnings-Count') || '0');
+      const blob = await res.blob();
+      downloadBlob(blob, filename);
+
+      setSuccess(`Exported ${count.toLocaleString()} MARC21 records → ${filename}`);
+      onRecordHistory({
+        id: generateId(),
+        tool: 'delimited',
+        filename: file.name,
+        outputFilename: filename,
+        outputLabel: `Mapped ${outputFormat}`,
+        recordCount: count,
+        warningsCount,
+        timestamp: Date.now(),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Conversion failed.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const updateMapping = (idx: number, patch: Partial<DelimitedColumnMapping>) => {
+    setMappings((prev) =>
+      prev.map((m, i) => {
+        if (i !== idx) return m;
+        const next = { ...m, ...patch };
+        if (patch.tag !== undefined && patch.tag.trim().length === 3 && !m.enabled) {
+          next.enabled = true;
+        }
+        return next;
+      }),
+    );
+  };
+
+  const mappedCount = mappings.filter((m) => m.enabled && /^[0-9A-Za-z]{3}$/.test(m.tag.trim())).length;
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragging(false);
+  };
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped) inspectFile(dropped);
+  };
+
+  const cellInputCls =
+    'rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]';
+
+  return (
+    <div
+      onDragEnter={handleDragEnter}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative h-full flex flex-col bg-white dark:bg-[#141619]"
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv,.tsv,.txt"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) inspectFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {isDragging && (
+        <div className="absolute inset-0 z-40 bg-[#0F4C81]/10 dark:bg-blue-500/15 border-2 border-dashed border-[#0F4C81] dark:border-blue-400 flex items-center justify-center pointer-events-none">
+          <div className="px-5 py-3 bg-white dark:bg-[#1B1E23] border border-[#0F4C81] dark:border-blue-400 text-xs font-semibold text-[#0F4C81] dark:text-blue-300">
+            Drop any Excel (.xlsx, .xls) or CSV/TSV booklist to map into MARC21
+          </div>
+        </div>
+      )}
+
+      {!file ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-auto">
+          <div className="w-full max-w-3xl">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                  Excel / CSV → MARC21 Field Mapper
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  Visual MarcEdit Delimited Text Translator: upload any plain vendor Excel/CSV (Title, Author, ISBN, Publisher, URL, Barcode…) and map columns to MARC21 tags &amp; subfields.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => inspectFile(createSampleFile('vendorCsv'))}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
+                  <span>Load Sample</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>Open Excel / CSV…</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-zinc-600 dark:text-zinc-400">
+              <div className="space-y-1">
+                <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500">
+                  Automatic Smart Mapping
+                </div>
+                <p>· <code className="font-mono">Title → 245$a</code>, <code className="font-mono">Author → 100$a</code> (+ auto <code className="font-mono">700$a</code>)</p>
+                <p>· <code className="font-mono">ISBN → 020$a</code>, <code className="font-mono">Publisher/Place/Year → 264$a/$b/$c</code></p>
+                <p>· <code className="font-mono">Subjects (;) → repeated 650$a</code>, <code className="font-mono">URL → 856$u</code></p>
+              </div>
+              <div className="space-y-1">
+                <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500">
+                  Koha &amp; RDA Ready Output
+                </div>
+                <p>· Auto-generates valid 24-char UTF-8 <code className="font-mono">=LDR</code> &amp; 40-char <code className="font-mono">=008</code></p>
+                <p>· Auto-generates RDA <code className="font-mono">336 / 337 / 338</code> &amp; <code className="font-mono">245</code> indicators</p>
+                <p>· Groups <code className="font-mono">952$a/$b/$c/$p/$y</code> holdings + <code className="font-mono">942$c</code> item type</p>
+              </div>
+            </div>
+
+            <div className="mt-5 p-3 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#181B20]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-xs">
+                <span className="font-semibold text-[11px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+                  Reference Example ({VENDOR_CSV_SAMPLE_FILENAME})
+                </span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => inspectFile(createSampleFile('vendorCsv'))}
+                    className="font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Load Sample
+                  </button>
+                  <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                  <button
+                    type="button"
+                    onClick={() => downloadSampleFile('vendorCsv')}
+                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Download Sample .csv</span>
+                  </button>
+                </div>
+              </div>
+              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
+                <code>{SAMPLE_SNIPPETS.vendorCsv}</code>
+              </pre>
+            </div>
+
+            <p className="mt-4 pt-3 border-t border-[#EFEFEF] dark:border-[#232830] font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+              Limits: Max {limits.maxFileSizeMb} MB / file · up to {limits.maxRecords.toLocaleString()} rows
+            </p>
+
+            {error && (
+              <div role="alert" className="mt-3 p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+          {/* Center Mapping & Preview Pane */}
+          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-[#141619]">
+            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
+              <div role="tablist" aria-label="Field mapper views" className="flex items-center gap-0.5 h-full">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeView === 'map'}
+                  onClick={() => setActiveView('map')}
+                  className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                    activeView === 'map'
+                      ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                      : 'border-transparent text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  Column → MARC Map ({mappedCount}/{mappings.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeView === 'preview'}
+                  onClick={() => {
+                    setActiveView('preview');
+                    refreshMarcPreview();
+                  }}
+                  className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                    activeView === 'preview'
+                      ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                      : 'border-transparent text-zinc-600 dark:text-zinc-400'
+                  }`}
+                >
+                  Live .mrk Preview (First 5)
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                >
+                  Replace…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => inspectFile(null)}
+                  className="px-2 py-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-hidden relative">
+              {(isLoading || isPreviewing) && (
+                <div className="absolute inset-0 z-20 bg-white/75 dark:bg-[#141619]/75 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81] dark:text-blue-400" />
+                  <span>{isLoading ? 'Inspecting spreadsheet columns…' : 'Generating MARC preview…'}</span>
+                </div>
+              )}
+
+              {activeView === 'map' ? (
+                <div className="h-full overflow-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+                      <tr>
+                        <th className="py-1.5 px-3 w-10">Use</th>
+                        <th className="py-1.5 px-3">Source Spreadsheet Column</th>
+                        <th className="py-1.5 px-2 font-mono w-20">Tag</th>
+                        <th className="py-1.5 px-2 font-mono w-14">Ind1</th>
+                        <th className="py-1.5 px-2 font-mono w-14">Ind2</th>
+                        <th className="py-1.5 px-2 font-mono w-16">Sub $</th>
+                        <th className="py-1.5 px-2 font-mono w-24">Split by</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                      {mappings.map((m, idx) => {
+                        const isControl = CONTROL_TAGS.has(m.tag.trim());
+                        return (
+                          <tr
+                            key={m.sourceColumn}
+                            className={m.enabled ? 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]' : 'opacity-55'}
+                          >
+                            <td className="py-1.5 px-3">
+                              <input
+                                type="checkbox"
+                                checked={m.enabled}
+                                onChange={(e) => updateMapping(idx, { enabled: e.target.checked })}
+                                aria-label={`Include ${m.sourceColumn}`}
+                                className="accent-[#0F4C81] cursor-pointer"
+                              />
+                            </td>
+                            <td className="py-1.5 px-3 max-w-[260px]">
+                              <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                {m.sourceColumn}
+                              </div>
+                              {m.samples && m.samples.length > 0 && (
+                                <div className="font-mono text-[10px] text-zinc-500 truncate">
+                                  e.g. {m.samples[0]}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="text"
+                                maxLength={3}
+                                value={m.tag}
+                                onChange={(e) => updateMapping(idx, { tag: e.target.value })}
+                                placeholder="245"
+                                className={`w-14 ${cellInputCls}`}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="text"
+                                maxLength={1}
+                                disabled={isControl}
+                                value={m.ind1 === ' ' ? '\\' : m.ind1}
+                                onChange={(e) => updateMapping(idx, { ind1: e.target.value || ' ' })}
+                                className={`w-9 text-center disabled:opacity-35 ${cellInputCls}`}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="text"
+                                maxLength={1}
+                                disabled={isControl}
+                                value={m.ind2 === ' ' ? '\\' : m.ind2}
+                                onChange={(e) => updateMapping(idx, { ind2: e.target.value || ' ' })}
+                                className={`w-9 text-center disabled:opacity-35 ${cellInputCls}`}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="text"
+                                maxLength={1}
+                                disabled={isControl}
+                                value={isControl ? '' : m.subfield}
+                                onChange={(e) => updateMapping(idx, { subfield: e.target.value })}
+                                placeholder="a"
+                                className={`w-10 text-center disabled:opacity-35 ${cellInputCls}`}
+                              />
+                            </td>
+                            <td className="py-1.5 px-2">
+                              <input
+                                type="text"
+                                maxLength={3}
+                                disabled={isControl}
+                                value={m.splitDelimiter}
+                                onChange={(e) => updateMapping(idx, { splitDelimiter: e.target.value })}
+                                placeholder="none (;)"
+                                title="Split multi-value cells into repeated MARC fields (e.g. ; for 650 subjects)"
+                                className={`w-16 disabled:opacity-35 ${cellInputCls}`}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="h-full flex flex-col">
+                  <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex items-center justify-between text-xs shrink-0">
+                    <span className="text-zinc-600 dark:text-zinc-400">
+                      Previewing first 5 of {recordCount.toLocaleString()} mapped MARC21 records
+                    </span>
+                    <button
+                      type="button"
+                      onClick={refreshMarcPreview}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+                  <pre className="flex-1 overflow-auto p-4 font-mono text-[12px] leading-[1.6] text-zinc-900 dark:text-zinc-100 whitespace-pre-wrap break-words">
+                    {previewMrk || 'No MARC records generated yet.'}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Right Docked MARC Output Settings */}
+          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
+            <div className="h-9 px-3.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
+              MARC21 Output Settings
+            </div>
+
+            <div className="p-3.5 flex flex-col gap-3.5 text-xs">
+              <div>
+                <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 mb-1.5">
+                  Target MARC Format
+                </div>
+                <div className="grid grid-cols-3 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
+                  {(
+                    [
+                      ['mrc', '.mrc'],
+                      ['mrk', '.mrk'],
+                      ['marcxml', '.xml'],
+                    ] as [TargetMarcFormat, string][]
+                  ).map(([fmt, label]) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setOutputFormat(fmt)}
+                      className={`py-1 rounded font-mono text-xs cursor-pointer ${
+                        outputFormat === fmt
+                          ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5 text-zinc-700 dark:text-zinc-300">
+                <span className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500">
+                  Auto-Generate MARC Essentials
+                </span>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={generateLeader} onChange={(e) => setGenerateLeader(e.target.checked)} className="accent-[#0F4C81]" />
+                  <span>Valid 24-char UTF-8 Leader (=LDR)</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={generate008} onChange={(e) => setGenerate008(e.target.checked)} className="accent-[#0F4C81]" />
+                  <span>40-char 008 fixed field</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={generateRda} onChange={(e) => setGenerateRda(e.target.checked)} className="accent-[#0F4C81]" />
+                  <span>RDA 336 / 337 / 338 fields</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={fix245Indicators} onChange={(e) => setFix245Indicators(e.target.checked)} className="accent-[#0F4C81]" />
+                  <span>Auto-set 245 non-filing indicator</span>
+                </label>
+              </div>
+
+              <div>
+                <label htmlFor="delim-942c" className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
+                  Koha 942$c Item Type (optional)
+                </label>
+                <input
+                  id="delim-942c"
+                  type="text"
+                  value={kohaItemType942c}
+                  onChange={(e) => setKohaItemType942c(e.target.value)}
+                  placeholder="BK, EBK, etc. (blank to skip)"
+                  className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExport}
+                disabled={isExporting || mappedCount === 0}
+                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
+              >
+                {isExporting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Building MARC21…</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export {outputFormat.toUpperCase()} ({recordCount.toLocaleString()} rec)</span>
+                  </>
+                )}
+              </button>
+
+              {error && (
+                <div role="alert" className="p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 flex items-start gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {success && (
+                <div role="status" className="p-2.5 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 flex items-start gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{success}</span>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      <footer className="h-7 px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+        <div className="flex items-center gap-3 truncate">
+          <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No spreadsheet open'}</span>
+          {recordCount > 0 && (
+            <>
+              <span>·</span>
+              <span>{recordCount.toLocaleString()} rows</span>
+              <span>·</span>
+              <span>{mappedCount} mapped cols</span>
+            </>
+          )}
+        </div>
+        <span className="shrink-0">Excel / CSV → MARC21 · UTF-8 · max {limits.maxFileSizeMb} MB</span>
+      </footer>
+    </div>
+  );
+}

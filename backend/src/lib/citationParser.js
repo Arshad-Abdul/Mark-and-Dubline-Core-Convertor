@@ -1,0 +1,488 @@
+import { stringify as stringifyCsv } from 'csv-stringify/sync';
+import { decodeTextBuffer } from './csvEncoding.js';
+import {
+  detectDublinCoreDuplicates,
+  formatIssn,
+  multiJoin,
+  normalizeDoi,
+  stripLineBreaks,
+  toIso,
+} from './dublinCoreUtils.js';
+import { applyMarcOperations } from './marcOperations.js';
+import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
+
+export const CITATION_DC_ELEMENTS = [
+  'dc.title',
+  'dc.contributor.author',
+  'dc.subject',
+  'dc.description.abstract',
+  'dc.publisher',
+  'dc.date.issued',
+  'dc.type',
+  'dc.identifier.doi',
+  'dc.identifier.isbn',
+  'dc.identifier.issn',
+  'dc.identifier.uri',
+  'dc.source',
+  'dc.language.iso',
+  'dc.description.provenance',
+];
+
+const LATEX_ACCENTS = [
+  [/\\['´]\{?a\}?/g, 'á'], [/\\['´]\{?e\}?/g, 'é'], [/\\['´]\{?i\}?/g, 'í'], [/\\['´]\{?o\}?/g, 'ó'], [/\\['´]\{?u\}?/g, 'ú'],
+  [/\\`\{?a\}?/g, 'à'], [/\\`\{?e\}?/g, 'è'], [/\\`\{?o\}?/g, 'ò'], [/\\`\{?u\}?/g, 'ù'],
+  [/\\"\{?a\}?/g, 'ä'], [/\\"\{?o\}?/g, 'ö'], [/\\"\{?u\}?/g, 'ü'], [/\\"\{?e\}?/g, 'ë'],
+  [/\\~\{?n\}?/g, 'ñ'], [/\\~\{?a\}?/g, 'ã'], [/\\c\{c\}/g, 'ç'], [/\\ss\b/g, 'ß'],
+  [/\\&/g, '&'], [/---/g, '—'], [/--/g, '–'],
+];
+
+function cleanLatex(raw) {
+  let s = String(raw || '').trim();
+  for (const [re, rep] of LATEX_ACCENTS) {
+    s = s.replace(re, rep);
+  }
+  return s.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+const BIBTEX_TYPE_LABELS = {
+  article: 'Article',
+  book: 'Book',
+  inproceedings: 'Conference Paper',
+  conference: 'Conference Paper',
+  incollection: 'Book Chapter',
+  inbook: 'Book Chapter',
+  phdthesis: 'Doctoral Thesis',
+  mastersthesis: 'Master Thesis',
+  techreport: 'Technical Report',
+  misc: 'Other',
+};
+
+const RIS_TYPE_LABELS = {
+  JOUR: 'Article',
+  EJOUR: 'Article',
+  BOOK: 'Book',
+  EBOOK: 'Book',
+  CHAP: 'Book Chapter',
+  CONF: 'Conference Paper',
+  CPAPER: 'Conference Paper',
+  THES: 'Thesis',
+  RPRT: 'Technical Report',
+  GEN: 'Other',
+};
+
+/**
+ * Parses BibTeX (.bib) text into normalized citation objects.
+ */
+export function parseBibtex(text) {
+  const entries = [];
+  const src = String(text || '');
+  const len = src.length;
+  let i = 0;
+
+  while (i < len) {
+    const at = src.indexOf('@', i);
+    if (at === -1) break;
+    i = at + 1;
+
+    const typeMatch = src.slice(i).match(/^([a-zA-Z]+)\s*([{(])/);
+    if (!typeMatch) continue;
+    const entryType = typeMatch[1].toLowerCase();
+    const openChar = typeMatch[2];
+    const closeChar = openChar === '{' ? '}' : ')';
+    i += typeMatch[0].length;
+
+    if (entryType === 'comment' || entryType === 'preamble' || entryType === 'string') {
+      let depth = 1;
+      while (i < len && depth > 0) {
+        if (src[i] === openChar) depth += 1;
+        else if (src[i] === closeChar) depth -= 1;
+        i += 1;
+      }
+      continue;
+    }
+
+    // Read balanced entry body
+    const bodyStart = i;
+    let depth = 1;
+    while (i < len && depth > 0) {
+      if (src[i] === '{') depth += 1;
+      else if (src[i] === '}') depth -= 1;
+      else if (openChar === '(' && src[i] === ')') depth -= 1;
+      i += 1;
+    }
+    const body = src.slice(bodyStart, Math.max(bodyStart, i - 1));
+    const commaIdx = body.indexOf(',');
+    if (commaIdx === -1) continue;
+
+    const citationKey = body.slice(0, commaIdx).trim();
+    const fieldsStr = body.slice(commaIdx + 1);
+    const fields = {};
+
+    // Parse key = {value} | "value" | bareword
+    let p = 0;
+    while (p < fieldsStr.length) {
+      while (p < fieldsStr.length && /[\s,]/.test(fieldsStr[p])) p += 1;
+      const keyMatch = fieldsStr.slice(p).match(/^([a-zA-Z0-9_-]+)\s*=\s*/);
+      if (!keyMatch) {
+        const nextComma = fieldsStr.indexOf(',', p);
+        if (nextComma === -1) break;
+        p = nextComma + 1;
+        continue;
+      }
+      const key = keyMatch[1].toLowerCase();
+      p += keyMatch[0].length;
+
+      let value = '';
+      if (fieldsStr[p] === '{') {
+        p += 1;
+        let vDepth = 1;
+        const start = p;
+        while (p < fieldsStr.length && vDepth > 0) {
+          if (fieldsStr[p] === '{') vDepth += 1;
+          else if (fieldsStr[p] === '}') vDepth -= 1;
+          p += 1;
+        }
+        value = fieldsStr.slice(start, Math.max(start, p - 1));
+      } else if (fieldsStr[p] === '"') {
+        p += 1;
+        const start = p;
+        while (p < fieldsStr.length) {
+          if (fieldsStr[p] === '"' && fieldsStr[p - 1] !== '\\') break;
+          p += 1;
+        }
+        value = fieldsStr.slice(start, p);
+        if (fieldsStr[p] === '"') p += 1;
+      } else {
+        const start = p;
+        while (p < fieldsStr.length && fieldsStr[p] !== ',' && fieldsStr[p] !== '\n') p += 1;
+        value = fieldsStr.slice(start, p).trim();
+      }
+      fields[key] = cleanLatex(value);
+    }
+
+    const authorsRaw = fields.author || fields.editor || '';
+    const authors = authorsRaw
+      .split(/\s+and\s+/i)
+      .map((a) => a.trim())
+      .filter(Boolean);
+
+    const keywords = (fields.keywords || '')
+      .split(/[;,]/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+
+    entries.push({
+      format: 'bibtex',
+      id: citationKey,
+      type: BIBTEX_TYPE_LABELS[entryType] || entryType,
+      title: fields.title || '',
+      authors,
+      journal: fields.journal || fields.booktitle || '',
+      volume: fields.volume || '',
+      issue: fields.number || '',
+      pages: fields.pages || '',
+      year: (fields.year || '').match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || fields.year || '',
+      publisher: fields.publisher || '',
+      place: fields.address || '',
+      doi: normalizeDoi(fields.doi || ''),
+      isbn: fields.isbn || '',
+      issn: formatIssn(fields.issn || ''),
+      url: fields.url || '',
+      abstract: fields.abstract || '',
+      keywords,
+      language: toIso(fields.language || 'en'),
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Parses RIS (.ris) text (Zotero, Mendeley, EndNote, IEEE, PubMed) into normalized citation objects.
+ */
+export function parseRis(text) {
+  const entries = [];
+  const lines = String(text || '').split(/\r?\n/);
+  let current = null;
+
+  const pushCurrent = () => {
+    if (!current) return;
+    if (!current.title && current.authors.length === 0) {
+      current = null;
+      return;
+    }
+    const pages =
+      current.sp && current.ep
+        ? `${current.sp}-${current.ep}`
+        : current.sp || '';
+    entries.push({
+      format: 'ris',
+      id: current.id || '',
+      type: RIS_TYPE_LABELS[current.ty] || current.ty || 'Article',
+      title: current.title,
+      authors: current.authors,
+      journal: current.journal,
+      volume: current.volume,
+      issue: current.issue,
+      pages,
+      year: current.year,
+      publisher: current.publisher,
+      place: current.place,
+      doi: normalizeDoi(current.doi),
+      isbn: current.isbn,
+      issn: formatIssn(current.issns.join(';')),
+      url: current.url,
+      abstract: current.abstract,
+      keywords: current.keywords,
+      language: toIso(current.language || 'en'),
+    });
+    current = null;
+  };
+
+  for (const rawLine of lines) {
+    const match = rawLine.match(/^([A-Z0-9]{2})\s{2}-\s?(.*)$/);
+    if (!match) continue;
+    const [, tag, rawVal] = match;
+    const val = rawVal.trim();
+
+    if (tag === 'TY') {
+      pushCurrent();
+      current = {
+        ty: val.toUpperCase(),
+        id: '',
+        title: '',
+        authors: [],
+        journal: '',
+        volume: '',
+        issue: '',
+        sp: '',
+        ep: '',
+        year: '',
+        publisher: '',
+        place: '',
+        doi: '',
+        isbn: '',
+        issns: [],
+        url: '',
+        abstract: '',
+        keywords: [],
+        language: '',
+      };
+      continue;
+    }
+
+    if (tag === 'ER') {
+      pushCurrent();
+      continue;
+    }
+
+    if (!current) continue;
+
+    if ((tag === 'TI' || tag === 'T1') && !current.title) current.title = val;
+    else if (tag === 'AU' || tag === 'A1' || tag === 'A2') {
+      if (val) current.authors.push(val);
+    } else if ((tag === 'JO' || tag === 'JF' || tag === 'T2') && !current.journal) current.journal = val;
+    else if (tag === 'VL' && !current.volume) current.volume = val;
+    else if (tag === 'IS' && !current.issue) current.issue = val;
+    else if (tag === 'SP' && !current.sp) current.sp = val;
+    else if (tag === 'EP' && !current.ep) current.ep = val;
+    else if ((tag === 'PY' || tag === 'Y1') && !current.year) {
+      current.year = val.match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || val.slice(0, 4);
+    } else if (tag === 'PB' && !current.publisher) current.publisher = val;
+    else if (tag === 'CY' && !current.place) current.place = val;
+    else if (tag === 'DO' && !current.doi) current.doi = val;
+    else if (tag === 'SN') {
+      const digits = val.replace(/[^0-9Xx]/g, '');
+      if (digits.length === 10 || digits.length === 13) {
+        if (!current.isbn) current.isbn = val;
+      } else {
+        current.issns.push(val);
+      }
+    } else if ((tag === 'UR' || tag === 'L2') && !current.url) current.url = val;
+    else if ((tag === 'AB' || tag === 'N2') && !current.abstract) current.abstract = val;
+    else if (tag === 'KW' && val) current.keywords.push(val);
+    else if (tag === 'LA' && !current.language) current.language = val;
+    else if (tag === 'ID' && !current.id) current.id = val;
+  }
+
+  pushCurrent();
+  return entries;
+}
+
+export function parseCitationBuffer(buffer, filename = '') {
+  const text = decodeTextBuffer(buffer);
+  const ext = String(filename || '').split('.').pop()?.toLowerCase();
+
+  let detectedFormat = 'bibtex';
+  if (ext === 'ris' || /^TY\s{2}-/m.test(text)) {
+    detectedFormat = 'ris';
+  }
+
+  const entries = detectedFormat === 'ris' ? parseRis(text) : parseBibtex(text);
+  if (entries.length === 0) {
+    const err = new Error('No BibTeX (@article/@book) or RIS (TY  - ... ER  -) records found in this file.');
+    err.status = 400;
+    throw err;
+  }
+  assertRecordLimit(entries.length, { max: MAX_RECORDS });
+  return { detectedFormat, entries };
+}
+
+function buildSourceString(entry) {
+  if (!entry.journal) return '';
+  let src = entry.journal;
+  if (entry.volume) src += `, vol. ${entry.volume}`;
+  if (entry.issue) src += `, no. ${entry.issue}`;
+  if (entry.pages) src += `, pp. ${entry.pages}`;
+  return src;
+}
+
+function citationToDcMap(entry, maxAuthors = 0) {
+  const authors =
+    maxAuthors > 0 && entry.authors.length > maxAuthors
+      ? entry.authors.slice(0, maxAuthors)
+      : entry.authors;
+
+  return {
+    'dc.title': entry.title,
+    'dc.contributor.author': authors.join('||'),
+    'dc.subject': multiJoin(entry.keywords),
+    'dc.description.abstract': entry.abstract,
+    'dc.publisher': entry.publisher,
+    'dc.date.issued': entry.year,
+    'dc.type': entry.type,
+    'dc.identifier.doi': entry.doi,
+    'dc.identifier.isbn': entry.isbn,
+    'dc.identifier.issn': entry.issn,
+    'dc.identifier.uri': entry.url,
+    'dc.source': buildSourceString(entry),
+    'dc.language.iso': entry.language,
+    'dc.description.provenance': entry.format === 'ris' ? 'RIS' : 'BibTeX',
+  };
+}
+
+export function citationsToDublinCore(
+  buffer,
+  { filename = '', collectionHandle = '', maxAuthors = 0, deduplicate = false, previewLimit = 0 } = {},
+) {
+  const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
+  const HEADER = ['id', 'collection', ...CITATION_DC_ELEMENTS];
+  const allMapped = entries.map((e) => citationToDcMap(e, maxAuthors));
+  const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped);
+
+  const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
+  const slice = previewLimit > 0 ? activeMapped.slice(0, previewLimit) : activeMapped;
+
+  const rows = slice.map((mapped) => [
+    '+',
+    collectionHandle,
+    ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
+  ]);
+
+  const csv = previewLimit > 0 ? '' : stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
+
+  return {
+    detectedFormat,
+    csv,
+    header: HEADER,
+    rows,
+    recordCount: activeMapped.length,
+    originalRecordCount: entries.length,
+    duplicateCount: duplicates.length,
+    duplicates: duplicates.slice(0, 100),
+  };
+}
+
+export function citationsToMarcRecords(buffer, { filename = '', deduplicate = false } = {}) {
+  const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
+  const mappedForDedup = entries.map((e) => citationToDcMap(e));
+  const { uniqueIndices } = detectDublinCoreDuplicates(mappedForDedup);
+  const active = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
+
+  const rawRecords = active.map((entry) => {
+    const fields = [];
+    if (entry.id) fields.push({ tag: '001', value: entry.id });
+    if (entry.isbn) fields.push({ tag: '020', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.isbn }] });
+    if (entry.issn) fields.push({ tag: '022', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.issn.split('||')[0] }] });
+    if (entry.doi) {
+      fields.push({
+        tag: '024',
+        ind1: '7',
+        ind2: ' ',
+        subfields: [
+          { code: 'a', value: entry.doi },
+          { code: '2', value: 'doi' },
+        ],
+      });
+    }
+    if (entry.authors.length > 0) {
+      fields.push({
+        tag: '100',
+        ind1: '1',
+        ind2: ' ',
+        subfields: [
+          { code: 'a', value: entry.authors[0] },
+          { code: 'e', value: 'author.' },
+        ],
+      });
+      for (const extra of entry.authors.slice(1)) {
+        fields.push({
+          tag: '700',
+          ind1: '1',
+          ind2: ' ',
+          subfields: [
+            { code: 'a', value: extra },
+            { code: 'e', value: 'author.' },
+          ],
+        });
+      }
+    }
+    if (entry.title) {
+      fields.push({ tag: '245', ind1: entry.authors.length > 0 ? '1' : '0', ind2: '0', subfields: [{ code: 'a', value: entry.title }] });
+    }
+    if (entry.place || entry.publisher || entry.year) {
+      const sfs = [];
+      if (entry.place) sfs.push({ code: 'a', value: `${entry.place} :` });
+      if (entry.publisher) sfs.push({ code: 'b', value: entry.year ? `${entry.publisher},` : entry.publisher });
+      if (entry.year) sfs.push({ code: 'c', value: `${entry.year}.` });
+      fields.push({ tag: '264', ind1: ' ', ind2: '1', subfields: sfs });
+    }
+    if (entry.pages) {
+      fields.push({ tag: '300', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: `${entry.pages} pages.` }] });
+    }
+    if (entry.abstract) {
+      fields.push({ tag: '520', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.abstract }] });
+    }
+    for (const kw of entry.keywords) {
+      fields.push({ tag: '650', ind1: ' ', ind2: '0', subfields: [{ code: 'a', value: kw }] });
+    }
+    if (entry.journal) {
+      const sfs = [{ code: 't', value: entry.journal }];
+      const g = [
+        entry.volume ? `Vol. ${entry.volume}` : '',
+        entry.issue ? `no. ${entry.issue}` : '',
+        entry.year ? `(${entry.year})` : '',
+        entry.pages ? `pp. ${entry.pages}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      if (g) sfs.push({ code: 'g', value: g });
+      fields.push({ tag: '773', ind1: '0', ind2: ' ', subfields: sfs });
+    }
+    const targetUrl = entry.url || (entry.doi ? `https://doi.org/${entry.doi}` : '');
+    if (targetUrl) {
+      fields.push({ tag: '856', ind1: '4', ind2: '0', subfields: [{ code: 'u', value: targetUrl }] });
+    }
+
+    return { leader: '00000nam a2200000 i 4500', fields };
+  });
+
+  const { records } = applyMarcOperations(rawRecords, [
+    { type: 'normalizeLeader' },
+    { type: 'generate008' },
+    { type: 'fixIndicators' },
+    { type: 'generateRda' },
+  ]);
+
+  return { detectedFormat, records };
+}

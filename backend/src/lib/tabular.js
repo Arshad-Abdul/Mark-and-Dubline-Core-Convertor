@@ -178,8 +178,7 @@ function stripLabelRow(rows) {
 
 export function gridToCsv({ header, labelRow, rows }) {
   const allRows = [header, ...(labelRow ? [labelRow] : []), ...rows];
-  // UTF-8 BOM + CRLF so Excel on Windows opens UTF-8 characters cleanly on double-click.
-  return '\uFEFF' + stringifyCsv(allRows, { record_delimiter: '\r\n' });
+  return stringifyCsv(allRows, { record_delimiter: '\r\n' });
 }
 
 export function csvToGrid(text) {

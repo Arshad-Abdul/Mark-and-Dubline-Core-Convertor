@@ -1,73 +1,107 @@
+import { useEffect } from 'react';
 import type { AppMode, HistoryEntry } from '../types';
-import { ArrowRight, Clock, Trash2 } from 'lucide-react';
+import { ArrowRight, Clock, Trash2, X } from 'lucide-react';
 
 interface Props {
+  open: boolean;
   entries: HistoryEntry[];
+  onClose: () => void;
   onClear: () => void;
 }
 
 const TOOL_LABELS: Record<AppMode, string> = {
   marc: 'MARC21',
+  delimited: 'CSV → MARC',
   scopus: 'Scopus',
-  wos: 'Web of Science',
-  book: 'Book Catalog',
+  wos: 'WoS',
+  citations: 'Bib/RIS',
+  book: 'Book CSV',
 };
 
-export default function History({ entries, onClear }: Props) {
-  if (entries.length === 0) return null;
+export default function History({ open, entries, onClose, onClear }: Props) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
 
   return (
-    <section aria-label="Recent conversions" className="mt-8 pt-6 border-t border-[#E4E2DA] dark:border-[#262A33]">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-          Recent Conversions ({entries.length})
-        </h2>
-        <button
-          type="button"
-          onClick={onClear}
-          className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-rose-700 dark:text-zinc-400 dark:hover:text-rose-400 transition-colors cursor-pointer"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          <span>Clear</span>
-        </button>
-      </div>
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/50" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label="Recent conversions"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md h-full bg-white dark:bg-[#181B20] border-l border-[#DCDCDC] dark:border-[#2B3038] flex flex-col"
+      >
+        <div className="h-10 px-4 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between shrink-0">
+          <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            Session History ({entries.length})
+          </span>
+          <div className="flex items-center gap-2">
+            {entries.length > 0 && (
+              <button
+                type="button"
+                onClick={onClear}
+                className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Clear</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close history"
+              className="p-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
 
-      <ul className="divide-y divide-[#ECEAE2] dark:divide-[#242832] rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21]">
-        {entries.map((entry) => (
-          <li
-            key={entry.id}
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-2.5 text-xs"
-          >
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
-                <span className="truncate max-w-[220px]">{entry.filename}</span>
-                <ArrowRight className="h-3 w-3 text-zinc-400 shrink-0" />
-                <span className="font-mono text-[#1B365D] dark:text-blue-300 truncate max-w-[240px]">
-                  {entry.outputFilename}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400 text-[11px]">
-                <Clock className="h-3 w-3 shrink-0" />
-                <span>{new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                <span>·</span>
-                <span>{TOOL_LABELS[entry.tool] || entry.tool}</span>
-                <span>·</span>
-                <span>
-                  {entry.recordCount.toLocaleString()} {entry.recordCount === 1 ? 'record' : 'records'}
-                </span>
-                {entry.warningsCount > 0 && (
-                  <span className="text-amber-700 dark:text-amber-400">
-                    · {entry.warningsCount} {entry.warningsCount === 1 ? 'warning' : 'warnings'}
+        <div className="flex-1 overflow-y-auto divide-y divide-[#EFEFEF] dark:divide-[#242832]">
+          {entries.length === 0 ? (
+            <p className="p-6 text-xs text-zinc-500 dark:text-zinc-400">
+              No conversions in this browser session yet.
+            </p>
+          ) : (
+            entries.map((entry) => (
+              <div key={entry.id} className="px-4 py-3 text-xs flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase text-zinc-500 dark:text-zinc-400">
+                    {TOOL_LABELS[entry.tool] || entry.tool} · {entry.outputLabel}
                   </span>
-                )}
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 tabular-nums">
+                    <Clock className="h-3 w-3" />
+                    {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100 min-w-0">
+                  <span className="truncate">{entry.filename}</span>
+                  <ArrowRight className="h-3 w-3 text-zinc-400 shrink-0" />
+                  <span className="font-mono text-[#0F4C81] dark:text-blue-300 truncate">
+                    {entry.outputFilename}
+                  </span>
+                </div>
+                <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  {entry.recordCount.toLocaleString()} {entry.recordCount === 1 ? 'record' : 'records'}
+                  {entry.warningsCount > 0 && (
+                    <span className="text-amber-700 dark:text-amber-400">
+                      {' '}
+                      · {entry.warningsCount} warnings
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-            <span className="font-mono text-[11px] font-medium uppercase text-zinc-600 dark:text-zinc-300 bg-[#F3F1EB] dark:bg-[#232731] px-2 py-0.5 rounded self-start sm:self-center shrink-0">
-              {entry.outputLabel}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

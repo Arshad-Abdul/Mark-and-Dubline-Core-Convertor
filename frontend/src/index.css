@@ -11,14 +11,35 @@
   color-scheme: light dark;
 }
 
-body {
+html,
+body,
+#root {
+  height: 100%;
   margin: 0;
+}
+
+body {
   font-family: var(--font-sans);
-  background-color: #f7f6f2;
+  background-color: #ffffff;
   color: #18181b;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 .dark body {
-  background-color: #111317;
-  color: #eceef2;
+  background-color: #141619;
+  color: #e4e6eb;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp desktop-grade thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.dark * {
+  scrollbar-color: #333944 transparent;
 }

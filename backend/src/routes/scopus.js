@@ -1,7 +1,13 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
-import { createUpload, getFileExtension, setDownloadHeaders } from '../lib/httpUtils.js';
+import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
+import {
+  assertRecordLimit,
+  createUpload,
+  getFileExtension,
+  setDownloadHeaders,
+} from '../lib/httpUtils.js';
 
 const router = express.Router();
 const upload = createUpload({ maxFiles: 1 });
@@ -21,17 +27,31 @@ router.post('/preview', upload.single('file'), async (req, res) => {
 
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
+    const deduplicate = req.body.deduplicate === 'true';
 
     const fileBuffer = await fs.readFile(req.file.path);
-    const { header, rows, recordCount, detectedColumns } = await scopusCsvToDublinCoreCsv(fileBuffer, {
+    const {
+      header,
+      rows,
+      recordCount,
+      originalRecordCount,
+      duplicateCount,
+      duplicates,
+      detectedColumns,
+    } = await scopusCsvToDublinCoreCsv(fileBuffer, {
       filename: req.file.originalname,
       maxAuthors,
       collectionHandle,
+      deduplicate,
       previewLimit: 10,
     });
+    assertRecordLimit(originalRecordCount);
 
     res.json({
       recordCount,
+      originalRecordCount,
+      duplicateCount,
+      duplicates,
       detectedColumns,
       header,
       rows,
@@ -61,17 +81,21 @@ router.post('/', upload.single('file'), async (req, res) => {
 
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
+    const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
+    const deduplicate = req.body.deduplicate === 'true';
     const fileBuffer = await fs.readFile(req.file.path);
-    const { csv, recordCount } = await scopusCsvToDublinCoreCsv(fileBuffer, {
+    const { csv, recordCount, originalRecordCount } = await scopusCsvToDublinCoreCsv(fileBuffer, {
       filename: req.file.originalname,
       maxAuthors,
       collectionHandle,
+      deduplicate,
     });
+    assertRecordLimit(originalRecordCount);
     const baseName = req.file.originalname.replace(/\.[^.]+$/, '') || 'scopus';
 
-    setDownloadHeaders(res, `${baseName}_dublin_core.csv`, 'text/csv; charset=utf-8');
+    setDownloadHeaders(res, `${baseName}_dublin_core.csv`, getCsvContentType(csvEncoding));
     res.setHeader('X-Record-Count', String(recordCount));
-    res.send(Buffer.from('\uFEFF' + csv, 'utf-8'));
+    res.send(encodeCsvBuffer(csv, csvEncoding));
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;

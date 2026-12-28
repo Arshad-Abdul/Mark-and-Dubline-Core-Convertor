@@ -2,6 +2,7 @@ import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
 import {
   buildLookup,
+  detectDublinCoreDuplicates,
   formatIssn,
   multiJoin,
   normalizeDoi,
@@ -116,7 +117,7 @@ function mapRowToDC(row, { maxAuthors = 0 } = {}) {
 
 export async function scopusCsvToDublinCoreCsv(
   buffer,
-  { filename = '', maxAuthors = 0, collectionHandle = '', previewLimit = 0 } = {},
+  { filename = '', maxAuthors = 0, collectionHandle = '', previewLimit = 0, deduplicate = false } = {},
 ) {
   const records = await loadTabularRecords(buffer, filename);
 
@@ -129,20 +130,30 @@ export async function scopusCsvToDublinCoreCsv(
   // DSpace CSV: id and collection must be the first two columns.
   const HEADER = ['id', 'collection', ...DC_ELEMENTS];
   const detectedColumns = Object.keys(records[0] || {});
-  const slice = previewLimit > 0 ? records.slice(0, previewLimit) : records;
-
-  const rows = slice.map((row) => {
-    const mapped = mapRowToDC(row, { maxAuthors });
-    // Strip all CR/LF line breaks so every record stays on one CSV line for DSpace.
-    return ['+', collectionHandle, ...DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el]))];
+  const allMapped = records.map((row) => mapRowToDC(row, { maxAuthors }));
+  const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped, {
+    idKey: 'dc.identifier.scopus',
+    idLabel: 'Scopus EID',
   });
+
+  const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
+  const slice = previewLimit > 0 ? activeMapped.slice(0, previewLimit) : activeMapped;
+
+  const rows = slice.map((mapped) => [
+    '+',
+    collectionHandle,
+    ...DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
+  ]);
 
   if (previewLimit > 0) {
     return {
       csv: '',
       header: HEADER,
       rows,
-      recordCount: records.length,
+      recordCount: activeMapped.length,
+      originalRecordCount: records.length,
+      duplicateCount: duplicates.length,
+      duplicates: duplicates.slice(0, 100),
       detectedColumns,
     };
   }
@@ -154,7 +165,10 @@ export async function scopusCsvToDublinCoreCsv(
     csv,
     header: HEADER,
     rows,
-    recordCount: records.length,
+    recordCount: activeMapped.length,
+    originalRecordCount: records.length,
+    duplicateCount: duplicates.length,
+    duplicates: duplicates.slice(0, 100),
     detectedColumns,
   };
 }

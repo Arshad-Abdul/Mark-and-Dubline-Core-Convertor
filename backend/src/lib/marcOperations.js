@@ -1,0 +1,1068 @@
+import { formatFieldContent, isControlTag, parseFieldContent } from './fieldFormat.js';
+import { parseMarcMnemonic, writeMarcMnemonic } from './marcMnemonic.js';
+import { expectedNonFilingIndicator, getRecordLanguage } from './validate.js';
+
+function cloneRecord(record) {
+  return {
+    leader: record.leader || '',
+    fields: (record.fields || []).map((f) =>
+      f.value !== undefined
+        ? { tag: f.tag, value: f.value }
+        : {
+            tag: f.tag,
+            ind1: f.ind1 ?? ' ',
+            ind2: f.ind2 ?? ' ',
+            subfields: (f.subfields || []).map((sf) => ({ code: sf.code, value: sf.value })),
+          },
+    ),
+  };
+}
+
+function sortFieldsByTag(fields) {
+  return [...fields].sort((a, b) => {
+    const na = parseInt(a.tag, 10);
+    const nb = parseInt(b.tag, 10);
+    const ka = Number.isNaN(na) ? 999 : na;
+    const kb = Number.isNaN(nb) ? 999 : nb;
+    return ka - kb;
+  });
+}
+
+function compileMatcher(pattern, { useRegex = false, caseSensitive = false } = {}) {
+  if (!pattern) return null;
+  const flags = caseSensitive ? 'g' : 'gi';
+  if (useRegex) {
+    try {
+      return new RegExp(pattern, flags);
+    } catch (e) {
+      const err = new Error(`Invalid regular expression "${pattern}": ${e.message}`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  const escaped = String(pattern).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(escaped, flags);
+}
+
+function isOnlineRecord(record) {
+  const fields = record.fields || [];
+  for (const f of fields) {
+    if (f.tag === '007' && typeof f.value === 'string' && f.value.toLowerCase().startsWith('cr')) {
+      return true;
+    }
+    if (f.tag === '856') {
+      const hasUrl = (f.subfields || []).some((sf) => sf.code === 'u' && sf.value);
+      if (hasUrl) return true;
+    }
+    if (f.tag === '300') {
+      const extent = (f.subfields || []).map((sf) => sf.value).join(' ');
+      if (/online\s+resource|electronic/i.test(extent)) return true;
+    }
+  }
+  return false;
+}
+
+function extractCallNumber(record, source = 'auto') {
+  const tagsToTry =
+    source === '050' ? ['050'] : source === '082' ? ['082'] : source === 'none' ? [] : ['050', '082', '090'];
+  for (const tag of tagsToTry) {
+    const field = (record.fields || []).find((f) => f.tag === tag && Array.isArray(f.subfields));
+    if (!field) continue;
+    const a = field.subfields.find((sf) => sf.code === 'a')?.value?.trim() || '';
+    const b = field.subfields.find((sf) => sf.code === 'b')?.value?.trim() || '';
+    const combined = [a, b].filter(Boolean).join(' ').trim();
+    if (combined) return combined;
+  }
+  return '';
+}
+
+function normalizeTag(tag) {
+  const clean = String(tag || '').trim();
+  if (!/^[0-9A-Za-z]{3}$/.test(clean)) {
+    const err = new Error(`Invalid 3-character MARC tag: "${tag}".`);
+    err.status = 400;
+    throw err;
+  }
+  return clean;
+}
+
+function normalizeIndicator(ind) {
+  const s = String(ind ?? ' ');
+  if (!s || s === '\\' || s === '_') return ' ';
+  return s[0];
+}
+
+function normalizeSubfieldCode(code) {
+  const clean = String(code || '').trim().replace(/^\$/, '');
+  if (!/^[0-9A-Za-z]$/.test(clean)) {
+    const err = new Error(`Invalid subfield code: "${code}". Use a single letter or digit (e.g. a, e, u).`);
+    err.status = 400;
+    throw err;
+  }
+  return clean;
+}
+
+/**
+ * Evaluates whether a specific field occurrence matches occurrence selector
+ * (all | first | afterFirst | last | nth) plus optional indicator and content conditions.
+ */
+function matchesFieldTarget(field, occIndex, occTotal, op, compiledWhereRegex) {
+  const occurrence = op.occurrence || 'all';
+  if (occurrence === 'first' && occIndex !== 0) return false;
+  if (occurrence === 'afterFirst' && occIndex === 0) return false;
+  if (occurrence === 'last' && occIndex !== occTotal - 1) return false;
+  if (occurrence === 'nth') {
+    const targetN = Math.max(1, parseInt(op.occurrenceNumber || '1', 10) || 1);
+    if (occIndex !== targetN - 1) return false;
+  }
+
+  // Optional indicator filters
+  if (op.ind1Filter !== undefined && op.ind1Filter !== '') {
+    const expected1 = normalizeIndicator(op.ind1Filter);
+    const actual1 = normalizeIndicator(field.ind1);
+    if (actual1 !== expected1) return false;
+  }
+  if (op.ind2Filter !== undefined && op.ind2Filter !== '') {
+    const expected2 = normalizeIndicator(op.ind2Filter);
+    const actual2 = normalizeIndicator(field.ind2);
+    if (actual2 !== expected2) return false;
+  }
+
+  // Optional content / subfield presence condition
+  const whereOp = op.whereOperator || '';
+  if (!whereOp) return true;
+
+  const subFilter = String(op.whereSubfield || '').trim().replace(/^\$/, '');
+  const subfields = Array.isArray(field.subfields) ? field.subfields : [];
+
+  if (whereOp === 'missingSubfield') {
+    if (!subFilter) return true;
+    return !subfields.some((sf) => sf.code === subFilter && String(sf.value ?? '').trim() !== '');
+  }
+  if (whereOp === 'hasSubfield') {
+    if (!subFilter) return true;
+    return subfields.some((sf) => sf.code === subFilter && String(sf.value ?? '').trim() !== '');
+  }
+
+  // Text / Regex comparison
+  let haystack = '';
+  if (subFilter && Array.isArray(field.subfields)) {
+    haystack = subfields
+      .filter((sf) => sf.code === subFilter)
+      .map((sf) => sf.value ?? '')
+      .join(' ');
+  } else {
+    haystack = formatFieldContent(field);
+  }
+
+  if (whereOp === 'contains' || whereOp === 'regex') {
+    if (!compiledWhereRegex) return true;
+    compiledWhereRegex.lastIndex = 0;
+    return compiledWhereRegex.test(haystack);
+  }
+  if (whereOp === 'notContains') {
+    if (!compiledWhereRegex) return true;
+    compiledWhereRegex.lastIndex = 0;
+    return !compiledWhereRegex.test(haystack);
+  }
+
+  return true;
+}
+
+function buildWhereRegex(op) {
+  const whereOp = op.whereOperator || '';
+  if (!op.whereValue) return null;
+  if (whereOp === 'regex') {
+    return compileMatcher(op.whereValue, { useRegex: true, caseSensitive: Boolean(op.whereCaseSensitive) });
+  }
+  if (whereOp === 'contains' || whereOp === 'notContains') {
+    return compileMatcher(op.whereValue, { useRegex: false, caseSensitive: Boolean(op.whereCaseSensitive) });
+  }
+  return null;
+}
+
+/**
+ * Helper to count occurrences of matching tags within a single record.
+ */
+function countMatchingTag(fields, targetTag) {
+  let count = 0;
+  for (const f of fields) {
+    if (targetTag === '*' || f.tag === targetTag) count += 1;
+  }
+  return count;
+}
+
+function buildDedupKey(record, by) {
+  const fields = record.fields || [];
+  if (by === '001') {
+    const f = fields.find((x) => x.tag === '001');
+    return f?.value ? String(f.value).trim().toLowerCase() : '';
+  }
+  if (by === '020') {
+    const f = fields.find((x) => x.tag === '020' && Array.isArray(x.subfields));
+    const raw = f?.subfields.find((sf) => sf.code === 'a')?.value || '';
+    const match = raw.match(/(97[89][\d-]{10,14}|\d[\d-]{8,12}[\dXx])/);
+    return match ? match[1].replace(/[^0-9Xx]/g, '').toUpperCase() : '';
+  }
+  if (by === '245') {
+    const f = fields.find((x) => x.tag === '245' && Array.isArray(x.subfields));
+    const a = f?.subfields.find((sf) => sf.code === 'a')?.value || '';
+    return a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  return '';
+}
+
+function isbn10To13(clean10) {
+  const core9 = clean10.slice(0, 9);
+  if (!/^\d{9}$/.test(core9)) return null;
+  const prefix12 = `978${core9}`;
+  let sum = 0;
+  for (let i = 0; i < 12; i += 1) {
+    sum += Number(prefix12[i]) * (i % 2 === 0 ? 1 : 3);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return `${prefix12}${check}`;
+}
+
+function normalizeIsbnSubfieldValue(rawVal) {
+  const str = String(rawVal ?? '').trim();
+  if (!str) return str;
+  const match = str.match(/^([0-9][0-9-\s]{8,16}[0-9Xx])(.*)$/);
+  if (!match) return str;
+  const [, rawIsbn, trailing] = match;
+  const digits = rawIsbn.replace(/[^0-9Xx]/g, '').toUpperCase();
+
+  let normalized = null;
+  if (digits.length === 10 && /^\d{9}[\dX]$/.test(digits)) {
+    normalized = isbn10To13(digits);
+  } else if (digits.length === 13 && /^97[89]\d{10}$/.test(digits)) {
+    normalized = digits;
+  }
+
+  if (!normalized) return str;
+  const cleanTrailing = trailing ? (trailing.startsWith(' ') ? trailing : ` ${trailing.trimStart()}`) : '';
+  return `${normalized}${cleanTrailing}`;
+}
+
+function buildGenerated008(record) {
+  const now = new Date();
+  const yy = String(now.getUTCFullYear()).slice(-2);
+  const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(now.getUTCDate()).padStart(2, '0');
+  const dateEntered = `${yy}${mm}${dd}`;
+
+  const fields = record.fields || [];
+  const f264c = fields.find((f) => f.tag === '264')?.subfields?.find((s) => s.code === 'c')?.value || '';
+  const f260c = fields.find((f) => f.tag === '260')?.subfields?.find((s) => s.code === 'c')?.value || '';
+  const yearMatch = `${f264c} ${f260c}`.match(/\b(1[789]\d{2}|20\d{2})\b/);
+  const pubType = yearMatch ? 's' : 'n';
+  const pubYear = yearMatch ? yearMatch[1] : '    ';
+
+  const formOfItem = isOnlineRecord(record) ? 'o' : ' ';
+  const lang = getRecordLanguage(record) || 'eng';
+  const lang3 = lang.padEnd(3, ' ').slice(0, 3);
+
+  // Exact 40-char MARC21 Books 008:
+  // 00-05 date(6) | 06 type(1) | 07-10 date1(4) | 11-14 date2(4) | 15-17 place(3)
+  // 18-22 ill/aud(5) | 23 form(1) | 24-34 cont/misc(11) | 35-37 lang(3) | 38-39 mod/src(2)
+  return `${dateEntered}${pubType}${pubYear}    xx      ${formOfItem}           ${lang3} d`;
+}
+
+/**
+ * Applies an ordered list of MarcEdit-style batch operations (including occurrence-
+ * and condition-targeted subfield edits) and per-record manual `.mrk` edits to
+ * canonical MARC21 records, while preserving original record index mapping across deduplication.
+ */
+export function applyMarcOperations(records, operations = [], recordEdits = {}) {
+  let items = records.map((rec, origIdx) => ({ rec: cloneRecord(rec), origIdx }));
+  const stats = {
+    originalCount: records.length,
+    finalCount: records.length,
+    modifiedRecords: 0,
+    fieldsAdded: 0,
+    fieldsDeleted: 0,
+    fieldsModified: 0,
+    duplicatesRemoved: 0,
+    manualEditsApplied: 0,
+  };
+
+  // Track modified records by original index so deduplication never corrupts stats
+  const modifiedOrigSet = new Set();
+
+  // 1. Apply ordered batch operations
+  for (const op of Array.isArray(operations) ? operations : []) {
+    if (!op || op.enabled === false || !op.type) continue;
+
+    switch (op.type) {
+      case 'addField': {
+        const tag = normalizeTag(op.tag);
+        const rawContent = String(op.content || '').trim();
+        if (!rawContent) break;
+        const ind1 = normalizeIndicator(op.ind1);
+        const ind2 = normalizeIndicator(op.ind2);
+
+        items.forEach(({ rec, origIdx }) => {
+          if (op.onlyIfMissing && rec.fields.some((f) => f.tag === tag)) return;
+          const field = isControlTag(tag)
+            ? { tag, value: rawContent }
+            : parseFieldContent(
+                tag,
+                `${ind1 === ' ' ? '\\' : ind1}${ind2 === ' ' ? '\\' : ind2}${rawContent.startsWith('$') ? rawContent : `$a${rawContent}`}`,
+              );
+          rec.fields = sortFieldsByTag([...rec.fields, field]);
+          stats.fieldsAdded += 1;
+          modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'deleteField': {
+        const tag = normalizeTag(op.tag);
+        const matcher = op.matchText
+          ? compileMatcher(op.matchText, { useRegex: op.useRegex, caseSensitive: op.caseSensitive })
+          : null;
+        const whereRegex = buildWhereRegex(op);
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, tag);
+          let occ = 0;
+          const beforeLen = rec.fields.length;
+          rec.fields = rec.fields.filter((f) => {
+            if (f.tag !== tag) return true;
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(f, currentOcc, total, op, whereRegex)) return true;
+            if (!matcher) return false;
+            matcher.lastIndex = 0;
+            return !matcher.test(formatFieldContent(f));
+          });
+          const deleted = beforeLen - rec.fields.length;
+          if (deleted > 0) {
+            stats.fieldsDeleted += deleted;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'addSubfield': {
+        const tag = normalizeTag(op.tag);
+        if (isControlTag(tag)) {
+          const err = new Error(`Control field ${tag} does not support subfields.`);
+          err.status = 400;
+          throw err;
+        }
+        const code = normalizeSubfieldCode(op.subfield);
+        const val = String(op.value ?? '');
+        const position = op.position || 'end';
+        const anchor = String(op.anchorSubfield || '').trim().replace(/^\$/, '');
+        const whereRegex = buildWhereRegex(op);
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, tag);
+          let occ = 0;
+          let recChanged = false;
+
+          for (const field of rec.fields) {
+            if (field.tag !== tag || !Array.isArray(field.subfields)) continue;
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(field, currentOcc, total, op, whereRegex)) continue;
+            if (op.onlyIfMissing && field.subfields.some((sf) => sf.code === code)) continue;
+
+            const newSf = { code, value: val };
+            if (position === 'start') {
+              field.subfields.unshift(newSf);
+            } else if ((position === 'before' || position === 'after') && anchor) {
+              const anchorIdx = field.subfields.findIndex((sf) => sf.code === anchor);
+              if (anchorIdx === -1) {
+                field.subfields.push(newSf);
+              } else {
+                const insertAt = position === 'before' ? anchorIdx : anchorIdx + 1;
+                field.subfields.splice(insertAt, 0, newSf);
+              }
+            } else {
+              field.subfields.push(newSf);
+            }
+            stats.fieldsModified += 1;
+            recChanged = true;
+          }
+
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'deleteSubfield': {
+        const tag = normalizeTag(op.tag);
+        const code = normalizeSubfieldCode(op.subfield);
+        const matcher = op.matchText
+          ? compileMatcher(op.matchText, { useRegex: op.useRegex, caseSensitive: op.caseSensitive })
+          : null;
+        const whereRegex = buildWhereRegex(op);
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, tag);
+          let occ = 0;
+          let recChanged = false;
+          const nextFields = [];
+
+          for (const field of rec.fields) {
+            if (field.tag !== tag || !Array.isArray(field.subfields)) {
+              nextFields.push(field);
+              continue;
+            }
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(field, currentOcc, total, op, whereRegex)) {
+              nextFields.push(field);
+              continue;
+            }
+
+            const beforeLen = field.subfields.length;
+            field.subfields = field.subfields.filter((sf) => {
+              if (sf.code !== code) return true;
+              if (!matcher) return false;
+              matcher.lastIndex = 0;
+              return !matcher.test(String(sf.value ?? ''));
+            });
+
+            if (field.subfields.length !== beforeLen) {
+              recChanged = true;
+              if (field.subfields.length === 0) {
+                stats.fieldsDeleted += 1;
+                continue; // drop emptied field
+              }
+              stats.fieldsModified += 1;
+            }
+            nextFields.push(field);
+          }
+
+          if (recChanged) {
+            rec.fields = nextFields;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'editSubfield': {
+        const targetTag = String(op.tag || '*').trim();
+        if (targetTag !== '*') normalizeTag(targetTag);
+        const targetSub = String(op.subfield || '').trim().replace(/^\$/, '');
+        const action = op.action || 'replace';
+        const whereRegex = buildWhereRegex(op);
+
+        const findStr = String(op.find ?? '');
+        const replaceStr = String(op.replace ?? '');
+        const valStr = String(op.value ?? replaceStr);
+
+        if (action === 'replace' && !findStr) break;
+        const matcher =
+          action === 'replace'
+            ? compileMatcher(findStr, { useRegex: op.useRegex, caseSensitive: op.caseSensitive })
+            : null;
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, targetTag);
+          let occ = 0;
+          let recChanged = false;
+
+          for (const field of rec.fields) {
+            if (targetTag !== '*' && field.tag !== targetTag) continue;
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(field, currentOcc, total, op, whereRegex)) continue;
+
+            const transformValue = (orig) => {
+              const str = String(orig ?? '');
+              if (action === 'set') return valStr;
+              if (action === 'prepend') return `${valStr}${str}`;
+              if (action === 'append') return `${str}${valStr}`;
+              return matcher ? str.replace(matcher, replaceStr) : str;
+            };
+
+            if (field.value !== undefined) {
+              if (!targetSub) {
+                const nextVal = transformValue(field.value);
+                if (nextVal !== field.value) {
+                  field.value = nextVal;
+                  stats.fieldsModified += 1;
+                  recChanged = true;
+                }
+              }
+            } else if (Array.isArray(field.subfields)) {
+              let fieldChanged = false;
+              for (const sf of field.subfields) {
+                if (targetSub && sf.code !== targetSub) continue;
+                const nextVal = transformValue(sf.value);
+                if (nextVal !== sf.value) {
+                  sf.value = nextVal;
+                  fieldChanged = true;
+                }
+              }
+              if (fieldChanged) {
+                stats.fieldsModified += 1;
+                recChanged = true;
+              }
+            }
+          }
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'editIndicators': {
+        const tag = normalizeTag(op.tag);
+        if (isControlTag(tag)) break;
+        const setInd1 = op.ind1 !== undefined && op.ind1 !== '';
+        const setInd2 = op.ind2 !== undefined && op.ind2 !== '';
+        if (!setInd1 && !setInd2) break;
+        const next1 = setInd1 ? normalizeIndicator(op.ind1) : null;
+        const next2 = setInd2 ? normalizeIndicator(op.ind2) : null;
+        const whereRegex = buildWhereRegex(op);
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, tag);
+          let occ = 0;
+          let recChanged = false;
+
+          for (const field of rec.fields) {
+            if (field.tag !== tag || !Array.isArray(field.subfields)) continue;
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(field, currentOcc, total, op, whereRegex)) continue;
+
+            let changed = false;
+            if (next1 !== null && field.ind1 !== next1) {
+              field.ind1 = next1;
+              changed = true;
+            }
+            if (next2 !== null && field.ind2 !== next2) {
+              field.ind2 = next2;
+              changed = true;
+            }
+            if (changed) {
+              stats.fieldsModified += 1;
+              recChanged = true;
+            }
+          }
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'proxyUrl': {
+        const prefix = String(op.prefix || '').trim();
+        const publicNote = String(op.publicNote || '').trim();
+        if (!prefix && !publicNote) break;
+        const whereRegex = buildWhereRegex(op);
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, '856');
+          let occ = 0;
+          let recChanged = false;
+          for (const field of rec.fields) {
+            if (field.tag !== '856' || !Array.isArray(field.subfields)) continue;
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(field, currentOcc, total, op, whereRegex)) continue;
+
+            let fieldChanged = false;
+            if (prefix) {
+              for (const sf of field.subfields) {
+                if (sf.code === 'u' && sf.value && !sf.value.startsWith(prefix)) {
+                  sf.value = `${prefix}${sf.value}`;
+                  fieldChanged = true;
+                }
+              }
+            }
+            if (publicNote) {
+              const existingZ = field.subfields.find((sf) => sf.code === 'z');
+              if (existingZ) {
+                if (existingZ.value !== publicNote) {
+                  existingZ.value = publicNote;
+                  fieldChanged = true;
+                }
+              } else {
+                field.subfields.push({ code: 'z', value: publicNote });
+                fieldChanged = true;
+              }
+            }
+            if (fieldChanged) {
+              stats.fieldsModified += 1;
+              recChanged = true;
+            }
+          }
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'swapField': {
+        const sourceTag = normalizeTag(op.sourceTag);
+        const targetTag = normalizeTag(op.targetTag);
+        const sourceSub = String(op.sourceSubfield || '').trim().replace(/^\$/, '');
+        const targetSub = String(op.targetSubfield || sourceSub || 'a').trim().replace(/^\$/, '');
+        const isMove = op.mode === 'move';
+        const whereRegex = buildWhereRegex(op);
+
+        items.forEach(({ rec, origIdx }) => {
+          const total = countMatchingTag(rec.fields, sourceTag);
+          let occ = 0;
+          let recChanged = false;
+          const addedFields = [];
+          const keepFields = [];
+
+          for (const field of rec.fields) {
+            if (field.tag !== sourceTag) {
+              keepFields.push(field);
+              continue;
+            }
+            const currentOcc = occ;
+            occ += 1;
+            if (!matchesFieldTarget(field, currentOcc, total, op, whereRegex)) {
+              keepFields.push(field);
+              continue;
+            }
+
+            if (!sourceSub) {
+              if (field.value !== undefined) {
+                addedFields.push({ tag: targetTag, value: field.value });
+              } else {
+                addedFields.push({
+                  tag: targetTag,
+                  ind1: field.ind1,
+                  ind2: targetTag === '264' && field.ind2 === ' ' ? '1' : field.ind2,
+                  subfields: field.subfields.map((sf) => ({ ...sf })),
+                });
+              }
+              stats.fieldsAdded += 1;
+              if (isMove) {
+                stats.fieldsDeleted += 1;
+              } else {
+                keepFields.push(field);
+              }
+              recChanged = true;
+            } else if (Array.isArray(field.subfields)) {
+              const matched = field.subfields.filter((sf) => sf.code === sourceSub && sf.value);
+              for (const sf of matched) {
+                addedFields.push({
+                  tag: targetTag,
+                  ind1: ' ',
+                  ind2: ' ',
+                  subfields: [{ code: targetSub, value: sf.value }],
+                });
+                stats.fieldsAdded += 1;
+                recChanged = true;
+              }
+              if (isMove && matched.length > 0) {
+                const remaining = field.subfields.filter((sf) => sf.code !== sourceSub);
+                if (remaining.length > 0) {
+                  keepFields.push({ ...field, subfields: remaining });
+                } else {
+                  stats.fieldsDeleted += 1;
+                }
+              } else {
+                keepFields.push(field);
+              }
+            } else {
+              keepFields.push(field);
+            }
+          }
+
+          if (recChanged) {
+            rec.fields = sortFieldsByTag([...keepFields, ...addedFields]);
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'fixRepeatable100': {
+        items.forEach(({ rec, origIdx }) => {
+          let seen100 = 0;
+          let recChanged = false;
+          const nextFields = rec.fields.map((field) => {
+            if (field.tag !== '100') return field;
+            seen100 += 1;
+            if (seen100 === 1) return field;
+            recChanged = true;
+            stats.fieldsModified += 1;
+            return { ...field, tag: '700' };
+          });
+          if (recChanged) {
+            rec.fields = sortFieldsByTag(nextFields);
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'normalizeIsbn': {
+        items.forEach(({ rec, origIdx }) => {
+          let recChanged = false;
+          for (const field of rec.fields) {
+            if (field.tag !== '020' || !Array.isArray(field.subfields)) continue;
+            for (const sf of field.subfields) {
+              if (sf.code !== 'a') continue;
+              const nextVal = normalizeIsbnSubfieldValue(sf.value);
+              if (nextVal !== sf.value) {
+                sf.value = nextVal;
+                stats.fieldsModified += 1;
+                recChanged = true;
+              }
+            }
+          }
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'generate008': {
+        items.forEach(({ rec, origIdx }) => {
+          if (rec.fields.some((f) => f.tag === '008')) return;
+          rec.fields = sortFieldsByTag([...rec.fields, { tag: '008', value: buildGenerated008(rec) }]);
+          stats.fieldsAdded += 1;
+          modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'koha952': {
+        const homeBranch = String(op.homeBranch || '').trim();
+        const holdingBranch = String(op.holdingBranch || homeBranch).trim();
+        const location = String(op.location || '').trim();
+        const itemType = String(op.itemType || '').trim();
+        const barcodePrefix = String(op.barcodePrefix || '').trim();
+        let barcodeCounter = Math.max(1, parseInt(op.barcodeStart || '1', 10) || 1);
+        const callNumberSource = op.callNumberSource || 'auto';
+
+        if (!homeBranch && !holdingBranch && !location && !itemType && !barcodePrefix) break;
+
+        items.forEach(({ rec, origIdx }) => {
+          if (op.onlyIfMissing && rec.fields.some((f) => f.tag === '952')) return;
+          const subfields = [];
+          if (homeBranch) subfields.push({ code: 'a', value: homeBranch });
+          if (holdingBranch) subfields.push({ code: 'b', value: holdingBranch });
+          if (location) subfields.push({ code: 'c', value: location });
+          const callNo = extractCallNumber(rec, callNumberSource);
+          if (callNo) subfields.push({ code: 'o', value: callNo });
+          if (barcodePrefix) {
+            subfields.push({ code: 'p', value: `${barcodePrefix}${String(barcodeCounter).padStart(5, '0')}` });
+            barcodeCounter += 1;
+          }
+          if (itemType) subfields.push({ code: 'y', value: itemType });
+
+          if (subfields.length > 0) {
+            rec.fields = sortFieldsByTag([
+              ...rec.fields,
+              { tag: '952', ind1: ' ', ind2: ' ', subfields },
+            ]);
+            stats.fieldsAdded += 1;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'fixIndicators': {
+        items.forEach(({ rec, origIdx }) => {
+          const lang = getRecordLanguage(rec);
+          let recChanged = false;
+          for (const field of rec.fields) {
+            if (field.tag !== '245' || !Array.isArray(field.subfields)) continue;
+            const subA = field.subfields.find((sf) => sf.code === 'a')?.value || '';
+            const expected = expectedNonFilingIndicator(subA, lang);
+            const current = field.ind2 && field.ind2 !== ' ' ? field.ind2 : '0';
+            if (current !== expected) {
+              field.ind2 = expected;
+              stats.fieldsModified += 1;
+              recChanged = true;
+            }
+          }
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'generateRda': {
+        items.forEach(({ rec, origIdx }) => {
+          const online = op.forceOnline === true ? true : op.forceOnline === false ? false : isOnlineRecord(rec);
+          let recChanged = false;
+          const toAdd = [];
+
+          if (!rec.fields.some((f) => f.tag === '336')) {
+            toAdd.push({
+              tag: '336',
+              ind1: ' ',
+              ind2: ' ',
+              subfields: [
+                { code: 'a', value: 'text' },
+                { code: 'b', value: 'txt' },
+                { code: '2', value: 'rdacontent' },
+              ],
+            });
+          }
+          if (!rec.fields.some((f) => f.tag === '337')) {
+            toAdd.push({
+              tag: '337',
+              ind1: ' ',
+              ind2: ' ',
+              subfields: online
+                ? [
+                    { code: 'a', value: 'computer' },
+                    { code: 'b', value: 'c' },
+                    { code: '2', value: 'rdamedia' },
+                  ]
+                : [
+                    { code: 'a', value: 'unmediated' },
+                    { code: 'b', value: 'n' },
+                    { code: '2', value: 'rdamedia' },
+                  ],
+            });
+          }
+          if (!rec.fields.some((f) => f.tag === '338')) {
+            toAdd.push({
+              tag: '338',
+              ind1: ' ',
+              ind2: ' ',
+              subfields: online
+                ? [
+                    { code: 'a', value: 'online resource' },
+                    { code: 'b', value: 'cr' },
+                    { code: '2', value: 'rdacarrier' },
+                  ]
+                : [
+                    { code: 'a', value: 'volume' },
+                    { code: 'b', value: 'nc' },
+                    { code: '2', value: 'rdacarrier' },
+                  ],
+            });
+          }
+
+          if (toAdd.length > 0) {
+            rec.fields = sortFieldsByTag([...rec.fields, ...toAdd]);
+            stats.fieldsAdded += toAdd.length;
+            recChanged = true;
+          }
+          if (recChanged) modifiedOrigSet.add(origIdx);
+        });
+        break;
+      }
+
+      case 'normalizeLeader': {
+        items.forEach(({ rec, origIdx }) => {
+          const orig = rec.leader || '';
+          const chars = (orig || '00000nam a2200000 i 4500').padEnd(24, ' ').slice(0, 24).split('');
+          // Ensure numeric record length (0-4) and base address (12-16) placeholders are valid digits
+          for (let p = 0; p < 5; p += 1) {
+            if (!/\d/.test(chars[p])) chars[p] = '0';
+          }
+          for (let p = 12; p < 17; p += 1) {
+            if (!/\d/.test(chars[p])) chars[p] = '0';
+          }
+          if (chars[5] === ' ') chars[5] = 'n';
+          if (chars[6] === ' ') chars[6] = 'a';
+          if (chars[7] === ' ') chars[7] = 'm';
+          chars[9] = 'a';
+          if (chars[10] === ' ') chars[10] = '2';
+          if (chars[11] === ' ') chars[11] = '2';
+          const hasRda = rec.fields.some(
+            (f) =>
+              f.tag === '336' ||
+              (f.tag === '040' && (f.subfields || []).some((s) => s.code === 'e' && /rda/i.test(s.value))),
+          );
+          if (hasRda && chars[18] === ' ') chars[18] = 'i';
+          chars[20] = '4';
+          chars[21] = '5';
+          chars[22] = '0';
+          chars[23] = '0';
+
+          const nextLeader = chars.join('');
+          if (nextLeader !== orig) {
+            rec.leader = nextLeader;
+            stats.fieldsModified += 1;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'deduplicate': {
+        const by = ['001', '020', '245'].includes(op.by) ? op.by : '001';
+        const seen = new Set();
+        const deduped = [];
+        for (const item of items) {
+          const key = buildDedupKey(item.rec, by);
+          if (key && seen.has(key)) {
+            stats.duplicatesRemoved += 1;
+            continue;
+          }
+          if (key) seen.add(key);
+          deduped.push(item);
+        }
+        items = deduped;
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  // 2. Apply per-record manual `.mrk` text edits on the post-pipeline visible indices
+  // so editing Record #N after deduplication always updates the exact visible record.
+  if (recordEdits && typeof recordEdits === 'object') {
+    for (const [idxStr, mrkText] of Object.entries(recordEdits)) {
+      const idx = parseInt(idxStr, 10);
+      if (Number.isNaN(idx) || idx < 0 || idx >= items.length || typeof mrkText !== 'string') {
+        continue;
+      }
+      const parsed = parseMarcMnemonic(mrkText);
+      if (parsed.length > 0) {
+        items[idx].rec = parsed[0];
+        modifiedOrigSet.add(items[idx].origIdx);
+        stats.manualEditsApplied += 1;
+      }
+    }
+  }
+
+  const survivingOrigSet = new Set(items.map((it) => it.origIdx));
+  let survivingModified = 0;
+  for (const oid of modifiedOrigSet) {
+    if (survivingOrigSet.has(oid)) survivingModified += 1;
+  }
+
+  stats.finalCount = items.length;
+  stats.modifiedRecords = survivingModified;
+
+  return {
+    records: items.map((it) => it.rec),
+    origIndices: items.map((it) => it.origIdx),
+    stats,
+  };
+}
+
+/**
+ * Produces compact line-level diffs comparing before vs after `.mrk` representations.
+ * When `origIndices` is supplied (e.g. after deduplication), compares each surviving
+ * record against its own original record rather than shifting indices.
+ */
+export function computeRecordDiffs(beforeRecords, afterRecords, limit = 25, origIndices = null) {
+  const diffs = [];
+  const count = origIndices ? afterRecords.length : Math.min(beforeRecords.length, afterRecords.length);
+
+  for (let i = 0; i < count; i += 1) {
+    const beforeIdx = origIndices ? origIndices[i] : i;
+    const beforeRec = beforeRecords[beforeIdx];
+    const afterRec = afterRecords[i];
+    if (!beforeRec || !afterRec) continue;
+
+    const beforeText = writeMarcMnemonic([beforeRec]).trimEnd();
+    const afterText = writeMarcMnemonic([afterRec]).trimEnd();
+    if (beforeText === afterText) continue;
+
+    const beforeLines = beforeText.split('\n');
+    const afterLines = afterText.split('\n');
+    const beforeSet = new Set(beforeLines);
+    const afterSet = new Set(afterLines);
+
+    const lines = [];
+    const maxLen = Math.max(beforeLines.length, afterLines.length);
+    let bi = 0;
+    let ai = 0;
+
+    while (bi < beforeLines.length || ai < afterLines.length) {
+      const bLine = beforeLines[bi];
+      const aLine = afterLines[ai];
+      if (bLine === aLine) {
+        lines.push({ kind: 'same', text: bLine });
+        bi += 1;
+        ai += 1;
+      } else if (bLine !== undefined && !afterSet.has(bLine)) {
+        lines.push({ kind: 'removed', text: bLine });
+        bi += 1;
+      } else if (aLine !== undefined && !beforeSet.has(aLine)) {
+        lines.push({ kind: 'added', text: aLine });
+        ai += 1;
+      } else {
+        if (bLine !== undefined) {
+          lines.push({ kind: 'removed', text: bLine });
+          bi += 1;
+        }
+        if (aLine !== undefined) {
+          lines.push({ kind: 'added', text: aLine });
+          ai += 1;
+        }
+      }
+      if (lines.length > maxLen * 2 + 20) break;
+    }
+
+    const titleField = (afterRec.fields || []).find((f) => f.tag === '245');
+    const title = titleField?.subfields?.find((sf) => sf.code === 'a')?.value || `Record #${i + 1}`;
+
+    diffs.push({
+      recordIndex: i,
+      title: title.replace(/\s*[:/=;,]\s*$/, '').trim(),
+      lines,
+    });
+
+    if (diffs.length >= limit) break;
+  }
+
+  return diffs;
+}
+
+/**
+ * Builds lightweight summary metadata for every record so the Record Navigator
+ * can list, search, and filter thousands of records (including Has/Missing Tag) instantaneously.
+ */
+export function buildRecordSummaries(records, detailedWarnings = []) {
+  const warningCounts = new Map();
+  for (const w of detailedWarnings) {
+    warningCounts.set(w.recordIndex, (warningCounts.get(w.recordIndex) || 0) + 1);
+  }
+
+  return records.map((rec, index) => {
+    const fields = rec.fields || [];
+    const f001 = fields.find((f) => f.tag === '001')?.value || '';
+    const f245 = fields.find((f) => f.tag === '245');
+    const titleA = f245?.subfields?.find((s) => s.code === 'a')?.value || '';
+    const titleB = f245?.subfields?.find((s) => s.code === 'b')?.value || '';
+    const title = [titleA, titleB]
+      .map((s) => s.replace(/\s*[:/=;,]\s*$/, '').trim())
+      .filter(Boolean)
+      .join(': ')
+      .slice(0, 160);
+
+    const f020 = fields.find((f) => f.tag === '020');
+    const isbnRaw = f020?.subfields?.find((s) => s.code === 'a')?.value || '';
+    const isbnMatch = isbnRaw.match(/(97[89][\d-]{10,14}|\d[\d-]{8,12}[\dXx])/);
+    const isbn = isbnMatch ? isbnMatch[1] : '';
+
+    const f264c = fields.find((f) => f.tag === '264')?.subfields?.find((s) => s.code === 'c')?.value || '';
+    const f260c = fields.find((f) => f.tag === '260')?.subfields?.find((s) => s.code === 'c')?.value || '';
+    const yearMatch = `${f264c} ${f260c}`.match(/\b(1[789]\d{2}|20\d{2})\b/);
+
+    const uniqueTags = [];
+    const seenTags = new Set();
+    for (const f of fields) {
+      if (!seenTags.has(f.tag)) {
+        seenTags.add(f.tag);
+        uniqueTags.push(f.tag);
+      }
+    }
+
+    return {
+      index,
+      title: title || '(Untitled record)',
+      controlNumber: f001,
+      isbn,
+      year: yearMatch ? yearMatch[1] : '',
+      fieldCount: fields.length,
+      warningCount: warningCounts.get(index) || 0,
+      tags: uniqueTags,
+    };
+  });
+}

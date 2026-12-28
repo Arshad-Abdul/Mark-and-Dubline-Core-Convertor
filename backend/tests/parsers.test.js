@@ -7,6 +7,7 @@ import { xlsxToGrid } from '../src/lib/tabular.js';
 import { scopusCsvToDublinCoreCsv } from '../src/lib/scopusDublinCore.js';
 import { wosToDublinCoreCsv } from '../src/lib/wosDublinCore.js';
 import { detectFormatFromFilename } from '../src/lib/convert.js';
+import { decodeTextBuffer, encodeCsvBuffer, getCsvContentType } from '../src/lib/csvEncoding.js';
 import { encodeWarningsHeader, getFileExtension, setDownloadHeaders } from '../src/lib/httpUtils.js';
 
 describe('MARC Binary (ISO 2709) UTF-8 & Safety', () => {
@@ -97,6 +98,62 @@ describe('MARC Mnemonic (.mrk) BOM & Dollar Escapes', () => {
     expect(serialized).toContain('{dollar}20 million.');
     const roundTripped = parseMarcMnemonic(serialized);
     expect(roundTripped[0].fields[0].subfields[1].value).toBe('$49.99');
+  });
+
+  it('splits records with empty =LDR lines instead of merging them', () => {
+    const mrk = [
+      '=LDR  ',
+      '=020  \\\\$a978-1-009-67962-6',
+      '=245  \\\\$aQuantum Mechanics',
+      '',
+      '=LDR  ',
+      '=020  \\\\$a978-1-108-83612-8',
+      '=245  \\\\$aNon-Canonical English Syntax',
+    ].join('\n');
+
+    const records = parseMarcMnemonic(mrk);
+    expect(records).toHaveLength(2);
+    expect(records[0].fields.find((f) => f.tag === '245').subfields[0].value).toBe('Quantum Mechanics');
+    expect(records[1].fields.find((f) => f.tag === '245').subfields[0].value).toBe('Non-Canonical English Syntax');
+  });
+
+  it('splits leaderless .mrk records separated by blank lines', () => {
+    const mrk = [
+      '=020  \\\\$a978-1-009-67962-6',
+      '=100  \\\\$aCetto, Ana María',
+      '=245  \\\\$aQuantum Mechanics: A Physical Approach',
+      '=952  \\\\$aIITHLIB$yOAEBK',
+      '',
+      '=020  \\\\$a978-1-108-83612-8',
+      '=245  \\\\$aNon-Canonical English Syntax',
+      '=952  \\\\$aIITHLIB$yOAEBK',
+    ].join('\n');
+
+    const records = parseMarcMnemonic(mrk);
+    expect(records).toHaveLength(2);
+    expect(records[0].fields).toHaveLength(4);
+    expect(records[1].fields).toHaveLength(3);
+    expect(records[1].fields[0].subfields[0].value).toBe('978-1-108-83612-8');
+  });
+
+  it('splits contiguous leaderless .mrk records even with no blank lines', () => {
+    const mrk = [
+      '=020  \\\\$a978-1-009-67962-6',
+      '=100  \\\\$aCetto, Ana María',
+      '=245  \\\\$aQuantum Mechanics: A Physical Approach',
+      '=952  \\\\$aIITHLIB',
+      '=020  \\\\$a978-1-108-83612-8',
+      '=245  \\\\$aNon-Canonical English Syntax',
+      '=952  \\\\$aIITHLIB',
+      '=245  \\\\$aTitle Without ISBN',
+      '=952  \\\\$aIITHLIB',
+    ].join('\n');
+
+    const records = parseMarcMnemonic(mrk);
+    expect(records).toHaveLength(3);
+    expect(records[0].fields.map((f) => f.tag)).toEqual(['020', '100', '245', '952']);
+    expect(records[1].fields.map((f) => f.tag)).toEqual(['020', '245', '952']);
+    expect(records[2].fields.map((f) => f.tag)).toEqual(['245', '952']);
   });
 });
 
@@ -239,5 +296,48 @@ describe('HTTP & Filename Utilities', () => {
     const encoded = encodeWarningsHeader(bigWarnings, 1200);
     expect(encoded.length).toBeLessThanOrEqual(1200);
     expect(JSON.parse(decodeURIComponent(encoded)).length).toBeGreaterThan(0);
+  });
+});
+
+describe('CSV Encodings (UTF-8 BOM, UTF-8, Windows-1252, ASCII)', () => {
+  const sample = 'author,note\r\n"Cetto, Ana María; de la Peña, Luis","€50 — हिंदी"\r\n';
+
+  it('encodes utf8-bom with exact EF BB BF prefix and no double BOM', () => {
+    const buf = encodeCsvBuffer('\uFEFF' + sample, 'utf8-bom');
+    expect(buf[0]).toBe(0xef);
+    expect(buf[1]).toBe(0xbb);
+    expect(buf[2]).toBe(0xbf);
+    expect(buf.slice(3).toString('utf-8')).toBe(sample);
+    expect(getCsvContentType('utf8-bom')).toBe('text/csv; charset=utf-8');
+  });
+
+  it('encodes plain utf8 without BOM', () => {
+    const buf = encodeCsvBuffer('\uFEFF' + sample, 'utf8');
+    expect(buf[0]).not.toBe(0xef);
+    expect(buf.toString('utf-8')).toBe(sample);
+    expect(getCsvContentType('utf8')).toBe('text/csv; charset=utf-8');
+  });
+
+  it('encodes Windows-1252 accurately for Western accents and CP-1252 punctuation, and decodes back cleanly', () => {
+    const buf = encodeCsvBuffer(sample, 'win1252');
+    expect(buf.includes(0xed)).toBe(true); // í
+    expect(buf.includes(0xf1)).toBe(true); // ñ
+    expect(buf.includes(0x80)).toBe(true); // €
+    expect(buf.includes(0x97)).toBe(true); // —
+    expect(getCsvContentType('win1252')).toBe('text/csv; charset=windows-1252');
+
+    // Decoding back through decodeTextBuffer auto-detects non-UTF-8 and preserves accents cleanly
+    const decoded = decodeTextBuffer(buf);
+    expect(decoded).toContain('Ana María; de la Peña');
+    expect(decoded).toContain('€50 —');
+    expect(decoded).toContain('?'); // non-Latin fallback instead of corrupt byte truncation
+  });
+
+  it('encodes ASCII cleanly by stripping diacritics and transliterating punctuation', () => {
+    const buf = encodeCsvBuffer(sample, 'ascii');
+    const text = buf.toString('ascii');
+    expect(text).toContain('Ana Maria; de la Pena');
+    expect(text).toContain('EUR50 -');
+    expect(getCsvContentType('ascii')).toBe('text/csv; charset=us-ascii');
   });
 });

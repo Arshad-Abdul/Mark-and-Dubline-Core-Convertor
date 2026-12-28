@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { parse as parseCsv } from 'csv-parse/sync';
 import { getFileExtension } from './httpUtils.js';
+import { decodeTextBuffer } from './csvEncoding.js';
 
 function disambiguateHeaders(headers) {
   const counts = new Map();
@@ -63,16 +64,8 @@ export async function loadTabularRecords(buffer, filename = '') {
   }
 
   // 2. Text parsing (CSV, TSV, TXT, or text-fallback)
-  let text = '';
-  // Check for UTF-16LE BOM (0xFF, 0xFE) frequently produced by Web of Science exports
-  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
-    text = buffer.toString('utf16le');
-  } else {
-    text = buffer.toString('utf-8');
-  }
-
-  // Strip leading UTF-8 BOM if present
-  text = text.replace(/^\uFEFF/, '');
+  // Auto-detects UTF-16LE BOM, UTF-8 (with/without BOM), and falls back to Windows-1252
+  const text = decodeTextBuffer(buffer);
 
   // Detect delimiter from the first non-empty line
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);

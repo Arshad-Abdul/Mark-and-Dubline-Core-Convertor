@@ -2,9 +2,43 @@ import multer from 'multer';
 import os from 'os';
 import path from 'path';
 
+// Calibrated defaults for a shared 4 GB RAM / 50 GB SSD VPS (all env-configurable)
 export const MAX_FILE_SIZE_MB = Math.max(1, parseInt(process.env.MAX_FILE_SIZE_MB || '50', 10) || 50);
 export const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
-export const MAX_BATCH_FILES = Math.max(1, parseInt(process.env.MAX_BATCH_FILES || '50', 10) || 50);
+export const MAX_RECORDS = Math.max(100, parseInt(process.env.MAX_RECORDS || '50000', 10) || 50000);
+export const MAX_XLSX_RECORDS = Math.max(
+  100,
+  parseInt(process.env.MAX_XLSX_RECORDS || '20000', 10) || 20000,
+);
+export const MAX_BATCH_FILES = Math.max(1, parseInt(process.env.MAX_BATCH_FILES || '25', 10) || 25);
+export const MAX_BATCH_TOTAL_MB = Math.max(
+  MAX_FILE_SIZE_MB,
+  parseInt(process.env.MAX_BATCH_TOTAL_MB || '150', 10) || 150,
+);
+export const MAX_BATCH_TOTAL_BYTES = MAX_BATCH_TOTAL_MB * 1024 * 1024;
+
+export function getServerLimits() {
+  return {
+    maxFileSizeMb: MAX_FILE_SIZE_MB,
+    maxRecords: MAX_RECORDS,
+    maxXlsxRecords: MAX_XLSX_RECORDS,
+    maxBatchFiles: MAX_BATCH_FILES,
+    maxBatchTotalMb: MAX_BATCH_TOTAL_MB,
+  };
+}
+
+export function assertRecordLimit(recordCount, { max = MAX_RECORDS, formatLabel = '' } = {}) {
+  if (recordCount > max) {
+    const suffix = formatLabel
+      ? ` Export as CSV for datasets over ${max.toLocaleString()} records.`
+      : ' Please split the file into smaller chunks before uploading.';
+    const err = new Error(
+      `${formatLabel ? `${formatLabel} export` : 'This file'} contains ${recordCount.toLocaleString()} records, exceeding the ${max.toLocaleString()}-record server limit.${suffix}`,
+    );
+    err.status = 413;
+    throw err;
+  }
+}
 
 const FORBIDDEN_MIMES = new Set([
   'application/x-msdownload',
@@ -20,7 +54,7 @@ export const storage = multer.diskStorage({
   filename: (_req, file, cb) => {
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
     const safeExt = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 16);
-    cb(null, `${file.fieldname}-${uniqueSuffix}${safeExt}`);
+    cb(null, `marc-wb-tmp-${file.fieldname}-${uniqueSuffix}${safeExt}`);
   },
 });
 

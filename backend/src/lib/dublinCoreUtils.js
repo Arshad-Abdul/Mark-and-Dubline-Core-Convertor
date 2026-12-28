@@ -97,3 +97,50 @@ export function normalizeDoi(rawDoi) {
 export function stripLineBreaks(val) {
   return String(val || '').replace(/[\r\n]+/g, ' ');
 }
+
+/**
+ * Detects duplicate papers across mapped Dublin Core objects using DOI,
+ * Accession ID (Scopus EID / WoS UT), or normalized Title.
+ * Returns { duplicates, uniqueIndices } so callers can both report duplicates
+ * in preview and optionally strip them on DSpace export.
+ */
+export function detectDublinCoreDuplicates(mappedRows, { idKey = '', idLabel = 'ID' } = {}) {
+  const seenDoi = new Map();
+  const seenId = new Map();
+  const seenTitle = new Map();
+  const duplicates = [];
+  const uniqueIndices = [];
+
+  mappedRows.forEach((mapped, idx) => {
+    const doi = String(mapped['dc.identifier.doi'] || '').trim().toLowerCase();
+    const accId = idKey ? String(mapped[idKey] || '').trim().toLowerCase() : '';
+    const titleRaw = String(mapped['dc.title'] || '').trim();
+    const titleKey = titleRaw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+    let match = null;
+    if (doi && seenDoi.has(doi)) {
+      match = { firstIndex: seenDoi.get(doi), reason: 'DOI', key: mapped['dc.identifier.doi'] };
+    } else if (accId && seenId.has(accId)) {
+      match = { firstIndex: seenId.get(accId), reason: idLabel, key: mapped[idKey] };
+    } else if (titleKey.length >= 12 && seenTitle.has(titleKey)) {
+      match = { firstIndex: seenTitle.get(titleKey), reason: 'Title', key: titleRaw.slice(0, 80) };
+    }
+
+    if (match) {
+      duplicates.push({
+        rowIndex: idx,
+        firstIndex: match.firstIndex,
+        reason: match.reason,
+        key: match.key,
+        title: titleRaw.slice(0, 120) || `(Row ${idx + 1})`,
+      });
+    } else {
+      uniqueIndices.push(idx);
+      if (doi) seenDoi.set(doi, idx);
+      if (accId) seenId.set(accId, idx);
+      if (titleKey.length >= 12) seenTitle.set(titleKey, idx);
+    }
+  });
+
+  return { duplicates, uniqueIndices };
+}

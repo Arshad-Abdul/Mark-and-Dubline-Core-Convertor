@@ -2,6 +2,7 @@ import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
 import {
   buildLookup,
+  detectDublinCoreDuplicates,
   formatIssn,
   multiJoin,
   normalizeDoi,
@@ -158,6 +159,7 @@ export async function wosToDublinCoreCsv(
     collectionHandle = '',
     wosIdField = 'dc.identifier.wos',
     previewLimit = 0,
+    deduplicate = false,
   } = {},
 ) {
   const safeIdField = ALLOWED_WOS_ID_FIELDS.includes(wosIdField) ? wosIdField : 'dc.identifier.wos';
@@ -172,19 +174,30 @@ export async function wosToDublinCoreCsv(
   const dcElements = DEFAULT_DC_ELEMENTS.map((el) => (el === 'dc.identifier.wos' ? safeIdField : el));
   const HEADER = ['id', 'collection', ...dcElements];
   const detectedColumns = Object.keys(records[0] || {});
-  const slice = previewLimit > 0 ? records.slice(0, previewLimit) : records;
-
-  const rows = slice.map((row) => {
-    const mapped = mapRowToDC(row, { maxAuthors, wosIdField: safeIdField });
-    return ['+', collectionHandle, ...dcElements.map((el) => stripLineBreaks(mapped[el]))];
+  const allMapped = records.map((row) => mapRowToDC(row, { maxAuthors, wosIdField: safeIdField }));
+  const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped, {
+    idKey: safeIdField,
+    idLabel: 'WoS UT',
   });
+
+  const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
+  const slice = previewLimit > 0 ? activeMapped.slice(0, previewLimit) : activeMapped;
+
+  const rows = slice.map((mapped) => [
+    '+',
+    collectionHandle,
+    ...dcElements.map((el) => stripLineBreaks(mapped[el])),
+  ]);
 
   if (previewLimit > 0) {
     return {
       csv: '',
       header: HEADER,
       rows,
-      recordCount: records.length,
+      recordCount: activeMapped.length,
+      originalRecordCount: records.length,
+      duplicateCount: duplicates.length,
+      duplicates: duplicates.slice(0, 100),
       detectedColumns,
     };
   }
@@ -195,7 +208,10 @@ export async function wosToDublinCoreCsv(
     csv,
     header: HEADER,
     rows,
-    recordCount: records.length,
+    recordCount: activeMapped.length,
+    originalRecordCount: records.length,
+    duplicateCount: duplicates.length,
+    duplicates: duplicates.slice(0, 100),
     detectedColumns,
   };
 }

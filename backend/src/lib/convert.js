@@ -3,25 +3,36 @@ import { parseMarcMnemonic, writeMarcMnemonic } from './marcMnemonic.js';
 import { parseMarcXml, writeMarcXml } from './marcXml.js';
 import { recordsToGrid, gridToRecords, gridToCsv, csvToGrid, gridToXlsx, xlsxToGrid } from './tabular.js';
 import { validateRecords } from './validate.js';
-import { getFileExtension } from './httpUtils.js';
+import { assertRecordLimit, getFileExtension, MAX_RECORDS, MAX_XLSX_RECORDS } from './httpUtils.js';
+import { decodeTextBuffer, encodeCsvBuffer } from './csvEncoding.js';
+import { getFieldLabel } from './marcDictionary.js';
+import { applyMarcOperations } from './marcOperations.js';
 
 export const SUPPORTED_FORMATS = ['mrc', 'mrk', 'csv', 'xlsx', 'marcxml'];
 
 export async function parseInput(buffer, format) {
+  let records;
   switch (format) {
     case 'mrc':
-      return parseMarcBinary(buffer);
+      records = parseMarcBinary(buffer);
+      break;
     case 'mrk':
-      return parseMarcMnemonic(buffer.toString('utf-8'));
+      records = parseMarcMnemonic(decodeTextBuffer(buffer));
+      break;
     case 'marcxml':
-      return parseMarcXml(buffer.toString('utf-8'));
+      records = parseMarcXml(buffer.toString('utf-8'));
+      break;
     case 'csv':
-      return gridToRecords(csvToGrid(buffer.toString('utf-8')));
+      records = gridToRecords(csvToGrid(decodeTextBuffer(buffer)));
+      break;
     case 'xlsx':
-      return gridToRecords(await xlsxToGrid(buffer));
+      records = gridToRecords(await xlsxToGrid(buffer));
+      break;
     default:
       throw new Error(`Unsupported input format: ${format}`);
   }
+  assertRecordLimit(records.length, { max: MAX_RECORDS });
+  return records;
 }
 
 export async function writeOutput(records, format, options = {}) {
@@ -33,8 +44,12 @@ export async function writeOutput(records, format, options = {}) {
     case 'marcxml':
       return Buffer.from(writeMarcXml(records), 'utf-8');
     case 'csv':
-      return Buffer.from(gridToCsv(recordsToGrid(records, options)), 'utf-8');
+      return encodeCsvBuffer(
+        gridToCsv(recordsToGrid(records, options)),
+        options.csvEncoding || 'utf8-bom',
+      );
     case 'xlsx':
+      assertRecordLimit(records.length, { max: MAX_XLSX_RECORDS, formatLabel: 'Excel (.xlsx)' });
       return Buffer.from(await gridToXlsx(recordsToGrid(records, options)));
     default:
       throw new Error(`Unsupported output format: ${format}`);
@@ -66,7 +81,7 @@ export function listTags(records) {
       const nb = parseInt(b[0], 10);
       return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
     })
-    .map(([tag, count]) => ({ tag, count }));
+    .map(([tag, count]) => ({ tag, count, label: getFieldLabel(tag) || '' }));
 }
 
 // Keeps only the given tags on every record (LDR/leader is always kept).
@@ -82,6 +97,10 @@ export function filterFields(records, includeTags) {
 
 export async function convert(buffer, inputFormat, outputFormat, options = {}) {
   let records = await parseInput(buffer, inputFormat);
+  if ((Array.isArray(options.operations) && options.operations.length > 0) || (options.recordEdits && Object.keys(options.recordEdits).length > 0)) {
+    const applied = applyMarcOperations(records, options.operations || [], options.recordEdits || {});
+    records = applied.records;
+  }
   const warnings = validateRecords(records);
   records = filterFields(records, options.includeTags);
   const output = await writeOutput(records, outputFormat, options);

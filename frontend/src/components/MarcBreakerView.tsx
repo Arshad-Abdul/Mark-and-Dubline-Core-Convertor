@@ -1,0 +1,925 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  BookOpenCheck,
+  Check,
+  Copy,
+  CopyPlus,
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { copyToClipboard, generateId } from '../utils';
+
+interface MarcBreakerViewProps {
+  recordIndex: number;
+  mrkText: string;
+  isManuallyEdited: boolean;
+  onSaveEdit: (recordIndex: number, nextMrk: string) => void;
+  onRevertEdit: (recordIndex: number) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onEnrichRecord?: () => void;
+  isEnriching?: boolean;
+}
+
+interface EditableSubfield {
+  id: string;
+  code: string;
+  value: string;
+}
+
+interface EditableField {
+  id: string;
+  tag: string;
+  isControl: boolean;
+  value: string;
+  ind1: string;
+  ind2: string;
+  subfields: EditableSubfield[];
+}
+
+interface ParsedRecord {
+  leader: string;
+  fields: EditableField[];
+}
+
+const CONTROL_TAGS = new Set(['LDR', '001', '002', '003', '004', '005', '006', '007', '008', '009']);
+
+function unescapeDollar(val: string): string {
+  return val.replace(/\{dollar\}/g, '$');
+}
+
+function escapeDollar(val: string): string {
+  return val.replace(/\$/g, '{dollar}');
+}
+
+function parseSubfieldsFromContent(rest: string): EditableSubfield[] {
+  const result: EditableSubfield[] = [];
+  let current: EditableSubfield | null = null;
+
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest[i];
+    const next = rest[i + 1];
+    const isStart =
+      ch === '$' &&
+      next !== undefined &&
+      /[0-9A-Za-z]/.test(next) &&
+      !(current && current.value.length === 0);
+
+    if (isStart) {
+      if (current) {
+        current.value = unescapeDollar(current.value);
+        result.push(current);
+      }
+      current = { id: generateId(), code: next, value: '' };
+      i += 1;
+    } else if (current) {
+      current.value += ch;
+    }
+  }
+  if (current) {
+    current.value = unescapeDollar(current.value);
+    result.push(current);
+  }
+  return result;
+}
+
+function parseMrkToStructured(mrkText: string): ParsedRecord {
+  let leader = '';
+  const fields: EditableField[] = [];
+  const lines = (mrkText || '').split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) continue;
+    const match = line.match(/^=(\S{3})(?:\s\s?(.*))?$/);
+    if (!match) continue;
+    const tag = match[1];
+    const content = match[2] ?? '';
+
+    if (tag === 'LDR') {
+      leader = content;
+      continue;
+    }
+
+    if (CONTROL_TAGS.has(tag)) {
+      fields.push({
+        id: generateId(),
+        tag,
+        isControl: true,
+        value: content,
+        ind1: '\\',
+        ind2: '\\',
+        subfields: [],
+      });
+    } else {
+      const ind1 = content[0] === ' ' || !content[0] ? '\\' : content[0];
+      const ind2 = content[1] === ' ' || !content[1] ? '\\' : content[1];
+      const subfields = parseSubfieldsFromContent(content.slice(2));
+      fields.push({
+        id: generateId(),
+        tag,
+        isControl: false,
+        value: '',
+        ind1,
+        ind2,
+        subfields: subfields.length > 0 ? subfields : [{ id: generateId(), code: 'a', value: '' }],
+      });
+    }
+  }
+
+  return { leader, fields };
+}
+
+function serializeStructuredToMrk(rec: ParsedRecord): string {
+  const lines = [`=LDR  ${rec.leader}`];
+  for (const f of rec.fields) {
+    const cleanTag = (f.tag || '999').trim().padStart(3, '0').slice(0, 3);
+    if (CONTROL_TAGS.has(cleanTag) || f.isControl) {
+      lines.push(`=${cleanTag}  ${f.value}`);
+    } else {
+      const i1 = !f.ind1 || f.ind1 === ' ' ? '\\' : f.ind1[0];
+      const i2 = !f.ind2 || f.ind2 === ' ' ? '\\' : f.ind2[0];
+      const sfs = f.subfields
+        .filter((sf) => sf.code && /^[0-9A-Za-z]$/.test(sf.code))
+        .map((sf) => `$${sf.code}${escapeDollar(sf.value)}`)
+        .join('');
+      lines.push(`=${cleanTag}  ${i1}${i2}${sfs}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function renderSubfieldsColored(rest: string) {
+  const tokens: { isCode: boolean; text: string }[] = [];
+  let i = 0;
+  let buffer = '';
+
+  while (i < rest.length) {
+    if (rest[i] === '$' && i + 1 < rest.length && /[0-9A-Za-z]/.test(rest[i + 1])) {
+      if (buffer) {
+        tokens.push({ isCode: false, text: buffer });
+        buffer = '';
+      }
+      tokens.push({ isCode: true, text: `$${rest[i + 1]}` });
+      i += 2;
+    } else {
+      buffer += rest[i];
+      i += 1;
+    }
+  }
+  if (buffer) tokens.push({ isCode: false, text: buffer });
+
+  return tokens.map((tok, idx) =>
+    tok.isCode ? (
+      <span key={idx} className="text-[#B91C1C] dark:text-[#F87171] font-semibold">
+        {tok.text}
+      </span>
+    ) : (
+      <span key={idx} className="text-zinc-900 dark:text-zinc-100">
+        {tok.text}
+      </span>
+    ),
+  );
+}
+
+function renderMarcLine(line: string) {
+  const match = line.match(/^(=(\S{3}))(\s{1,2})(.*)$/);
+  if (!match) return <span className="text-zinc-600 dark:text-zinc-400">{line}</span>;
+
+  const [, fullTag, tag, sep, content] = match;
+  if (CONTROL_TAGS.has(tag)) {
+    return (
+      <>
+        <span className="text-[#0D6E6E] dark:text-[#5EEAD4] font-semibold">{fullTag}</span>
+        <span>{sep}</span>
+        <span className="text-zinc-700 dark:text-zinc-300">{content}</span>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <span className="text-[#0F4C81] dark:text-[#7DD3FC] font-semibold">{fullTag}</span>
+      <span>{sep}</span>
+      <span className="text-[#B45309] dark:text-[#FBBF24] font-medium">{content.slice(0, 2)}</span>
+      {renderSubfieldsColored(content.slice(2))}
+    </>
+  );
+}
+
+export default function MarcBreakerView({
+  recordIndex,
+  mrkText,
+  isManuallyEdited,
+  onSaveEdit,
+  onRevertEdit,
+  onDirtyChange,
+  onEnrichRecord,
+  isEnriching = false,
+}: MarcBreakerViewProps) {
+  const [editorMode, setEditorMode] = useState<'structured' | 'raw'>('structured');
+  const [structured, setStructured] = useState<ParsedRecord>(() => parseMrkToStructured(mrkText));
+  const [structuredDirty, setStructuredDirty] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [expandedFieldId, setExpandedFieldId] = useState<string | null>(null);
+
+  const [rawEditing, setRawEditing] = useState(false);
+  const [rawDraft, setRawDraft] = useState(mrkText);
+  const [copied, setCopied] = useState(false);
+
+  const isDirty = structuredDirty || (rawEditing && rawDraft !== mrkText);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [isDirty, onDirtyChange]);
+
+  // Compute occurrence count & index for each field tag (e.g. 100 #1, 100 #2, 700 #1, 700 #2)
+  const occurrenceMeta = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const f of structured.fields) {
+      totals.set(f.tag, (totals.get(f.tag) || 0) + 1);
+    }
+    const seen = new Map<string, number>();
+    return structured.fields.map((f) => {
+      const idx = (seen.get(f.tag) || 0) + 1;
+      seen.set(f.tag, idx);
+      return { occ: idx, total: totals.get(f.tag) || 1 };
+    });
+  }, [structured.fields]);
+
+  const mutateStructured = (updater: (prev: ParsedRecord) => ParsedRecord) => {
+    setStructured((prev) => updater(prev));
+    setStructuredDirty(true);
+    setValidationError(null);
+  };
+
+  const handleApplyStructured = useCallback(() => {
+    const invalid = structured.fields.find((f) => !/^[0-9A-Za-z]{3}$/.test(f.tag.trim()));
+    if (invalid) {
+      setValidationError(
+        `Invalid MARC tag "${invalid.tag || '(empty)'}". Every field tag must be exactly 3 letters/digits (e.g. 100, 700, 856).`,
+      );
+      setExpandedFieldId(invalid.id);
+      return;
+    }
+    const serialized = serializeStructuredToMrk(structured);
+    setValidationError(null);
+    setStructuredDirty(false);
+    setExpandedFieldId(null);
+    onSaveEdit(recordIndex, serialized);
+  }, [onSaveEdit, recordIndex, structured]);
+
+  const handleCancelStructured = () => {
+    setStructured(parseMrkToStructured(mrkText));
+    setStructuredDirty(false);
+    setValidationError(null);
+    setExpandedFieldId(null);
+  };
+
+  // Keyboard shortcuts: Ctrl+S applies active edits; Escape collapses expanded field editor
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (editorMode === 'structured' && structuredDirty) {
+          e.preventDefault();
+          handleApplyStructured();
+        } else if (editorMode === 'raw' && rawEditing) {
+          e.preventDefault();
+          onSaveEdit(recordIndex, rawDraft);
+          setRawEditing(false);
+        }
+      } else if (e.key === 'Escape' && expandedFieldId) {
+        setExpandedFieldId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editorMode, expandedFieldId, handleApplyStructured, onSaveEdit, rawDraft, rawEditing, recordIndex, structuredDirty]);
+
+  const handleUpdateField = (fieldId: string, patch: Partial<EditableField>) => {
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) => {
+        if (f.id !== fieldId) return f;
+        const nextTag = patch.tag !== undefined ? patch.tag : f.tag;
+        const nextIsControl = CONTROL_TAGS.has(nextTag);
+        return {
+          ...f,
+          ...patch,
+          isControl: nextIsControl,
+          subfields:
+            !nextIsControl && f.subfields.length === 0
+              ? [{ id: generateId(), code: 'a', value: f.value }]
+              : f.subfields,
+        };
+      }),
+    }));
+  };
+
+  const handleAddSubfieldToField = (fieldId: string) => {
+    const newSf: EditableSubfield = { id: generateId(), code: 'e', value: '' };
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) =>
+        f.id === fieldId ? { ...f, subfields: [...f.subfields, newSf] } : f,
+      ),
+    }));
+    setExpandedFieldId(fieldId);
+  };
+
+  const handleUpdateSubfield = (fieldId: string, sfId: string, patch: Partial<EditableSubfield>) => {
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) =>
+        f.id === fieldId
+          ? { ...f, subfields: f.subfields.map((sf) => (sf.id === sfId ? { ...sf, ...patch } : sf)) }
+          : f,
+      ),
+    }));
+  };
+
+  const handleDeleteSubfield = (fieldId: string, sfId: string) => {
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) =>
+        f.id === fieldId ? { ...f, subfields: f.subfields.filter((sf) => sf.id !== sfId) } : f,
+      ),
+    }));
+  };
+
+  const handleMoveSubfield = (fieldId: string, sfIdx: number, direction: -1 | 1) => {
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) => {
+        if (f.id !== fieldId) return f;
+        const target = sfIdx + direction;
+        if (target < 0 || target >= f.subfields.length) return f;
+        const copy = [...f.subfields];
+        const [item] = copy.splice(sfIdx, 1);
+        copy.splice(target, 0, item);
+        return { ...f, subfields: copy };
+      }),
+    }));
+  };
+
+  const handleDuplicateField = (fieldIdx: number) => {
+    const source = structured.fields[fieldIdx];
+    if (!source) return;
+    const clone: EditableField = {
+      ...source,
+      id: generateId(),
+      subfields: source.subfields.map((sf) => ({ ...sf, id: generateId() })),
+    };
+    mutateStructured((prev) => {
+      const next = [...prev.fields];
+      next.splice(fieldIdx + 1, 0, clone);
+      return { ...prev, fields: next };
+    });
+    setExpandedFieldId(clone.id);
+  };
+
+  const handleDeleteField = (fieldId: string) => {
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.filter((f) => f.id !== fieldId),
+    }));
+    if (expandedFieldId === fieldId) setExpandedFieldId(null);
+  };
+
+  const handleAddNewField = () => {
+    const newField: EditableField = {
+      id: generateId(),
+      tag: '700',
+      isControl: false,
+      value: '',
+      ind1: '1',
+      ind2: '\\',
+      subfields: [
+        { id: generateId(), code: 'a', value: '' },
+        { id: generateId(), code: 'e', value: 'author.' },
+      ],
+    };
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: [...prev.fields, newField],
+    }));
+    setExpandedFieldId(newField.id);
+  };
+
+  const handleCopy = async () => {
+    const textToCopy = structuredDirty ? serializeStructuredToMrk(structured) : mrkText;
+    const ok = await copyToClipboard(textToCopy);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }
+  };
+
+  const liveRawText = structuredDirty ? serializeStructuredToMrk(structured) : mrkText;
+  const rawLines = liveRawText ? liveRawText.split('\n') : [];
+
+  return (
+    <div className="h-full flex flex-col bg-white dark:bg-[#141619]">
+      {/* Record editor sub-bar */}
+      <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                if (rawEditing && rawDraft !== mrkText) {
+                  setStructured(parseMrkToStructured(rawDraft));
+                  setStructuredDirty(true);
+                }
+                setEditorMode('structured');
+                setRawEditing(false);
+              }}
+              className={`px-2 py-0.5 rounded cursor-pointer ${
+                editorMode === 'structured'
+                  ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100 font-medium'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              Structured
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditorMode('raw');
+                setRawDraft(structuredDirty ? serializeStructuredToMrk(structured) : mrkText);
+              }}
+              className={`px-2 py-0.5 rounded cursor-pointer ${
+                editorMode === 'raw'
+                  ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100 font-medium'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              Raw .mrk
+            </button>
+          </div>
+
+          <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+            Record #{recordIndex + 1} · {structured.fields.length} fields
+            {isManuallyEdited && (
+              <span className="text-[#B45309] dark:text-[#FBBF24] font-medium"> · edited</span>
+            )}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {onEnrichRecord && (
+            <button
+              type="button"
+              disabled={isEnriching}
+              onClick={onEnrichRecord}
+              title="Fill missing publisher, pages, abstract, subjects from OpenLibrary / CrossRef using ISBN or DOI"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] disabled:opacity-45 cursor-pointer"
+            >
+              {isEnriching ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <BookOpenCheck className="h-3 w-3" />
+              )}
+              <span>{isEnriching ? 'Enriching…' : 'Enrich ISBN/DOI'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] cursor-pointer"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? 'Copied' : 'Copy .mrk'}</span>
+          </button>
+
+          {isManuallyEdited && !structuredDirty && !rawEditing && (
+            <button
+              type="button"
+              onClick={() => onRevertEdit(recordIndex)}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:text-rose-600 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Revert</span>
+            </button>
+          )}
+
+          {editorMode === 'structured' && structuredDirty && (
+            <>
+              <button
+                type="button"
+                onClick={handleCancelStructured}
+                className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyStructured}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] dark:hover:bg-blue-500 cursor-pointer"
+              >
+                <Save className="h-3 w-3" />
+                <span>Apply Changes</span>
+              </button>
+            </>
+          )}
+
+          {editorMode === 'raw' && !rawEditing && (
+            <button
+              type="button"
+              onClick={() => {
+                setRawDraft(liveRawText);
+                setRawEditing(true);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] dark:hover:bg-blue-500 cursor-pointer"
+            >
+              <Pencil className="h-3 w-3" />
+              <span>Edit Raw</span>
+            </button>
+          )}
+
+          {editorMode === 'raw' && rawEditing && (
+            <>
+              <button
+                type="button"
+                onClick={() => setRawEditing(false)}
+                className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSaveEdit(recordIndex, rawDraft);
+                  setStructuredDirty(false);
+                  setRawEditing(false);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] dark:hover:bg-blue-500 cursor-pointer"
+              >
+                <Save className="h-3 w-3" />
+                <span>Apply Raw</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {validationError && (
+        <div
+          role="alert"
+          className="px-3 py-1.5 border-b border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-[11px] text-rose-800 dark:text-rose-200 flex items-center gap-1.5 shrink-0"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <span>{validationError}</span>
+        </div>
+      )}
+
+      {/* MODE 1: STRUCTURED FIELD & SUBFIELD EDITOR */}
+      {editorMode === 'structured' ? (
+        <div className="flex-1 overflow-auto divide-y divide-[#EFEFEF] dark:divide-[#22272F] text-xs">
+          {/* Leader row */}
+          <div className="px-3 py-2 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center gap-3">
+            <span className="font-mono text-xs font-semibold text-[#0D6E6E] dark:text-[#5EEAD4] w-16 shrink-0">
+              =LDR
+            </span>
+            <input
+              type="text"
+              aria-label="MARC Leader"
+              value={structured.leader}
+              onChange={(e) => mutateStructured((prev) => ({ ...prev, leader: e.target.value }))}
+              className="flex-1 font-mono text-xs px-2 py-1 rounded border border-[#E0E0E0] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+            />
+            <span
+              className={`font-mono text-[10px] shrink-0 tabular-nums ${
+                structured.leader.length === 24
+                  ? 'text-zinc-400'
+                  : 'text-amber-700 dark:text-amber-400 font-semibold'
+              }`}
+            >
+              {structured.leader.length}/24
+            </span>
+          </div>
+
+          {/* Variable & Control field occurrences */}
+          {structured.fields.map((field, idx) => {
+            const { occ, total } = occurrenceMeta[idx] || { occ: 1, total: 1 };
+            const isExpanded = expandedFieldId === field.id;
+            const isDuplicate100 = field.tag === '100' && occ > 1;
+
+            return (
+              <div
+                key={field.id}
+                className={
+                  isExpanded
+                    ? 'bg-[#F5F8FC] dark:bg-[#19202B]'
+                    : 'hover:bg-[#FAFAFA] dark:hover:bg-[#181C22]'
+                }
+              >
+                {/* Compact Field Occurrence Row */}
+                <div className="px-3 py-1.5 flex items-start justify-between gap-2">
+                  <div
+                    onClick={() => setExpandedFieldId(isExpanded ? null : field.id)}
+                    className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-[12px] leading-[1.55]"
+                  >
+                    <span className="w-16 shrink-0 flex items-center gap-1">
+                      <span
+                        className={`font-semibold ${
+                          field.isControl
+                            ? 'text-[#0D6E6E] dark:text-[#5EEAD4]'
+                            : 'text-[#0F4C81] dark:text-[#7DD3FC]'
+                        }`}
+                      >
+                        ={field.tag}
+                      </span>
+                      {total > 1 && (
+                        <span
+                          title={`Occurrence ${occ} of ${total} for tag ${field.tag}`}
+                          className={`text-[10px] px-1 rounded tabular-nums ${
+                            isDuplicate100
+                              ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-semibold'
+                              : 'bg-[#EBEBEB] dark:bg-[#252A33] text-zinc-600 dark:text-zinc-400'
+                          }`}
+                        >
+                          #{occ}
+                        </span>
+                      )}
+                    </span>
+
+                    {!field.isControl && (
+                      <span className="text-[#B45309] dark:text-[#FBBF24] font-medium w-6 shrink-0">
+                        {field.ind1 || '\\'}
+                        {field.ind2 || '\\'}
+                      </span>
+                    )}
+
+                    <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                      {field.isControl ? (
+                        <span className="text-zinc-700 dark:text-zinc-300">{field.value}</span>
+                      ) : (
+                        field.subfields.map((sf) => (
+                          <span key={sf.id} className="mr-1">
+                            <span className="text-[#B91C1C] dark:text-[#F87171] font-semibold">
+                              ${sf.code}
+                            </span>
+                            <span className="text-zinc-900 dark:text-zinc-100">{sf.value}</span>
+                          </span>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Per-occurrence quick actions */}
+                  <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                    {isDuplicate100 && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateField(field.id, { tag: '700' })}
+                        title="100 is non-repeatable in MARC21 — change this occurrence to 700"
+                        className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer"
+                      >
+                        → 700
+                      </button>
+                    )}
+
+                    {!field.isControl && (
+                      <button
+                        type="button"
+                        onClick={() => handleAddSubfieldToField(field.id)}
+                        title={`Add subfield to =${field.tag}${total > 1 ? ` #${occ}` : ''}`}
+                        className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer"
+                      >
+                        + $
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setExpandedFieldId(isExpanded ? null : field.id)}
+                      title={isExpanded ? 'Collapse editor' : 'Edit field & subfields'}
+                      className="p-1 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-[#EAEAEA] dark:hover:bg-[#252A33] cursor-pointer"
+                    >
+                      {isExpanded ? <X className="h-3 w-3" /> : <Pencil className="h-3 w-3" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateField(idx)}
+                      title="Duplicate this field occurrence"
+                      className="p-1 rounded text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-[#EAEAEA] dark:hover:bg-[#252A33] cursor-pointer"
+                    >
+                      <CopyPlus className="h-3 w-3" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteField(field.id)}
+                      title={`Delete =${field.tag}${total > 1 ? ` #${occ}` : ''}`}
+                      className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Expanded Inline Field & Subfield Editor */}
+                {isExpanded && (
+                  <div className="px-4 pb-3 pt-2 border-t border-[#E0E7F0] dark:border-[#263040] flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex items-center gap-1 text-[11px] text-zinc-500">
+                        <span>Tag</span>
+                        <input
+                          type="text"
+                          maxLength={3}
+                          value={field.tag}
+                          onChange={(e) => handleUpdateField(field.id, { tag: e.target.value })}
+                          className="w-14 font-mono text-xs px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                        />
+                      </label>
+
+                      {!field.isControl && (
+                        <>
+                          <label className="flex items-center gap-1 text-[11px] text-zinc-500">
+                            <span>Ind1</span>
+                            <input
+                              type="text"
+                              maxLength={1}
+                              value={field.ind1}
+                              onChange={(e) => handleUpdateField(field.id, { ind1: e.target.value })}
+                              className="w-9 font-mono text-xs text-center px-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1 text-[11px] text-zinc-500">
+                            <span>Ind2</span>
+                            <input
+                              type="text"
+                              maxLength={1}
+                              value={field.ind2}
+                              onChange={(e) => handleUpdateField(field.id, { ind2: e.target.value })}
+                              className="w-9 font-mono text-xs text-center px-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                            />
+                          </label>
+                        </>
+                      )}
+
+                      {total > 1 && (
+                        <span className="text-[11px] font-mono text-zinc-500 ml-auto">
+                          Editing occurrence #{occ} of {total}
+                        </span>
+                      )}
+                    </div>
+
+                    {field.isControl ? (
+                      <input
+                        type="text"
+                        value={field.value}
+                        onChange={(e) => handleUpdateField(field.id, { value: e.target.value })}
+                        className="w-full font-mono text-xs px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                      />
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        {field.subfields.map((sf, sfIdx) => (
+                          <div key={sf.id} className="flex items-center gap-1.5">
+                            <div className="inline-flex items-center rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 shrink-0">
+                              <span className="font-mono text-xs font-semibold text-[#B91C1C] dark:text-[#F87171]">
+                                $
+                              </span>
+                              <input
+                                type="text"
+                                maxLength={1}
+                                aria-label="Subfield code"
+                                value={sf.code}
+                                onChange={(e) =>
+                                  handleUpdateSubfield(field.id, sf.id, { code: e.target.value })
+                                }
+                                className="w-5 font-mono text-xs py-1 bg-transparent text-zinc-900 dark:text-zinc-100 focus:outline-none text-center"
+                              />
+                            </div>
+
+                            <input
+                              type="text"
+                              aria-label={`Subfield $${sf.code} value`}
+                              value={sf.value}
+                              onChange={(e) =>
+                                handleUpdateSubfield(field.id, sf.id, { value: e.target.value })
+                              }
+                              placeholder="Subfield value…"
+                              className="flex-1 min-w-0 font-mono text-xs px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                            />
+
+                            <button
+                              type="button"
+                              disabled={sfIdx === 0}
+                              onClick={() => handleMoveSubfield(field.id, sfIdx, -1)}
+                              title="Move subfield up"
+                              className="p-1 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-25 cursor-pointer"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sfIdx === field.subfields.length - 1}
+                              onClick={() => handleMoveSubfield(field.id, sfIdx, 1)}
+                              title="Move subfield down"
+                              className="p-1 text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-25 cursor-pointer"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSubfield(field.id, sf.id)}
+                              title={`Remove $${sf.code}`}
+                              className="p-1 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+
+                        <div className="pt-1 flex items-center justify-between">
+                          <button
+                            type="button"
+                            onClick={() => handleAddSubfieldToField(field.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>Add Subfield to ={field.tag}{total > 1 ? ` #${occ}` : ''}</span>
+                          </button>
+
+                          {structuredDirty && (
+                            <button
+                              type="button"
+                              onClick={handleApplyStructured}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] cursor-pointer"
+                            >
+                              <Save className="h-3 w-3" />
+                              <span>Apply Record Changes</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Add new field bar */}
+          <div className="px-3 py-2.5 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center justify-between">
+            <button
+              type="button"
+              onClick={handleAddNewField}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 hover:border-[#0F4C81] cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Field to Record</span>
+            </button>
+
+            {structuredDirty && (
+              <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                Unsaved edits — click Apply Changes to update preview &amp; diff
+              </span>
+            )}
+          </div>
+        </div>
+      ) : rawEditing ? (
+        /* MODE 2A: RAW TEXTAREA EDITOR */
+        <textarea
+          value={rawDraft}
+          onChange={(e) => setRawDraft(e.target.value)}
+          spellCheck={false}
+          aria-label={`Edit MARC record ${recordIndex + 1} raw text`}
+          className="flex-1 w-full p-4 font-mono text-[12px] leading-[1.65] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
+        />
+      ) : (
+        /* MODE 2B: SYNTAX-HIGHLIGHTED RAW VIEWER */
+        <div className="flex-1 overflow-auto font-mono text-[12px] leading-[1.65]">
+          <table className="w-full border-collapse">
+            <tbody>
+              {rawLines.map((line, i) => (
+                <tr key={i} className="hover:bg-[#F5F7FA] dark:hover:bg-[#1B1F26]">
+                  <td className="select-none w-11 text-right pr-3 pl-2 py-0.5 text-[11px] text-zinc-400 dark:text-zinc-600 border-r border-[#EBEBEB] dark:border-[#232830] align-top tabular-nums">
+                    {i + 1}
+                  </td>
+                  <td className="pl-3 pr-4 py-0.5 whitespace-pre-wrap break-words align-top">
+                    {renderMarcLine(line)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

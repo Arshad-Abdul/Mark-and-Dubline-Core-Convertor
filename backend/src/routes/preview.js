@@ -2,47 +2,229 @@ import express from 'express';
 import { promises as fs } from 'fs';
 import { parseInput, detectFormatFromFilename, listTags } from '../lib/convert.js';
 import { recordsToGrid } from '../lib/tabular.js';
-import { validateRecords } from '../lib/validate.js';
-import { upload } from './convert.js';
+import { computeKohaReadiness, validateRecordsDetailed } from '../lib/validate.js';
+import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
+import {
+  applyMarcOperations,
+  buildRecordSummaries,
+  computeRecordDiffs,
+} from '../lib/marcOperations.js';
+import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
+import { upload, parseConvertOptions } from './convert.js';
 
 const router = express.Router();
 
-const PREVIEW_LIMIT = 20;
+const TABLE_PREVIEW_LIMIT = 50;
+const RECORD_WINDOW_RADIUS = 12;
 
 router.post('/', upload.single('file'), async (req, res) => {
   try {
-    if (!req.file) {
+    let fileBuffer;
+    let inputFormat;
+    let sessionId = req.body.sessionId ? String(req.body.sessionId).trim() : '';
+
+    if (req.file) {
+      inputFormat = detectFormatFromFilename(req.file.originalname);
+      if (!inputFormat) {
+        return res.status(400).json({
+          error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx, .xls, or .xml.',
+        });
+      }
+      fileBuffer = await fs.readFile(req.file.path);
+      sessionId = await storeSessionBuffer(fileBuffer, {
+        originalname: req.file.originalname,
+        inputFormat,
+      });
+    } else if (sessionId) {
+      const cached = await getSessionBuffer(sessionId);
+      if (!cached) {
+        return res.status(410).json({
+          error: 'Upload session expired. Re-uploading file…',
+          code: 'SESSION_EXPIRED',
+        });
+      }
+      fileBuffer = cached.buffer;
+      inputFormat = cached.inputFormat;
+    } else {
       return res.status(400).json({ error: 'No file uploaded.' });
     }
 
-    const inputFormat = detectFormatFromFilename(req.file.originalname);
-    if (!inputFormat) {
-      return res.status(400).json({
-        error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx, .xls, or .xml.',
-      });
+    const options = parseConvertOptions(req.body);
+    const kohaMode = req.body.kohaMode === 'true';
+    const requestedIndex = Math.max(0, parseInt(req.body.recordIndex || '0', 10) || 0);
+
+    const originalRecords = await parseInput(fileBuffer, inputFormat);
+
+    const hasTransforms =
+      (Array.isArray(options.operations) && options.operations.length > 0) ||
+      (options.recordEdits && Object.keys(options.recordEdits).length > 0);
+
+    const { records, origIndices, stats } = hasTransforms
+      ? applyMarcOperations(originalRecords, options.operations || [], options.recordEdits || {})
+      : {
+          records: originalRecords,
+          origIndices: originalRecords.map((_, idx) => idx),
+          stats: {
+            originalCount: originalRecords.length,
+            finalCount: originalRecords.length,
+            modifiedRecords: 0,
+            fieldsAdded: 0,
+            fieldsDeleted: 0,
+            fieldsModified: 0,
+            duplicatesRemoved: 0,
+            manualEditsApplied: 0,
+          },
+        };
+
+    const detailedWarnings = validateRecordsDetailed(records, { kohaMode });
+    const kohaReadiness = computeKohaReadiness(records);
+    const warnings = detailedWarnings.map((w) => w.message);
+    const tags = listTags(records);
+    const { header, labelRow, rows } = recordsToGrid(records.slice(0, TABLE_PREVIEW_LIMIT));
+    const summaries = buildRecordSummaries(records, detailedWarnings);
+
+    const safeIndex = records.length > 0 ? Math.min(requestedIndex, records.length - 1) : 0;
+    const winStart = Math.max(0, safeIndex - RECORD_WINDOW_RADIUS);
+    const winEnd = Math.min(records.length, safeIndex + RECORD_WINDOW_RADIUS + 1);
+    const recordsWindow = {};
+    for (let i = winStart; i < winEnd; i += 1) {
+      recordsWindow[i] = writeMarcMnemonic([records[i]]).trimEnd();
     }
 
-    const fileBuffer = await fs.readFile(req.file.path);
-    const records = await parseInput(fileBuffer, inputFormat);
-    const warnings = validateRecords(records);
-    const tags = listTags(records);
-    const { header, labelRow, rows } = recordsToGrid(records.slice(0, PREVIEW_LIMIT));
+    const diffs = hasTransforms ? computeRecordDiffs(originalRecords, records, 25, origIndices) : [];
 
     res.json({
+      sessionId,
       inputFormat,
       recordCount: records.length,
+      originalRecordCount: originalRecords.length,
       previewCount: rows.length,
       tags,
       header,
       labelRow,
       rows,
-      warnings: warnings.slice(0, 50),
-      warningsCount: warnings.length,
+      warnings: warnings.slice(0, 100),
+      detailedWarnings: detailedWarnings.slice(0, 200),
+      warningsCount: detailedWarnings.length,
+      kohaReadiness,
+      summaries,
+      activeRecordIndex: safeIndex,
+      activeRecordMrk: recordsWindow[safeIndex] || '',
+      recordsWindow,
+      stats,
+      diffs,
     });
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
     res.status(status).json({ error: err.message || 'Preview failed.' });
+  } finally {
+    if (req.file && req.file.path) {
+      await fs.unlink(req.file.path).catch(console.error);
+    }
+  }
+});
+
+/**
+ * POST /api/preview/records
+ * Returns a paginated slice of formatted `.mrk` records (up to 500 per request)
+ * for the "All Records (.mrk)" continuous screen, reusing the Upload-Once sessionId.
+ */
+router.post('/records', upload.single('file'), async (req, res) => {
+  try {
+    let fileBuffer;
+    let inputFormat;
+    let sessionId = req.body.sessionId ? String(req.body.sessionId).trim() : '';
+
+    if (req.file) {
+      inputFormat = detectFormatFromFilename(req.file.originalname);
+      if (!inputFormat) {
+        return res.status(400).json({
+          error: 'Could not detect input format from filename. Use .mrc, .mrk, .csv, .xlsx, .xls, or .xml.',
+        });
+      }
+      fileBuffer = await fs.readFile(req.file.path);
+      sessionId = await storeSessionBuffer(fileBuffer, {
+        originalname: req.file.originalname,
+        inputFormat,
+      });
+    } else if (sessionId) {
+      const cached = await getSessionBuffer(sessionId);
+      if (!cached) {
+        return res.status(410).json({
+          error: 'Upload session expired. Re-uploading file…',
+          code: 'SESSION_EXPIRED',
+        });
+      }
+      fileBuffer = cached.buffer;
+      inputFormat = cached.inputFormat;
+    } else {
+      return res.status(400).json({ error: 'No file uploaded.' });
+    }
+
+    const options = parseConvertOptions(req.body);
+    const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
+    const limit = Math.min(500, Math.max(1, parseInt(req.body.limit || '100', 10) || 100));
+    const query = String(req.body.query || '').trim().toLowerCase();
+
+    const originalRecords = await parseInput(fileBuffer, inputFormat);
+    const hasTransforms =
+      (Array.isArray(options.operations) && options.operations.length > 0) ||
+      (options.recordEdits && Object.keys(options.recordEdits).length > 0);
+
+    const records = hasTransforms
+      ? applyMarcOperations(originalRecords, options.operations || [], options.recordEdits || {}).records
+      : originalRecords;
+
+    let matchingEntries;
+    if (query) {
+      matchingEntries = [];
+      for (let idx = 0; idx < records.length; idx += 1) {
+        const mrk = writeMarcMnemonic([records[idx]]).trimEnd();
+        if (mrk.toLowerCase().includes(query) || String(idx + 1) === query) {
+          matchingEntries.push({ rec: records[idx], index: idx, mrk });
+        }
+      }
+    } else {
+      matchingEntries = null;
+    }
+
+    const matchedRecords = matchingEntries ? matchingEntries.length : records.length;
+    const safeOffset = Math.min(offset, Math.max(0, matchedRecords));
+
+    let items;
+    if (matchingEntries) {
+      items = matchingEntries.slice(safeOffset, safeOffset + limit).map(({ rec, index, mrk }) => {
+        const f245 = (rec.fields || []).find((f) => f.tag === '245');
+        const titleA = f245?.subfields?.find((s) => s.code === 'a')?.value || '';
+        const title = titleA.replace(/\s*[:/=;,]\s*$/, '').trim() || '(Untitled record)';
+        return { index, title, mrk };
+      });
+    } else {
+      items = records.slice(safeOffset, safeOffset + limit).map((rec, i) => {
+        const f245 = (rec.fields || []).find((f) => f.tag === '245');
+        const titleA = f245?.subfields?.find((s) => s.code === 'a')?.value || '';
+        const title = titleA.replace(/\s*[:/=;,]\s*$/, '').trim() || '(Untitled record)';
+        return {
+          index: safeOffset + i,
+          title,
+          mrk: writeMarcMnemonic([rec]).trimEnd(),
+        };
+      });
+    }
+
+    res.json({
+      sessionId,
+      totalRecords: records.length,
+      matchedRecords,
+      offset: safeOffset,
+      limit,
+      items,
+    });
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Failed to load records.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

@@ -11,7 +11,11 @@ import batchRouter from './routes/batch.js';
 import scopusRouter from './routes/scopus.js';
 import wosRouter from './routes/wos.js';
 import bookCatalogRouter from './routes/bookCatalog.js';
-import { MAX_FILE_SIZE_MB } from './lib/httpUtils.js';
+import marcToolsRouter from './routes/marcTools.js';
+import delimitedToMarcRouter from './routes/delimitedToMarc.js';
+import citationsRouter from './routes/citations.js';
+import { getServerLimits, MAX_BATCH_FILES, MAX_FILE_SIZE_MB } from './lib/httpUtils.js';
+import { initUploadCache } from './lib/uploadCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,10 +63,15 @@ app.use('/api', apiLimiter);
 app.use('/api/convert/batch', batchRouter);
 app.use('/api/convert', convertRouter);
 app.use('/api/preview', previewRouter);
+app.use('/api/marc', marcToolsRouter);
+app.use('/api/delimited-to-marc', delimitedToMarcRouter);
+app.use('/api/citations', citationsRouter);
 app.use('/api/scopus-to-dc', scopusRouter);
 app.use('/api/wos-to-dc', wosRouter);
 app.use('/api/book-catalog', bookCatalogRouter);
-app.get('/api/health', (_req, res) => res.json({ ok: true, maxFileSizeMb: MAX_FILE_SIZE_MB }));
+app.get('/api/health', (_req, res) =>
+  res.json({ ok: true, maxFileSizeMb: MAX_FILE_SIZE_MB, limits: getServerLimits() }),
+);
 
 // Serve built frontend assets when deployed as a single server
 const frontendDist = path.resolve(__dirname, '../../frontend/dist');
@@ -84,7 +93,9 @@ app.use((err, _req, res, _next) => {
       });
     }
     if (err.code === 'LIMIT_FILE_COUNT') {
-      return res.status(400).json({ error: 'Too many files uploaded in a single batch.' });
+      return res.status(400).json({
+        error: `Too many files uploaded in a single batch (max ${MAX_BATCH_FILES} files).`,
+      });
     }
     return res.status(400).json({ error: err.message || 'Invalid file upload.' });
   }
@@ -96,9 +107,22 @@ app.use((err, _req, res, _next) => {
 });
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  initUploadCache().catch((err) => console.warn('[uploadCache] startup error:', err.message));
+
+  const server = app.listen(PORT, () => {
     console.log(`Catalog Convertor backend listening on http://localhost:${PORT}`);
   });
+
+  const gracefulShutdown = (signal) => {
+    console.log(`[server] Received ${signal}, closing HTTP server gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 export default app;

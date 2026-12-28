@@ -1,21 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DragEvent } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  Columns3,
   Copy,
   Download,
+  FileSpreadsheet,
+  FolderOpen,
   Loader2,
-  Table2,
-  Terminal,
 } from 'lucide-react';
-import UploadBar from './UploadBar';
 import { apiUrl, readErrorMessage } from '../api';
-import type { HistoryEntry } from '../types';
+import CsvEncodingPicker from './CsvEncodingPicker';
+import {
+  DEFAULT_SERVER_LIMITS,
+  getCsvEncodingMeta,
+  validateFilesAgainstLimits,
+} from '../constants/csvEncoding';
+import {
+  createSampleFile,
+  downloadSampleFile,
+  SAMPLE_SNIPPETS,
+  WOS_SAMPLE_FILENAME,
+} from '../constants/sampleFiles';
+import type { CsvEncoding, DublinCoreDuplicate, HistoryEntry, ServerLimits } from '../types';
 import {
   copyToClipboard,
   downloadBlob,
+  formatFileSize,
   generateId,
   parseContentDispositionFilename,
 } from '../utils';
@@ -28,6 +40,9 @@ interface ConvertState {
 
 interface PreviewData {
   recordCount: number;
+  originalRecordCount?: number;
+  duplicateCount?: number;
+  duplicates?: DublinCoreDuplicate[];
   detectedColumns: string[];
   header: string[];
   rows: string[][];
@@ -36,7 +51,10 @@ interface PreviewData {
 
 interface WosConverterProps {
   onRecordHistory: (entry: HistoryEntry) => void;
+  limits?: ServerLimits;
 }
+
+type WosView = 'preview' | 'duplicates' | 'crosswalk' | 'columns';
 
 const HANDLE_STORAGE_KEY = 'dspace-collection-handle';
 
@@ -48,12 +66,12 @@ const DC_ELEMENTS = [
   { key: 'dc.identifier.doi',         tag: 'DI',      label: 'DOI (bare identifier)',     format: '10.xxxx/xxxxx' },
   { key: 'dc.identifier.wos',         tag: 'UT',      label: 'WoS accession number',      format: 'WOS:...' },
   { key: 'dc.date.issued',            tag: 'PY / PD', label: 'Publication year',          format: 'YYYY' },
-  { key: 'dc.type',                   tag: 'DT',      label: 'Document type',             format: 'Article, Review, etc.' },
+  { key: 'dc.type',                   tag: 'DT',      label: 'Document type',             format: 'Article, Review' },
   { key: 'dc.subject',                tag: 'DE / ID', label: 'Author & Keywords Plus',    format: 'Term 1||Term 2' },
   { key: 'dc.publisher',              tag: 'PU',      label: 'Publisher',                 format: 'Publisher name' },
-  { key: 'dc.language.iso',           tag: 'LA',      label: 'Language (ISO 639-1)',      format: 'en, fr, de, etc.' },
+  { key: 'dc.language.iso',           tag: 'LA',      label: 'Language (ISO 639-1)',      format: 'en, fr, de' },
   { key: 'dc.rights',                 tag: 'OA',      label: 'Open access designation',   format: 'Source value' },
-  { key: 'dc.description.abstract',   tag: 'AB / FU', label: 'Abstract, conf. & funding', format: 'Single-line (pipe-separated)' },
+  { key: 'dc.description.abstract',   tag: 'AB / FU', label: 'Abstract, conf. & funding', format: 'Single-line (pipe-joined)' },
   { key: 'dc.description.provenance', tag: 'Fixed',   label: 'Source provenance',         format: 'Web of Science' },
 ];
 
@@ -75,16 +93,6 @@ const WOS_MAPPED_COLUMNS = new Set([
   'open access designations', 'open access', 'oa',
 ]);
 
-const WOS_COLUMNS_REFERENCE = [
-  'Article Title (TI)', 'Author Full Names (AF)', 'Authors (AU)', 'Book Editors (ED)',
-  'Source Title (SO)', 'Publication Year (PY)', 'Volume (VL)', 'Issue (IS)',
-  'Beginning Page (BP)', 'Ending Page (EP)', 'Article Number (AR)', 'DOI (DI)',
-  'Abstract (AB)', 'Author Keywords (DE)', 'Keywords Plus (ID)', 'Funding Orgs (FU)',
-  'Funding Text (FX)', 'Publisher (PU)', 'ISSN (SN)', 'eISSN (EI)', 'Language (LA)',
-  'Document Type (DT)', 'Conference Title (CT)', 'Conference Date (CD)',
-  'Conference Location (CL)', 'UT (Unique WOS ID)', 'Open Access Designations (OA)',
-];
-
 function loadSavedHandle(): string {
   try {
     return localStorage.getItem(HANDLE_STORAGE_KEY) || '';
@@ -93,14 +101,19 @@ function loadSavedHandle(): string {
   }
 }
 
-export default function WosConverter({ onRecordHistory }: WosConverterProps) {
+export default function WosConverter({
+  onRecordHistory,
+  limits = DEFAULT_SERVER_LIMITS,
+}: WosConverterProps) {
   const [file, setFile] = useState<File | null>(null);
   const [maxAuthors, setMaxAuthors] = useState<number>(20);
   const [collectionHandle, setCollectionHandle] = useState<string>(loadSavedHandle);
   const [wosIdField, setWosIdField] = useState<'dc.identifier.wos' | 'dc.identifier.other'>(
     'dc.identifier.wos',
   );
-  const [activeTab, setActiveTab] = useState<'preview' | 'columns'>('preview');
+  const [csvEncoding, setCsvEncoding] = useState<CsvEncoding>('utf8');
+  const [deduplicate, setDeduplicate] = useState<boolean>(false);
+  const [activeView, setActiveView] = useState<WosView>('preview');
   const [copiedCli, setCopiedCli] = useState(false);
 
   const [preview, setPreview] = useState<PreviewData | null>(null);
@@ -113,6 +126,10 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
     recordCount: 0,
   });
   const [handleWarning, setHandleWarning] = useState(false);
+
+  const [isDragging, setIsDragging] = useState(false);
+  const dragDepthRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -127,6 +144,7 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
       targetMaxAuthors: number,
       targetWosIdField: 'dc.identifier.wos' | 'dc.identifier.other',
       targetHandle: string,
+      targetDedup: boolean,
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -146,6 +164,7 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
       form.append('maxAuthors', String(targetMaxAuthors));
       form.append('wosIdField', targetWosIdField);
       form.append('collectionHandle', targetHandle.trim());
+      form.append('deduplicate', String(targetDedup));
 
       fetch(apiUrl('/api/wos-to-dc/preview'), {
         method: 'POST',
@@ -172,30 +191,38 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
     [],
   );
 
-  const handleSelectFiles = useCallback(
-    (selected: File[]) => {
-      const next = selected[0] || null;
+  const handleSelectFile = useCallback(
+    (next: File | null) => {
+      if (next) {
+        const limitErr = validateFilesAgainstLimits([next], limits);
+        if (limitErr) {
+          setPreviewError(limitErr);
+          return;
+        }
+      }
       setFile(next);
+      setPreviewError(null);
+      setDeduplicate(false);
       setState({ status: 'idle', message: '', recordCount: 0 });
-      fetchPreview(next, maxAuthors, wosIdField, collectionHandle);
+      setActiveView('preview');
+      fetchPreview(next, maxAuthors, wosIdField, collectionHandle, false);
     },
-    [collectionHandle, fetchPreview, maxAuthors, wosIdField],
+    [collectionHandle, fetchPreview, limits, maxAuthors, wosIdField],
   );
-
-  const handleClear = useCallback(() => {
-    setFile(null);
-    setState({ status: 'idle', message: '', recordCount: 0 });
-    fetchPreview(null, maxAuthors, wosIdField, collectionHandle);
-  }, [collectionHandle, fetchPreview, maxAuthors, wosIdField]);
 
   const handleMaxAuthorsChange = (n: number) => {
     setMaxAuthors(n);
-    if (file) fetchPreview(file, n, wosIdField, collectionHandle);
+    if (file) fetchPreview(file, n, wosIdField, collectionHandle, deduplicate);
   };
 
   const handleWosIdFieldChange = (val: 'dc.identifier.wos' | 'dc.identifier.other') => {
     setWosIdField(val);
-    if (file) fetchPreview(file, maxAuthors, val, collectionHandle);
+    if (file) fetchPreview(file, maxAuthors, val, collectionHandle, deduplicate);
+  };
+
+  const handleDeduplicateChange = (checked: boolean) => {
+    setDeduplicate(checked);
+    if (file) fetchPreview(file, maxAuthors, wosIdField, collectionHandle, checked);
   };
 
   const handleHandleChange = (val: string) => {
@@ -223,6 +250,8 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
       form.append('maxAuthors', String(maxAuthors));
       form.append('wosIdField', wosIdField);
       form.append('collectionHandle', collectionHandle.trim());
+      form.append('csvEncoding', csvEncoding);
+      form.append('deduplicate', String(deduplicate));
 
       const res = await fetch(apiUrl('/api/wos-to-dc'), { method: 'POST', body: form });
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
@@ -238,7 +267,7 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
 
       setState({
         status: 'done',
-        message: `Exported ${recordCount.toLocaleString()} records to ${filename}`,
+        message: `Saved ${recordCount.toLocaleString()} records → ${filename}`,
         recordCount,
       });
       onRecordHistory({
@@ -246,7 +275,7 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
         tool: 'wos',
         filename: file.name,
         outputFilename: filename,
-        outputLabel: 'DSpace CSV',
+        outputLabel: `DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`,
         recordCount,
         warningsCount: 0,
         timestamp: Date.now(),
@@ -269,383 +298,587 @@ export default function WosConverter({ onRecordHistory }: WosConverterProps) {
     const ok = await copyToClipboard(cliCommand);
     if (ok) {
       setCopiedCli(true);
-      setTimeout(() => setCopiedCli(false), 2000);
+      setTimeout(() => setCopiedCli(false), 1800);
     }
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragging(false);
+  };
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped) handleSelectFile(dropped);
   };
 
   const detectedCols = preview?.detectedColumns || [];
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left column: upload bar & data inspector */}
-      <div className="lg:col-span-8 flex flex-col gap-4 min-w-0">
-        <UploadBar
-          accept=".csv,.tsv,.txt,.xlsx,.xls"
-          files={file ? [file] : []}
-          title="Drop a Web of Science export file"
-          subtitle="Supports Excel (.xls, .xlsx), UTF-16LE tab-delimited (.txt, .tsv), and CSV exports"
-          recordCount={preview?.recordCount ?? null}
-          onSelectFiles={handleSelectFiles}
-          onClearAll={handleClear}
-        />
+    <div
+      onDragEnter={handleDragEnter}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative h-full flex flex-col bg-white dark:bg-[#141619]"
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".csv,.tsv,.txt,.xlsx,.xls"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleSelectFile(f);
+          e.target.value = '';
+        }}
+      />
 
-        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21] overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-[#E4E2DA] dark:border-[#2C313B] bg-[#FBFAF7] dark:bg-[#15181E] flex flex-wrap items-center justify-between gap-2">
-            <div role="tablist" aria-label="Web of Science inspector tabs" className="flex items-center gap-1">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'preview'}
-                onClick={() => setActiveTab('preview')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer
-                  ${activeTab === 'preview'
-                    ? 'bg-white dark:bg-[#232731] text-zinc-900 dark:text-zinc-100 border border-[#DCD9D0] dark:border-[#343A46]'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 border border-transparent'}`}
-              >
-                <Table2 className="h-3.5 w-3.5" />
-                <span>
-                  {preview
-                    ? `Preview (${preview.previewCount} of ${preview.recordCount.toLocaleString()})`
-                    : 'Dublin Core Crosswalk'}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'columns'}
-                onClick={() => setActiveTab('columns')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer
-                  ${activeTab === 'columns'
-                    ? 'bg-white dark:bg-[#232731] text-zinc-900 dark:text-zinc-100 border border-[#DCD9D0] dark:border-[#343A46]'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 border border-transparent'}`}
-              >
-                <Columns3 className="h-3.5 w-3.5" />
-                <span>
-                  {detectedCols.length > 0
-                    ? `Source Columns (${detectedCols.length})`
-                    : `Recognized Columns (${WOS_COLUMNS_REFERENCE.length})`}
-                </span>
-              </button>
-            </div>
-
-            <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-              14 Dublin Core fields
-            </span>
+      {isDragging && (
+        <div className="absolute inset-0 z-40 bg-[#0F4C81]/10 dark:bg-blue-500/15 border-2 border-dashed border-[#0F4C81] dark:border-blue-400 flex items-center justify-center pointer-events-none">
+          <div className="px-5 py-3 bg-white dark:bg-[#1B1E23] border border-[#0F4C81] dark:border-blue-400 text-xs font-semibold text-[#0F4C81] dark:text-blue-300">
+            Drop Web of Science export (.xls, .xlsx, .txt, .tsv, .csv) to inspect
           </div>
+        </div>
+      )}
 
-          {isPreviewLoading && (
-            <div className="p-12 flex flex-col items-center justify-center gap-2 text-zinc-500 dark:text-zinc-400">
-              <Loader2 className="h-5 w-5 animate-spin text-[#1B365D] dark:text-blue-400" />
-              <p className="text-xs">Reading Web of Science export…</p>
+      {!file ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-auto">
+          <div className="w-full max-w-3xl">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                  Web of Science → DSpace Dublin Core
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  Convert Clarivate Excel (.xls, .xlsx), UTF-16LE tab-delimited (.txt, .tsv), and CSV exports into DSpace 5–8 CSV.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSelectFile(createSampleFile('wos'))}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
+                  <span>Load Sample</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>Open WoS File…</span>
+                </button>
+              </div>
             </div>
-          )}
 
-          {!isPreviewLoading && previewError && (
-            <div className="p-5 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{previewError}</span>
-            </div>
-          )}
-
-          {!isPreviewLoading && !previewError && activeTab === 'preview' && (
-            preview && preview.rows.length > 0 ? (
-              <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 bg-[#F3F1EB] dark:bg-[#1E222B] border-b border-[#E4E2DA] dark:border-[#2C313B]">
-                    <tr>
-                      <th className="py-2.5 px-3 font-mono text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 border-r border-[#E4E2DA] dark:border-[#2C313B] w-10 text-center">
-                        #
-                      </th>
-                      {preview.header.map((col, idx) => (
-                        <th
-                          key={idx}
-                          className="py-2.5 px-3 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#E4E2DA] dark:border-[#2C313B] whitespace-nowrap"
-                        >
-                          {col}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#ECEAE2] dark:divide-[#242832]">
-                    {preview.rows.map((row, rIdx) => (
-                      <tr
-                        key={rIdx}
-                        className="hover:bg-[#F9F8F4] dark:hover:bg-[#1D212A] transition-colors"
-                      >
-                        <td className="py-2 px-2.5 font-mono text-[11px] text-zinc-400 border-r border-[#ECEAE2] dark:border-[#242832] text-center bg-[#FBFAF7] dark:bg-[#15181E]">
-                          {rIdx + 1}
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-500 dark:text-zinc-400">
+                  <tr>
+                    <th className="py-2 pr-3 font-mono text-[11px] font-semibold">DSpace Field</th>
+                    <th className="py-2 px-3 font-mono text-[11px] font-semibold">WoS Tag</th>
+                    <th className="py-2 px-3 font-semibold">Description</th>
+                    <th className="py-2 pl-3 font-mono text-[11px] font-semibold">Output Format</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                  {DC_ELEMENTS.map(({ key, tag, label, format }) => {
+                    const displayKey = key === 'dc.identifier.wos' ? wosIdField : key;
+                    return (
+                      <tr key={key}>
+                        <td className="py-1.5 pr-3 font-mono text-[11px] font-medium text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">
+                          {displayKey}
                         </td>
-                        {preview.header.map((col, cIdx) => {
-                          const val = col === 'collection' ? collectionHandle.trim() : (row[cIdx] ?? '');
-                          const isMono =
-                            col === 'id' ||
-                            col === 'collection' ||
-                            col.startsWith('dc.identifier') ||
-                            col === 'dc.date.issued' ||
-                            col === 'dc.language.iso';
-                          return (
-                            <td
-                              key={cIdx}
-                              title={val}
-                              className={`py-2 px-3 border-r border-[#F0EEE8] dark:border-[#222630] max-w-[240px] truncate
-                                ${isMono ? 'font-mono text-[11px] text-zinc-700 dark:text-zinc-300' : 'text-zinc-800 dark:text-zinc-200'}`}
-                            >
-                              {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
-                            </td>
-                          );
-                        })}
+                        <td className="py-1.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+                          {tag}
+                        </td>
+                        <td className="py-1.5 px-3 text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                          {label}
+                        </td>
+                        <td className="py-1.5 pl-3 font-mono text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                          {format}
+                        </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-[#F3F1EB] dark:bg-[#1E222B] border-b border-[#E4E2DA] dark:border-[#2C313B] text-zinc-600 dark:text-zinc-300">
-                    <tr>
-                      <th className="py-2.5 px-3.5 font-mono text-[11px] font-semibold">DSpace Field</th>
-                      <th className="py-2.5 px-3 font-mono text-[11px] font-semibold">WoS Tag</th>
-                      <th className="py-2.5 px-3 font-semibold">Description</th>
-                      <th className="py-2.5 px-3.5 font-mono text-[11px] font-semibold">Format</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#ECEAE2] dark:divide-[#242832]">
-                    {DC_ELEMENTS.map(({ key, tag, label, format }) => {
-                      const displayKey = key === 'dc.identifier.wos' ? wosIdField : key;
-                      return (
-                        <tr key={key} className="hover:bg-[#F9F8F4] dark:hover:bg-[#1D212A]">
-                          <td className="py-2 px-3.5 font-mono text-[11px] font-medium text-[#1B365D] dark:text-blue-300 whitespace-nowrap">
-                            {displayKey}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
-                            {tag}
-                          </td>
-                          <td className="py-2 px-3 text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
-                            {label}
-                          </td>
-                          <td className="py-2 px-3.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                            {format}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )
-          )}
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-          {!isPreviewLoading && activeTab === 'columns' && (
-            <div className="p-4">
-              {detectedCols.length > 0 ? (
-                <>
+            <div className="mt-4 p-3 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#181B20]">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-xs">
+                <span className="font-semibold text-[11px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
+                  Reference Example ({WOS_SAMPLE_FILENAME})
+                </span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFile(createSampleFile('wos'))}
+                    className="font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Load Sample
+                  </button>
+                  <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                  <button
+                    type="button"
+                    onClick={() => downloadSampleFile('wos')}
+                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Download Sample</span>
+                  </button>
+                </div>
+              </div>
+              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
+                <code>{SAMPLE_SNIPPETS.wos}</code>
+              </pre>
+            </div>
+
+            <p className="mt-4 pt-3 border-t border-[#EFEFEF] dark:border-[#232830] font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+              Limits: Max {limits.maxFileSizeMb} MB / file · up to{' '}
+              {limits.maxRecords.toLocaleString()} records · Default CSV encoding: UTF-8 without BOM (DSpace-safe)
+            </p>
+
+            {previewError && (
+              <div role="alert" className="mt-3 p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{previewError}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+          {/* Center full-height data pane */}
+          <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-white dark:bg-[#141619]">
+            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
+              <div role="tablist" aria-label="Web of Science views" className="flex items-center gap-0.5 h-full">
+                {(
+                  [
+                    ['preview', `Data Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`],
+                    ['duplicates', `Duplicates (${preview?.duplicateCount ?? 0})`],
+                    ['columns', `Source Columns (${detectedCols.length})`],
+                    ['crosswalk', 'Crosswalk Spec'],
+                  ] as [WosView, string][]
+                ).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeView === v}
+                    onClick={() => setActiveView(v)}
+                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                      activeView === v
+                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                        : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                >
+                  Replace…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectFile(null)}
+                  className="px-2 py-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-hidden relative">
+              {isPreviewLoading && (
+                <div className="absolute inset-0 z-20 bg-white/75 dark:bg-[#141619]/75 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81] dark:text-blue-400" />
+                  <span>Reading Web of Science export…</span>
+                </div>
+              )}
+
+              {previewError && (
+                <div className="p-4 m-4 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{previewError}</span>
+                </div>
+              )}
+
+              {activeView === 'preview' && preview && (
+                <div className="h-full overflow-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
+                      <tr>
+                        <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-10 text-center">
+                          #
+                        </th>
+                        {preview.header.map((col, idx) => (
+                          <th
+                            key={idx}
+                            className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
+                          >
+                            {col}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                      {preview.rows.map((row, rIdx) => (
+                        <tr key={rIdx} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
+                          <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums">
+                            {rIdx + 1}
+                          </td>
+                          {preview.header.map((col, cIdx) => {
+                            const val = col === 'collection' ? collectionHandle.trim() : (row[cIdx] ?? '');
+                            const isMono =
+                              col === 'id' ||
+                              col === 'collection' ||
+                              col.startsWith('dc.identifier') ||
+                              col === 'dc.date.issued' ||
+                              col === 'dc.language.iso';
+                            return (
+                              <td
+                                key={cIdx}
+                                title={val}
+                                className={`py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[240px] truncate ${
+                                  isMono
+                                    ? 'font-mono text-[11px] text-zinc-700 dark:text-zinc-300'
+                                    : 'text-zinc-800 dark:text-zinc-200'
+                                }`}
+                              >
+                                {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {activeView === 'duplicates' && (
+                <div className="h-full overflow-auto">
+                  {(preview?.duplicates || []).length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="h-5 w-5" />
+                      <span>No duplicate DOIs, WoS UTs, or titles detected.</span>
+                    </div>
+                  ) : (
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+                        <tr>
+                          <th className="py-1.5 px-4 font-mono w-20">Row</th>
+                          <th className="py-1.5 px-3 font-mono w-24">Matches</th>
+                          <th className="py-1.5 px-3 font-mono w-28">Matched By</th>
+                          <th className="py-1.5 px-3 font-mono">Key</th>
+                          <th className="py-1.5 px-4">Title</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                        {(preview?.duplicates || []).map((d, i) => (
+                          <tr key={i} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
+                            <td className="py-1.5 px-4 font-mono text-zinc-500 tabular-nums">#{d.rowIndex + 1}</td>
+                            <td className="py-1.5 px-3 font-mono text-zinc-500 tabular-nums">#{d.firstIndex + 1}</td>
+                            <td className="py-1.5 px-3 font-mono font-semibold text-amber-700 dark:text-amber-400">
+                              {d.reason}
+                            </td>
+                            <td className="py-1.5 px-3 font-mono text-[11px] text-zinc-700 dark:text-zinc-300 max-w-[200px] truncate">
+                              {d.key}
+                            </td>
+                            <td className="py-1.5 px-4 text-zinc-800 dark:text-zinc-200 max-w-[300px] truncate">
+                              {d.title}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+
+              {activeView === 'columns' && (
+                <div className="h-full overflow-auto p-4">
                   <p className="text-xs text-zinc-600 dark:text-zinc-400 mb-3">
-                    {detectedCols.length} columns found in <span className="font-mono">{file?.name}</span>{' '}
-                    (highlighted columns map into Dublin Core):
+                    {detectedCols.length} source columns detected in <span className="font-mono">{file.name}</span>{' '}
+                    (green = mapped to Dublin Core, including 2-letter WoS field tags):
                   </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
                     {detectedCols.map((col) => {
-                      const isMapped = WOS_MAPPED_COLUMNS.has(col.trim().toLowerCase());
+                      const mapped = WOS_MAPPED_COLUMNS.has(col.trim().toLowerCase());
                       return (
                         <div
                           key={col}
                           title={col}
-                          className={`px-2.5 py-1.5 rounded-md border text-xs font-mono truncate
-                            ${isMapped
-                              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 font-medium'
-                              : 'bg-[#FBFAF7] dark:bg-[#14171C] border-[#E4E2DA] dark:border-[#2C313B] text-zinc-500 dark:text-zinc-400'}`}
+                          className={`px-2 py-1 rounded border text-xs font-mono truncate ${
+                            mapped
+                              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                              : 'border-[#E5E5E5] dark:border-[#2A2F38] bg-[#F8F8F8] dark:bg-[#191C21] text-zinc-500 dark:text-zinc-400'
+                          }`}
                         >
                           {col}
                         </div>
                       );
                     })}
                   </div>
-                </>
-              ) : (
-                <>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400 mb-3">
-                    Web of Science Core Collection column headers and 2-letter field tags recognized by this tool:
-                  </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {WOS_COLUMNS_REFERENCE.map((col) => (
-                      <div
-                        key={col}
-                        className="px-2.5 py-1.5 rounded-md border border-[#E4E2DA] dark:border-[#2C313B] bg-[#FBFAF7] dark:bg-[#14171C] text-xs font-mono text-zinc-600 dark:text-zinc-400 truncate"
-                      >
-                        {col}
-                      </div>
-                    ))}
-                  </div>
-                </>
+                </div>
+              )}
+
+              {activeView === 'crosswalk' && (
+                <div className="h-full overflow-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+                      <tr>
+                        <th className="py-1.5 px-4 font-mono">DSpace Field</th>
+                        <th className="py-1.5 px-3 font-mono">WoS Tag</th>
+                        <th className="py-1.5 px-3">Description</th>
+                        <th className="py-1.5 px-4 font-mono">Format</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                      {DC_ELEMENTS.map(({ key, tag, label, format }) => {
+                        const displayKey = key === 'dc.identifier.wos' ? wosIdField : key;
+                        return (
+                          <tr key={key}>
+                            <td className="py-1.5 px-4 font-mono text-[11px] font-medium text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">
+                              {displayKey}
+                            </td>
+                            <td className="py-1.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+                              {tag}
+                            </td>
+                            <td className="py-1.5 px-3 text-zinc-800 dark:text-zinc-200">{label}</td>
+                            <td className="py-1.5 px-4 font-mono text-[11px] text-zinc-500 whitespace-nowrap">
+                              {format}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
+          </section>
+
+          {/* Right docked DSpace Export Inspector */}
+          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
+            <div className="h-9 px-3.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
+              DSpace Export Settings
+            </div>
+
+            <div className="p-3.5 flex flex-col gap-4 text-xs">
+              <div>
+                <label
+                  htmlFor="wos-collection-handle"
+                  className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1"
+                >
+                  Collection Handle <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="wos-collection-handle"
+                  type="text"
+                  value={collectionHandle}
+                  onChange={(e) => handleHandleChange(e.target.value)}
+                  placeholder="e.g. 123456789/42"
+                  className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
+                    handleWarning
+                      ? 'border-rose-500'
+                      : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400'
+                  }`}
+                />
+                {handleWarning ? (
+                  <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
+                    Enter your DSpace collection handle before exporting.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Written to the <code className="font-mono">collection</code> column for DSpace 5–8.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
+                  Accession Field (UT)
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Web of Science accession target field"
+                  className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5"
+                >
+                  {(['dc.identifier.wos', 'dc.identifier.other'] as const).map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={wosIdField === val}
+                      onClick={() => handleWosIdFieldChange(val)}
+                      className={`rounded py-1 px-1.5 text-[11px] font-mono truncate cursor-pointer ${
+                        wosIdField === val
+                          ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      {val}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
+                  Max Authors per Record
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Maximum authors per record"
+                  className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5"
+                >
+                  {[5, 10, 20, 50, 0].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      role="radio"
+                      aria-checked={maxAuthors === n}
+                      onClick={() => handleMaxAuthorsChange(n)}
+                      className={`rounded py-1 text-xs font-mono cursor-pointer ${
+                        maxAuthors === n
+                          ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                          : 'text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      {n === 0 ? 'All' : n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(preview?.duplicateCount ?? 0) > 0 && (
+                <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
+                    <span className="font-semibold">
+                      {preview?.duplicateCount} duplicate{preview?.duplicateCount === 1 ? '' : 's'} found
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('duplicates')}
+                      className="underline cursor-pointer"
+                    >
+                      Inspect
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={deduplicate}
+                      onChange={(e) => handleDeduplicateChange(e.target.checked)}
+                      className="accent-[#0F4C81]"
+                    />
+                    <span>Remove duplicate rows on export</span>
+                  </label>
+                </div>
+              )}
+
+              <CsvEncodingPicker
+                idPrefix="wos"
+                value={csvEncoding}
+                onChange={setCsvEncoding}
+                recommendedId="utf8"
+                recommendedContext="DSpace"
+              />
+
+              <button
+                type="button"
+                onClick={handleConvert}
+                disabled={state.status === 'converting'}
+                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
+              >
+                {state.status === 'converting' ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Exporting…</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export DSpace CSV</span>
+                  </>
+                )}
+              </button>
+
+              {state.status === 'done' && (
+                <div role="status" className="p-2.5 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 flex items-start gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{state.message}</span>
+                </div>
+              )}
+
+              {state.status === 'error' && (
+                <div role="alert" className="p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 flex items-start gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>{state.message}</span>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-semibold text-[11px] text-zinc-700 dark:text-zinc-300">
+                    DSpace CLI Import
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyCli}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                  >
+                    {copiedCli ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedCli ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2B3038] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200 overflow-x-auto">
+                  <code>{cliCommand}</code>
+                </pre>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Bottom Status Bar */}
+      <footer className="h-7 px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+        <div className="flex items-center gap-3 truncate">
+          <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No file open'}</span>
+          {preview && (
+            <>
+              <span>·</span>
+              <span>{preview.recordCount.toLocaleString()} records</span>
+              <span>·</span>
+              <span>{detectedCols.length} source cols</span>
+            </>
           )}
         </div>
-      </div>
-
-      {/* Right column: DSpace settings & CLI */}
-      <aside className="lg:col-span-4 flex flex-col gap-4">
-        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21] divide-y divide-[#ECEAE2] dark:divide-[#242832]">
-          <div className="px-4 py-3 bg-[#FBFAF7] dark:bg-[#15181E]">
-            <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              DSpace Export Settings
-            </h2>
-          </div>
-
-          <div className="p-4 flex flex-col gap-4">
-            <div>
-              <label
-                htmlFor="wos-collection-handle"
-                className="block text-xs font-medium text-zinc-800 dark:text-zinc-200 mb-1"
-              >
-                Collection Handle <span className="text-rose-600">*</span>
-              </label>
-              <input
-                id="wos-collection-handle"
-                type="text"
-                value={collectionHandle}
-                onChange={(e) => handleHandleChange(e.target.value)}
-                placeholder="e.g. 123456789/42"
-                className={`w-full rounded-md border bg-[#FBFAF7] dark:bg-[#12151A] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 font-mono focus:outline-none focus:ring-2 transition-colors
-                  ${handleWarning
-                    ? 'border-rose-500 focus:ring-rose-500/20'
-                    : 'border-[#D4D0C5] dark:border-[#343A46] focus:border-[#1B365D] dark:focus:border-blue-400 focus:ring-[#1B365D]/15'}`}
-              />
-              {handleWarning ? (
-                <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
-                  Enter your DSpace collection handle before exporting.
-                </p>
-              ) : (
-                <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Written to the <code className="font-mono">collection</code> column for DSpace 5–8 batch import.
-                </p>
-              )}
-            </div>
-
-            <div>
-              <span className="block text-xs font-medium text-zinc-800 dark:text-zinc-200 mb-1.5">
-                WoS Accession Field (UT)
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Web of Science accession target field"
-                className="grid grid-cols-2 rounded-md border border-[#D4D0C5] dark:border-[#343A46] bg-[#F3F1EB] dark:bg-[#12151A] p-0.5 gap-0.5"
-              >
-                {(['dc.identifier.wos', 'dc.identifier.other'] as const).map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    role="radio"
-                    aria-checked={wosIdField === val}
-                    onClick={() => handleWosIdFieldChange(val)}
-                    className={`rounded py-1.5 px-2 text-[11px] font-mono transition-colors cursor-pointer truncate
-                      ${wosIdField === val
-                        ? 'bg-white dark:bg-[#232731] text-[#1B365D] dark:text-blue-200 font-semibold border border-[#DCD9D0] dark:border-[#343A46]'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 border border-transparent'}`}
-                  >
-                    {val}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <span className="block text-xs font-medium text-zinc-800 dark:text-zinc-200 mb-1.5">
-                Max Authors per Record
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Maximum authors per record"
-                className="grid grid-cols-5 rounded-md border border-[#D4D0C5] dark:border-[#343A46] bg-[#F3F1EB] dark:bg-[#12151A] p-0.5 gap-0.5"
-              >
-                {[5, 10, 20, 50, 0].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    role="radio"
-                    aria-checked={maxAuthors === n}
-                    onClick={() => handleMaxAuthorsChange(n)}
-                    className={`rounded py-1.5 text-xs font-mono transition-colors cursor-pointer
-                      ${maxAuthors === n
-                        ? 'bg-white dark:bg-[#232731] text-[#1B365D] dark:text-blue-200 font-semibold border border-[#DCD9D0] dark:border-[#343A46]'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 border border-transparent'}`}
-                  >
-                    {n === 0 ? 'All' : n}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleConvert}
-              disabled={!file || state.status === 'converting'}
-              className="w-full flex items-center justify-center gap-2 rounded-md bg-[#1B365D] hover:bg-[#142947] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:bg-zinc-200 dark:disabled:bg-zinc-800 disabled:text-zinc-400 dark:disabled:text-zinc-600 disabled:cursor-not-allowed text-white font-medium text-xs py-2.5 px-4 transition-colors cursor-pointer"
-            >
-              {state.status === 'converting' ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Converting…</span>
-                </>
-              ) : (
-                <>
-                  <Download className="h-4 w-4" />
-                  <span>Export DSpace CSV</span>
-                </>
-              )}
-            </button>
-
-            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              Combines print ISSN and eISSN, strips DOI URL prefixes, and formats multi-value fields with{' '}
-              <code className="font-mono">||</code>.
-            </p>
-
-            {state.status === 'done' && (
-              <div
-                role="status"
-                className="rounded-md border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/40 p-3 text-xs text-emerald-900 dark:text-emerald-200 flex items-start gap-2"
-              >
-                <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <span>{state.message}</span>
-              </div>
-            )}
-
-            {state.status === 'error' && (
-              <div
-                role="alert"
-                className="rounded-md border border-rose-200 dark:border-rose-800/80 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2"
-              >
-                <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                <span>{state.message}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-[#FBFAF7] dark:bg-[#15181E] p-4">
-          <div className="flex items-center justify-between mb-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-              <Terminal className="h-3.5 w-3.5 text-zinc-500" />
-              <span>DSpace Import Command</span>
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyCli}
-              className="inline-flex items-center gap-1 rounded border border-[#D4D0C5] dark:border-[#343A46] bg-white dark:bg-[#20242D] px-2 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#1B365D] transition-colors cursor-pointer"
-            >
-              {copiedCli ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-              <span>{copiedCli ? 'Copied' : 'Copy'}</span>
-            </button>
-          </div>
-          <pre className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200 bg-white dark:bg-[#111317] p-2.5 rounded border border-[#E4E2DA] dark:border-[#2C313B] overflow-x-auto">
-            <code>{cliCommand}</code>
-          </pre>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-2 leading-relaxed">
-            Or upload in DSpace Admin under <span className="font-medium text-zinc-700 dark:text-zinc-300">Import → Batch Metadata Import (CSV)</span>.
-          </p>
-        </div>
-      </aside>
+        <span className="shrink-0">
+          DSpace 5–8 · ISSN + eISSN · {getCsvEncodingMeta(csvEncoding).shortLabel} · max{' '}
+          {limits.maxFileSizeMb} MB
+        </span>
+      </footer>
     </div>
   );
 }
