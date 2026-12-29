@@ -11,7 +11,11 @@ import {
   cleanIsbn,
   isMeaningfulAbstract,
 } from '../src/lib/openBookApis.js';
-import { reconstructOpenAlexAbstract, worksToRis } from '../src/lib/openScholarlyApis.js';
+import {
+  buildOrcidAuthorQueries,
+  reconstructOpenAlexAbstract,
+  worksToRis,
+} from '../src/lib/openScholarlyApis.js';
 import { scopusCsvToDublinCoreCsv } from '../src/lib/scopusDublinCore.js';
 import { citationsToDublinCore } from '../src/lib/citationParser.js';
 import { buildMarcFromDelimitedMapping } from '../src/lib/delimitedToMarc.js';
@@ -161,6 +165,30 @@ describe('Open & Free APIs Integration (All 15 APIs + LRU Cache)', () => {
       if (prevKey === undefined) delete process.env.OPENALEX_API_KEY;
       else process.env.OPENALEX_API_KEY = prevKey;
     }
+  });
+
+  it('builds smart ORCID name queries for initials, comma-inverted, and full names', () => {
+    const q1 = buildOrcidAuthorQueries('B S Murty');
+    expect(q1.family).toBe('Murty');
+    expect(q1.nameClauses[0]).toContain('given-names:"BS"');
+    expect(q1.nameClauses[0]).toContain('given-names:B*');
+
+    const q2 = buildOrcidAuthorQueries('Dr. B.S. Murty');
+    expect(q2.family).toBe('Murty');
+    expect(q2.nameClauses[0]).toContain('given-names:"BS"');
+
+    const q3 = buildOrcidAuthorQueries('Murty, B. S.');
+    expect(q3.family).toBe('Murty');
+    expect(q3.nameClauses[0]).toContain('given-names:"BS"');
+
+    const q4 = buildOrcidAuthorQueries('Murty B S');
+    expect(q4.family).toBe('Murty');
+    expect(q4.nameClauses[0]).toContain('given-names:"BS"');
+
+    const q5 = buildOrcidAuthorQueries('Budaraju Srinivasa Murty');
+    expect(q5.family).toBe('Murty');
+    expect(q5.nameClauses[0]).toBe('given-names:"Budaraju" AND family-name:"Murty"');
+    expect(q5.nameClauses[1]).toContain('given-names:"BS"');
   });
 
   it('filters short junk OpenLibrary notes from 520 abstracts', () => {

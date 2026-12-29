@@ -31,6 +31,7 @@ function cleanIssn(raw) {
 
 function stripHtml(raw) {
   return String(raw || '')
+    .replace(/<\/?(?:inf|sub|sup|i|b|em|strong|scp|italic|bold)[^>]*>/gi, '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -282,9 +283,85 @@ export async function fetchOpenAlexByInstitution(query, optsOrLimit = 25) {
 
 function escapeLuceneTerm(raw) {
   return String(raw || '')
-    .replace(/["\\]/g, ' ')
+    .replace(/["\\:*?()[\]{}!^~]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Builds ordered ORCID Lucene name clauses handling initials ("B S Murty", "B.S. Murty"),
+ * comma-inverted names ("Murty, B. S."), surname-first initials ("Murty B S"),
+ * and full names whose ORCID profile stores initials ("Budaraju Srinivasa Murty" -> "BS Murty").
+ */
+export function buildOrcidAuthorQueries(rawName) {
+  const cleaned = String(rawName || '')
+    .replace(/^(?:dr|prof|professor|mr|ms|mrs|shri)\.?\s+/i, '')
+    .trim();
+  if (!cleaned) return { family: '', nameClauses: [] };
+
+  let family = '';
+  let givenTokens = [];
+
+  if (cleaned.includes(',')) {
+    const [left, ...rest] = cleaned.split(',');
+    const leftTokens = left.replace(/\./g, ' ').trim().split(/\s+/).filter(Boolean);
+    const rightTokens = rest.join(' ').replace(/\./g, ' ').trim().split(/\s+/).filter(Boolean);
+    family = escapeLuceneTerm(leftTokens[leftTokens.length - 1] || '');
+    givenTokens = rightTokens.map(escapeLuceneTerm).filter(Boolean);
+  } else {
+    const tokens = cleaned
+      .replace(/\./g, ' ')
+      .split(/\s+/)
+      .map(escapeLuceneTerm)
+      .filter(Boolean);
+    if (tokens.length === 1) {
+      family = tokens[0];
+    } else if (tokens.length >= 2) {
+      // Handle South Indian surname-first initials without comma (e.g. "Murty B S")
+      const lastTok = tokens[tokens.length - 1];
+      const firstTok = tokens[0];
+      if (lastTok.length <= 2 && firstTok.length >= 3 && tokens.slice(1).every((t) => t.length <= 2)) {
+        family = firstTok;
+        givenTokens = tokens.slice(1);
+      } else {
+        family = tokens[tokens.length - 1];
+        givenTokens = tokens.slice(0, -1);
+      }
+    }
+  }
+
+  const nameClauses = [];
+  if (family && givenTokens.length > 0) {
+    const firstGiven = givenTokens[0];
+    const joinedInitials = givenTokens.map((t) => t[0]).join('');
+    const isInitial = firstGiven.length <= 2;
+
+    if (isInitial) {
+      // Matches "BS", "B. S.", "B", "Budaraju", etc.
+      const prefix = firstGiven.replace(/[^A-Za-z0-9]/g, '');
+      if (joinedInitials.length >= 2) {
+        nameClauses.push(
+          `(given-names:"${joinedInitials}" OR given-names:${prefix}*) AND family-name:"${family}"`,
+        );
+      } else if (prefix) {
+        nameClauses.push(`given-names:${prefix}* AND family-name:"${family}"`);
+      }
+    } else {
+      nameClauses.push(`given-names:"${firstGiven}" AND family-name:"${family}"`);
+      const initialPrefix = firstGiven[0].replace(/[^A-Za-z0-9]/g, '');
+      if (joinedInitials.length >= 2) {
+        nameClauses.push(
+          `(given-names:"${joinedInitials}" OR given-names:${initialPrefix}*) AND family-name:"${family}"`,
+        );
+      } else if (initialPrefix) {
+        nameClauses.push(`given-names:${initialPrefix}* AND family-name:"${family}"`);
+      }
+    }
+  } else if (family) {
+    nameClauses.push(`(family-name:"${family}" OR given-names:"${family}")`);
+  }
+
+  return { family, nameClauses: [...new Set(nameClauses)] };
 }
 
 /**
@@ -316,24 +393,28 @@ async function searchOrcidExpandedAuthors(cleanName, cleanInst, cap) {
   }
   const institutionMatched = rorInst?.name || cleanInst || '';
 
-  const strippedName = cleanName
-    .replace(/^(?:dr|prof|professor|mr|ms|mrs)\.?\s+/i, '')
-    .replace(/,/g, ' ')
-    .trim();
-  const tokens = strippedName.split(/\s+/).filter(Boolean);
-  let nameClause = '';
-  if (tokens.length >= 2) {
-    const first = escapeLuceneTerm(tokens[0]);
-    const last = escapeLuceneTerm(tokens[tokens.length - 1]);
-    nameClause = `given-names:"${first}" AND family-name:"${last}"`;
-  } else {
-    const only = escapeLuceneTerm(strippedName);
-    nameClause = `(family-name:"${only}" OR given-names:"${only}")`;
+  const { family, nameClauses } = buildOrcidAuthorQueries(cleanName);
+  if (nameClauses.length === 0) {
+    return {
+      provider: 'ORCID',
+      institutionMatched,
+      institutionFilterApplied: false,
+      authors: [],
+    };
   }
+
+  const fetchRows = Math.min(14, Math.max(cap + 4, 10));
+  const queryOrcid = async (q) => {
+    const url = `https://pub.orcid.org/v3.0/expanded-search/?q=${encodeURIComponent(q)}&rows=${fetchRows}`;
+    const data = await cachedFetchJson(`orcid-exp:${q.toLowerCase()}:${fetchRows}`, url, {
+      timeoutMs: 6500,
+      headers: { Accept: 'application/json' },
+    });
+    return Array.isArray(data?.['expanded-result']) ? data['expanded-result'] : [];
+  };
 
   let rows = [];
   let institutionFilterApplied = false;
-  const fetchRows = Math.min(14, Math.max(cap + 4, 10));
 
   if (cleanInst.length >= 2) {
     const orgTerms = [...new Set([rorInst?.name, cleanInst].map(escapeLuceneTerm).filter(Boolean))];
@@ -341,25 +422,34 @@ async function searchOrcidExpandedAuthors(cleanName, cleanInst, cap) {
       orgTerms.length === 1
         ? `affiliation-org-name:"${orgTerms[0]}"`
         : `(${orgTerms.map((t) => `affiliation-org-name:"${t}"`).join(' OR ')})`;
-    const q = `${nameClause} AND ${orgClause}`;
-    const url = `https://pub.orcid.org/v3.0/expanded-search/?q=${encodeURIComponent(q)}&rows=${fetchRows}`;
-    const data = await cachedFetchJson(`orcid-exp:${q.toLowerCase()}:${fetchRows}`, url, {
-      timeoutMs: 6500,
-      headers: { Accept: 'application/json' },
-    });
-    if (Array.isArray(data?.['expanded-result']) && data['expanded-result'].length > 0) {
-      rows = data['expanded-result'];
-      institutionFilterApplied = true;
+
+    for (const nc of nameClauses) {
+      const hit = await queryOrcid(`${nc} AND ${orgClause}`);
+      if (hit.length > 0) {
+        rows = hit;
+        institutionFilterApplied = true;
+        break;
+      }
+    }
+
+    // Last org-scoped fallback: family name at the exact institution (handles credit-name / missing given-name)
+    if (rows.length === 0 && family) {
+      const hit = await queryOrcid(`(family-name:"${family}" OR given-names:"${family}") AND ${orgClause}`);
+      if (hit.length > 0) {
+        rows = hit;
+        institutionFilterApplied = true;
+      }
     }
   }
 
   if (rows.length === 0) {
-    const url = `https://pub.orcid.org/v3.0/expanded-search/?q=${encodeURIComponent(nameClause)}&rows=${fetchRows}`;
-    const data = await cachedFetchJson(`orcid-exp:${nameClause.toLowerCase()}:${fetchRows}`, url, {
-      timeoutMs: 6500,
-      headers: { Accept: 'application/json' },
-    });
-    rows = Array.isArray(data?.['expanded-result']) ? data['expanded-result'] : [];
+    for (const nc of nameClauses) {
+      const hit = await queryOrcid(nc);
+      if (hit.length > 0) {
+        rows = hit;
+        break;
+      }
+    }
   }
 
   if (rows.length === 0) {
@@ -765,9 +855,9 @@ export async function fetchOrcidWorks(rawOrcid, optsOrLimit = 100) {
       const extIds = summary['external-ids']?.['external-id'] || [];
       const doiId = extIds.find((e) => String(e['external-id-type']).toLowerCase() === 'doi');
       return {
-        title: summary.title?.title?.value || '',
+        title: stripHtml(summary.title?.title?.value || ''),
         year: summary['publication-date']?.year?.value || '',
-        journal: summary['journal-title']?.value || '',
+        journal: stripHtml(summary['journal-title']?.value || ''),
         doi: cleanDoi(doiId?.['external-id-value'] || ''),
         type: summary.type || 'article',
       };
