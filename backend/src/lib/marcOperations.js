@@ -288,6 +288,8 @@ function buildGenerated008(record) {
  * and condition-targeted subfield edits) and per-record manual `.mrk` edits to
  * canonical MARC21 records, while preserving original record index mapping across deduplication.
  */
+export const DELETED_RECORD_SENTINEL = '__DELETED__';
+
 export function applyMarcOperations(records, operations = [], recordEdits = {}) {
   let items = records.map((rec, origIdx) => ({ rec: cloneRecord(rec), origIdx }));
   const stats = {
@@ -298,6 +300,7 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
     fieldsDeleted: 0,
     fieldsModified: 0,
     duplicatesRemoved: 0,
+    recordsDeleted: 0,
     manualEditsApplied: 0,
   };
 
@@ -641,9 +644,27 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
               continue;
             }
 
+            const targetIsControl = isControlTag(targetTag);
+
             if (!sourceSub) {
               if (field.value !== undefined) {
-                addedFields.push({ tag: targetTag, value: field.value });
+                if (targetIsControl) {
+                  addedFields.push({ tag: targetTag, value: field.value });
+                } else {
+                  addedFields.push({
+                    tag: targetTag,
+                    ind1: ' ',
+                    ind2: ' ',
+                    subfields: [{ code: targetSub, value: String(field.value) }],
+                  });
+                }
+              } else if (targetIsControl) {
+                const flatVal = (field.subfields || [])
+                  .map((sf) => sf.value)
+                  .filter(Boolean)
+                  .join(' ')
+                  .trim();
+                if (flatVal) addedFields.push({ tag: targetTag, value: flatVal });
               } else {
                 addedFields.push({
                   tag: targetTag,
@@ -662,12 +683,16 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
             } else if (Array.isArray(field.subfields)) {
               const matched = field.subfields.filter((sf) => sf.code === sourceSub && sf.value);
               for (const sf of matched) {
-                addedFields.push({
-                  tag: targetTag,
-                  ind1: ' ',
-                  ind2: ' ',
-                  subfields: [{ code: targetSub, value: sf.value }],
-                });
+                if (targetIsControl) {
+                  addedFields.push({ tag: targetTag, value: String(sf.value) });
+                } else {
+                  addedFields.push({
+                    tag: targetTag,
+                    ind1: ' ',
+                    ind2: ' ',
+                    subfields: [{ code: targetSub, value: sf.value }],
+                  });
+                }
                 stats.fieldsAdded += 1;
                 recChanged = true;
               }
@@ -930,18 +955,96 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
         break;
       }
 
+      case 'deleteRecords': {
+        const condition = op.condition || 'missingTag';
+        const rawTag = String(op.tag || '*').trim();
+        const targetTag = rawTag === '' ? '*' : rawTag;
+        if (targetTag !== '*') normalizeTag(targetTag);
+        const subFilter = String(op.subfield || '').trim().replace(/^\$/, '');
+        const matchText = String(op.matchText || '');
+
+        if ((condition === 'missingTag' || condition === 'hasTag') && targetTag === '*') {
+          break;
+        }
+        if ((condition === 'contains' || condition === 'notContains') && !matchText) {
+          break;
+        }
+
+        const matcher =
+          condition === 'contains' || condition === 'notContains'
+            ? compileMatcher(matchText, { useRegex: op.useRegex, caseSensitive: op.caseSensitive })
+            : null;
+
+        const kept = [];
+        for (const item of items) {
+          const fields = item.rec.fields || [];
+          let shouldDelete = false;
+
+          if (condition === 'missingTag') {
+            const hasMatch = fields.some((f) => {
+              if (f.tag !== targetTag) return false;
+              if (!subFilter) return true;
+              return Array.isArray(f.subfields) && f.subfields.some((s) => s.code === subFilter && String(s.value || '').trim() !== '');
+            });
+            shouldDelete = !hasMatch;
+          } else if (condition === 'hasTag') {
+            shouldDelete = fields.some((f) => {
+              if (f.tag !== targetTag) return false;
+              if (!subFilter) return true;
+              return Array.isArray(f.subfields) && f.subfields.some((s) => s.code === subFilter && String(s.value || '').trim() !== '');
+            });
+          } else if (matcher) {
+            let haystack = '';
+            if (targetTag === '*') {
+              haystack = writeMarcMnemonic([item.rec]);
+            } else {
+              haystack = fields
+                .filter((f) => f.tag === targetTag)
+                .map((f) => {
+                  if (subFilter && Array.isArray(f.subfields)) {
+                    return f.subfields
+                      .filter((s) => s.code === subFilter)
+                      .map((s) => s.value ?? '')
+                      .join(' ');
+                  }
+                  return formatFieldContent(f);
+                })
+                .join('\n');
+            }
+            matcher.lastIndex = 0;
+            const matched = matcher.test(haystack);
+            shouldDelete = condition === 'contains' ? matched : !matched;
+          }
+
+          if (shouldDelete) {
+            stats.recordsDeleted += 1;
+          } else {
+            kept.push(item);
+          }
+        }
+        items = kept;
+        break;
+      }
+
       default:
         break;
     }
   }
 
-  // 2. Apply per-record manual `.mrk` edits keyed by ORIGINAL record index (`origIdx`)
-  // so adding or removing a Deduplicate rule never shifts manual edits onto the wrong book.
+  // 2. Apply per-record manual `.mrk` edits & manual deletions keyed by ORIGINAL record index (`origIdx`)
+  // so adding or removing a Deduplicate rule never shifts manual edits/deletions onto the wrong book.
   if (recordEdits && typeof recordEdits === 'object') {
+    const deletedOrigSet = new Set();
     const byOrigIdx = new Map(items.map((item) => [item.origIdx, item]));
     for (const [idxStr, mrkText] of Object.entries(recordEdits)) {
       const targetOrigIdx = parseInt(idxStr, 10);
       if (Number.isNaN(targetOrigIdx) || targetOrigIdx < 0 || typeof mrkText !== 'string') {
+        continue;
+      }
+      if (mrkText === DELETED_RECORD_SENTINEL) {
+        if (byOrigIdx.has(targetOrigIdx)) {
+          deletedOrigSet.add(targetOrigIdx);
+        }
         continue;
       }
       const targetItem = byOrigIdx.get(targetOrigIdx);
@@ -952,6 +1055,10 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
         modifiedOrigSet.add(targetItem.origIdx);
         stats.manualEditsApplied += 1;
       }
+    }
+    if (deletedOrigSet.size > 0) {
+      items = items.filter((item) => !deletedOrigSet.has(item.origIdx));
+      stats.recordsDeleted += deletedOrigSet.size;
     }
   }
 

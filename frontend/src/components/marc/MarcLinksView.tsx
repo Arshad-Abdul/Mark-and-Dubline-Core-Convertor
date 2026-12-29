@@ -1,5 +1,6 @@
 import { CheckCircle2, Link2, Loader2 } from 'lucide-react';
 import type { LinkAuditItem, LinkAuditResponse } from '../../types';
+import HoverTip from '../HoverTip';
 
 interface MarcLinksViewProps {
   linkAudit: LinkAuditResponse | null;
@@ -40,15 +41,20 @@ export default function MarcLinksView({
         </div>
         <div className="flex items-center gap-2">
           {linkAudit && (
-            <label className="inline-flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={brokenLinksOnly}
-                onChange={(e) => onToggleBrokenOnly(e.target.checked)}
-                className="accent-[#0F4C81]"
-              />
-              <span>Broken only</span>
-            </label>
+            <HoverTip
+              side="bottom"
+              text="Show only broken (404/500), timed-out, or blocked URLs so you can fix or delete dead eBook links quickly."
+            >
+              <label className="inline-flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={brokenLinksOnly}
+                  onChange={(e) => onToggleBrokenOnly(e.target.checked)}
+                  className="accent-[#0F4C81]"
+                />
+                <span>Broken only</span>
+              </label>
+            </HoverTip>
           )}
           {isCheckingLinks && (
             <button
@@ -59,19 +65,25 @@ export default function MarcLinksView({
               Cancel
             </button>
           )}
-          <button
-            type="button"
-            disabled={isCheckingLinks}
-            onClick={onRunAudit}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#0F4C81] dark:bg-blue-600 text-white font-medium text-[11px] hover:bg-[#0B3B66] disabled:opacity-45 cursor-pointer"
+          <HoverTip
+            side="bottom"
+            heading="Live 856$u URL Health Check"
+            text="Pings up to 50 unique eBook links in this file to find dead 404 pages, publisher paywall redirects (403), or timeouts."
           >
-            {isCheckingLinks ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Link2 className="h-3 w-3" />
-            )}
-            <span>{isCheckingLinks ? 'Checking URLs…' : 'Run Link Audit (up to 50)'}</span>
-          </button>
+            <button
+              type="button"
+              disabled={isCheckingLinks}
+              onClick={onRunAudit}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#0F4C81] dark:bg-blue-600 text-white font-medium text-[11px] hover:bg-[#0B3B66] disabled:opacity-45 cursor-pointer"
+            >
+              {isCheckingLinks ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Link2 className="h-3 w-3" />
+              )}
+              <span>{isCheckingLinks ? 'Checking URLs…' : 'Run Link Audit (up to 50)'}</span>
+            </button>
+          </HoverTip>
         </div>
       </div>
 

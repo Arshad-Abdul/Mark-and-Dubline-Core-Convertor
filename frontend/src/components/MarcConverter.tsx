@@ -11,8 +11,10 @@ import {
   Download,
   GitMerge,
   Loader2,
+  RotateCcw,
   Scissors,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import MarcBreakerView from './MarcBreakerView';
@@ -26,6 +28,7 @@ import MarcTableView from './marc/MarcTableView';
 import MarcTagsView from './marc/MarcTagsView';
 import MarcValidationView from './marc/MarcValidationView';
 import MarcLinksView from './marc/MarcLinksView';
+import HoverTip from './HoverTip';
 import {
   checkMarcLinks,
   convertBatch,
@@ -44,7 +47,7 @@ import {
   getCsvEncodingMeta,
   validateFilesAgainstLimits,
 } from '../constants/csvEncoding';
-import { FORMATS } from '../types';
+import { DELETED_RECORD_SENTINEL, FORMATS } from '../types';
 import type {
   AllRecordItem,
   CsvEncoding,
@@ -65,6 +68,7 @@ interface Settings {
   outputFormat: MarcFormat;
   includeLabels: boolean;
   includeIndicators: boolean;
+  repeatColumns: boolean;
   csvEncoding: CsvEncoding;
 }
 
@@ -103,6 +107,7 @@ function loadSettings(): Settings {
       outputFormat,
       includeLabels: typeof parsed?.includeLabels === 'boolean' ? parsed.includeLabels : true,
       includeIndicators: typeof parsed?.includeIndicators === 'boolean' ? parsed.includeIndicators : false,
+      repeatColumns: typeof parsed?.repeatColumns === 'boolean' ? parsed.repeatColumns : false,
       csvEncoding,
     };
   } catch {
@@ -110,6 +115,7 @@ function loadSettings(): Settings {
       outputFormat: 'mrc',
       includeLabels: true,
       includeIndicators: false,
+      repeatColumns: false,
       csvEncoding: 'utf8-bom',
     };
   }
@@ -140,7 +146,9 @@ export default function MarcConverter({
   // Record navigation & filtering
   const [activeIndex, setActiveIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
-  const [warningsOnly, setWarningsOnly] = useState(false);
+  const [navFilter, setNavFilter] = useState<'all' | 'warnings' | 'deleted'>('all');
+  const [selectedOrigSet, setSelectedOrigSet] = useState<Set<number>>(new Set());
+  const [lastDeletedBatch, setLastDeletedBatch] = useState<number[]>([]);
   const [kohaMode, setKohaMode] = useState(false);
   const [tagFilterMode, setTagFilterMode] = useState<'none' | 'missing' | 'has'>('none');
   const [tagFilterCode, setTagFilterCode] = useState('');
@@ -230,18 +238,36 @@ export default function MarcConverter({
     [files],
   );
 
-  const totalManualEditsCount = useMemo(
-    () =>
-      Object.values(perFileEdits).reduce((sum, map) => sum + Object.keys(map || {}).length, 0),
-    [perFileEdits],
-  );
+  const { totalManualEditsCount, totalDeletedRecordsCount } = useMemo(() => {
+    let edits = 0;
+    let deleted = 0;
+    for (const map of Object.values(perFileEdits)) {
+      for (const val of Object.values(map || {})) {
+        if (val === DELETED_RECORD_SENTINEL) deleted += 1;
+        else edits += 1;
+      }
+    }
+    return { totalManualEditsCount: edits, totalDeletedRecordsCount: deleted };
+  }, [perFileEdits]);
 
   const hasActiveEdits = useMemo(() => {
     const enabledOps = operations.filter((o) => o.enabled !== false);
     const hasFilteredTags =
       files.length === 1 && preview !== null && selectedTags.size < preview.tags.length;
-    return enabledOps.length > 0 || totalManualEditsCount > 0 || hasFilteredTags;
-  }, [files.length, operations, totalManualEditsCount, preview, selectedTags]);
+    return (
+      enabledOps.length > 0 ||
+      totalManualEditsCount > 0 ||
+      totalDeletedRecordsCount > 0 ||
+      hasFilteredTags
+    );
+  }, [
+    files.length,
+    operations,
+    totalManualEditsCount,
+    totalDeletedRecordsCount,
+    preview,
+    selectedTags,
+  ]);
 
   // Allow exporting back to same format whenever edits/operations/tag filters are active
   const disabledOutputFormat = !hasActiveEdits ? inputFormat : null;
@@ -335,7 +361,7 @@ export default function MarcConverter({
   // Warn before accidental browser tab close/refresh when unsaved edits or queued rules exist
   useEffect(() => {
     const enabledCount = operations.filter((o) => o.enabled !== false).length;
-    const hasWork = totalManualEditsCount > 0 || enabledCount > 0;
+    const hasWork = totalManualEditsCount > 0 || totalDeletedRecordsCount > 0 || enabledCount > 0;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (hasWork || breakerDirtyRef.current || allRecordsDirtyRef.current) {
         e.preventDefault();
@@ -343,7 +369,7 @@ export default function MarcConverter({
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [operations, totalManualEditsCount]);
+  }, [operations, totalManualEditsCount, totalDeletedRecordsCount]);
 
   const runPreview = useCallback(
     (
@@ -447,7 +473,9 @@ export default function MarcConverter({
       setSuccess(null);
       setLinkAudit(null);
       setSearchQuery('');
-      setWarningsOnly(false);
+      setNavFilter('all');
+      setSelectedOrigSet(new Set());
+      setLastDeletedBatch([]);
       setTagFilterMode('none');
       setTagFilterCode('');
       setVisibleListCount(120);
@@ -537,6 +565,9 @@ export default function MarcConverter({
     if (!confirmDiscardUnsaved('switch files')) return;
     setActiveFileIndex(fileIdx);
     setActiveIndex(0);
+    setNavFilter('all');
+    setSelectedOrigSet(new Set());
+    setLastDeletedBatch([]);
     setLinkAudit(null);
     setAllRecordsOffset(0);
     setAllRecordsQuery('');
@@ -661,11 +692,13 @@ export default function MarcConverter({
 
   const handleSaveRecordEdit = (idx: number, nextMrk: string) => {
     const origKey = getOrigIndexForVisible(idx);
+    setLastDeletedBatch([]);
     updateActiveFileEdits({ ...recordEdits, [origKey]: nextMrk }, idx);
   };
 
   const handleSavePageEdits = (editsMap: Record<number, string>) => {
     allRecordsDirtyRef.current = false;
+    setLastDeletedBatch([]);
     updateActiveFileEdits({ ...recordEdits, ...editsMap }, activeIndex);
     setSuccess(`Applied inline edits to ${Object.keys(editsMap).length} record(s).`);
   };
@@ -674,7 +707,78 @@ export default function MarcConverter({
     const origKey = getOrigIndexForVisible(idx);
     const nextEdits = { ...recordEdits };
     delete nextEdits[origKey];
+    setLastDeletedBatch([]);
     updateActiveFileEdits(nextEdits, idx);
+  };
+
+  const handleToggleSelectOrig = (origIdx: number) => {
+    setSelectedOrigSet((prev) => {
+      const next = new Set(prev);
+      if (next.has(origIdx)) next.delete(origIdx);
+      else next.add(origIdx);
+      return next;
+    });
+  };
+
+  const handleDeleteRecordsByOrig = (origIndices: number[], description?: string) => {
+    const uniqueOrigs = Array.from(new Set(origIndices)).filter(
+      (n) => Number.isInteger(n) && n >= 0,
+    );
+    if (uniqueOrigs.length === 0) return;
+    if (!confirmDiscardUnsaved('delete the selected record(s)')) return;
+
+    const nextEdits: Record<number, string> = { ...recordEdits };
+    for (const orig of uniqueOrigs) {
+      nextEdits[orig] = DELETED_RECORD_SENTINEL;
+    }
+
+    setSelectedOrigSet((prev) => {
+      const next = new Set(prev);
+      for (const orig of uniqueOrigs) next.delete(orig);
+      return next;
+    });
+    setLastDeletedBatch(uniqueOrigs);
+
+    const remainingCount = Math.max(0, (preview?.recordCount ?? 0) - uniqueOrigs.length);
+    const nextFocusIdx = remainingCount > 0 ? Math.min(activeIndex, remainingCount - 1) : 0;
+    setError(null);
+    setSuccess(
+      uniqueOrigs.length === 1
+        ? `Deleted ${description || '1 record'}. Restore anytime from Deleted or Undo.`
+        : `Deleted ${uniqueOrigs.length} records. Restore anytime from Deleted or Undo.`,
+    );
+    updateActiveFileEdits(nextEdits, nextFocusIdx);
+  };
+
+  const handleRestoreDeleted = (origIndices: number[]) => {
+    const uniqueOrigs = Array.from(new Set(origIndices));
+    if (uniqueOrigs.length === 0) return;
+
+    const nextEdits: Record<number, string> = { ...recordEdits };
+    for (const orig of uniqueOrigs) {
+      if (nextEdits[orig] === DELETED_RECORD_SENTINEL) {
+        delete nextEdits[orig];
+      }
+    }
+    const remainingDeleted = Object.values(nextEdits).filter(
+      (v) => v === DELETED_RECORD_SENTINEL,
+    ).length;
+    if (remainingDeleted === 0 && navFilter === 'deleted') {
+      setNavFilter('all');
+    }
+    setLastDeletedBatch([]);
+    setError(null);
+    setSuccess(
+      uniqueOrigs.length === 1
+        ? 'Restored 1 deleted record.'
+        : `Restored ${uniqueOrigs.length} deleted records.`,
+    );
+    updateActiveFileEdits(nextEdits, activeIndex);
+  };
+
+  const handleUndoLastDelete = () => {
+    if (lastDeletedBatch.length === 0) return;
+    handleRestoreDeleted(lastDeletedBatch);
   };
 
   const handleToggleKohaMode = (checked: boolean) => {
@@ -713,6 +817,7 @@ export default function MarcConverter({
     return {
       includeLabels: settings.includeLabels,
       includeIndicators: settings.includeIndicators,
+      repeatColumns: settings.repeatColumns,
       filterQuery: filterQuery?.trim() || undefined,
       csvEncoding: effectiveOutputFormat === 'csv' ? settings.csvEncoding : undefined,
       includeTags,
@@ -726,6 +831,7 @@ export default function MarcConverter({
     setIsConverting(true);
     setError(null);
     setSuccess(null);
+    setLastDeletedBatch([]);
     try {
       const result = await convertFile(
         activeFile,
@@ -762,6 +868,7 @@ export default function MarcConverter({
     setIsConverting(true);
     setError(null);
     setSuccess(null);
+    setLastDeletedBatch([]);
 
     try {
       if (files.length === 1) {
@@ -852,6 +959,7 @@ export default function MarcConverter({
     setIsSplitting(true);
     setError(null);
     setSuccess(null);
+    setLastDeletedBatch([]);
 
     try {
       const result = await splitMarcFile(
@@ -886,6 +994,7 @@ export default function MarcConverter({
     if (!activeFile) return;
     setIsExportingQa(true);
     setError(null);
+    setLastDeletedBatch([]);
     try {
       const { blob, filename } = await downloadMarcQaReport(
         activeFile,
@@ -939,6 +1048,7 @@ export default function MarcConverter({
     setIsEnriching(true);
     setError(null);
     setSuccess(null);
+    setLastDeletedBatch([]);
     try {
       const res = await enrichMarcRecordsApi(
         activeFile,
@@ -992,7 +1102,7 @@ export default function MarcConverter({
     const q = searchQuery.trim().toLowerCase();
     const cleanTag = tagFilterCode.trim().toUpperCase();
     return all.filter((item) => {
-      if (warningsOnly && item.warningCount === 0) return false;
+      if (navFilter === 'warnings' && item.warningCount === 0) return false;
       if (tagFilterMode !== 'none' && cleanTag.length === 3 && Array.isArray(item.tags)) {
         const hasTag = item.tags.some((t) => t.toUpperCase() === cleanTag);
         if (tagFilterMode === 'has' && !hasTag) return false;
@@ -1006,7 +1116,31 @@ export default function MarcConverter({
         String(item.index + 1) === q
       );
     });
-  }, [preview, searchQuery, tagFilterCode, tagFilterMode, warningsOnly]);
+  }, [navFilter, preview, searchQuery, tagFilterCode, tagFilterMode]);
+
+  const deletedSummaries = useMemo(() => preview?.deletedSummaries || [], [preview]);
+
+  const filteredDeletedSummaries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return deletedSummaries;
+    return deletedSummaries.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.isbn.toLowerCase().includes(q) ||
+        item.controlNumber.toLowerCase().includes(q) ||
+        String((item.origIndex ?? item.index) + 1) === q,
+    );
+  }, [deletedSummaries, searchQuery]);
+
+  const handleSelectFiltered = () => {
+    setSelectedOrigSet((prev) => {
+      const next = new Set(prev);
+      for (const item of filteredSummaries) {
+        next.add(item.origIndex ?? item.index);
+      }
+      return next;
+    });
+  };
 
   const activeMrk =
     (preview?.recordsWindow && preview.recordsWindow[activeIndex]) ??
@@ -1103,7 +1237,13 @@ export default function MarcConverter({
                 <ul className="overflow-y-auto divide-y divide-[#E2E2E2] dark:divide-[#232830]">
                   {files.map((f, idx) => {
                     const isActive = idx === safeFileIndex;
-                    const editCount = Object.keys(perFileEdits[f.name] || {}).length;
+                    const fileMap = perFileEdits[f.name] || {};
+                    let editCount = 0;
+                    let deletedCount = 0;
+                    for (const v of Object.values(fileMap)) {
+                      if (v === DELETED_RECORD_SENTINEL) deletedCount += 1;
+                      else editCount += 1;
+                    }
                     return (
                       <li
                         key={`${f.name}-${idx}`}
@@ -1121,11 +1261,16 @@ export default function MarcConverter({
                           <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate text-[11px]">
                             {f.name}
                           </div>
-                          <div className="font-mono text-[10px] text-zinc-500 flex items-center gap-1.5">
+                          <div className="font-mono text-[10px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
                             <span>{formatFileSize(f.size)}</span>
                             {editCount > 0 && (
                               <span className="text-amber-700 dark:text-amber-400 font-semibold">
                                 · {editCount} edited
+                              </span>
+                            )}
+                            {deletedCount > 0 && (
+                              <span className="text-rose-700 dark:text-rose-400 font-semibold">
+                                · {deletedCount} deleted
                               </span>
                             )}
                           </div>
@@ -1184,161 +1329,317 @@ export default function MarcConverter({
                 />
               </div>
               <div className="flex items-center justify-between text-[11px]">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setWarningsOnly(false)}
-                    className={`px-2 py-0.5 rounded cursor-pointer ${
-                      !warningsOnly
-                        ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100 font-medium border border-[#D4D4D4] dark:border-[#323842]'
-                        : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    All ({preview?.recordCount?.toLocaleString() ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWarningsOnly(true)}
-                    className={`px-2 py-0.5 rounded cursor-pointer ${
-                      warningsOnly
-                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 font-medium border border-amber-300 dark:border-amber-800'
-                        : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    Warnings ({preview?.warningsCount ?? 0})
-                  </button>
+                <div className="flex items-center gap-1 flex-wrap">
+                  <HoverTip side="right" text="Show all active records in the current file.">
+                    <button
+                      type="button"
+                      onClick={() => setNavFilter('all')}
+                      className={`px-2 py-0.5 rounded cursor-pointer ${
+                        navFilter === 'all'
+                          ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100 font-medium border border-[#D4D4D4] dark:border-[#323842]'
+                          : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      All ({preview?.recordCount?.toLocaleString() ?? 0})
+                    </button>
+                  </HoverTip>
+                  <HoverTip side="right" text="Filter list to only records with MARC21 or Koha validation warnings.">
+                    <button
+                      type="button"
+                      onClick={() => setNavFilter('warnings')}
+                      className={`px-2 py-0.5 rounded cursor-pointer ${
+                        navFilter === 'warnings'
+                          ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 font-medium border border-amber-300 dark:border-amber-800'
+                          : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      Warnings ({preview?.warningsCount ?? 0})
+                    </button>
+                  </HoverTip>
+                  {deletedSummaries.length > 0 && (
+                    <HoverTip side="right" text="View records you manually deleted from this file so you can restore any or all of them.">
+                      <button
+                        type="button"
+                        onClick={() => setNavFilter('deleted')}
+                        className={`px-2 py-0.5 rounded cursor-pointer ${
+                          navFilter === 'deleted'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-900 dark:text-rose-200 font-medium border border-rose-300 dark:border-rose-800'
+                            : 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                        }`}
+                      >
+                        Deleted ({deletedSummaries.length})
+                      </button>
+                    </HoverTip>
+                  )}
                 </div>
               </div>
 
               {/* Tag presence / Missing-field filter */}
-              <div className="flex items-center gap-1 pt-0.5">
-                <select
-                  aria-label="Tag filter mode"
-                  value={tagFilterMode}
-                  onChange={(e) => {
-                    setTagFilterMode(e.target.value as 'none' | 'missing' | 'has');
-                    setVisibleListCount(120);
-                  }}
-                  className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300"
-                >
-                  <option value="none">Tag filter…</option>
-                  <option value="missing">Missing tag</option>
-                  <option value="has">Has tag</option>
-                </select>
-                {tagFilterMode !== 'none' && (
-                  <input
-                    type="text"
-                    maxLength={3}
-                    aria-label="3-digit MARC tag to filter"
-                    value={tagFilterCode}
-                    onChange={(e) => {
-                      setTagFilterCode(e.target.value);
-                      setVisibleListCount(120);
-                    }}
-                    placeholder="020"
-                    className="w-12 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100"
-                  />
-                )}
-                {tagFilterMode === 'none' && (
-                  <div className="flex items-center gap-1 overflow-x-auto">
-                    {(['020', '856', '952'] as const).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => {
-                          setTagFilterMode('missing');
-                          setTagFilterCode(t);
-                          setVisibleListCount(120);
-                        }}
-                        title={`Filter records missing tag ${t}`}
-                        className="px-1.5 py-0.5 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
-                      >
-                        -{t}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {tagFilterMode !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTagFilterMode('none');
-                      setTagFilterCode('');
-                    }}
-                    className="ml-auto text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+              {navFilter !== 'deleted' && (
+                <div className="flex items-center gap-1 pt-0.5">
+                  <HoverTip
+                    side="right"
+                    text="Filter records by whether a specific 3-digit MARC tag (e.g. 020 ISBN, 856 URL, 952 Koha holdings) is present or missing."
                   >
-                    Clear
-                  </button>
-                )}
-              </div>
-              {(warningsOnly ||
-                (tagFilterMode !== 'none' && tagFilterCode.trim().length === 3) ||
-                searchQuery.trim()) && (
-                <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-                  Showing {filteredSummaries.length.toLocaleString()} of{' '}
-                  {(preview?.recordCount ?? 0).toLocaleString()} records
+                    <select
+                      aria-label="Tag filter mode"
+                      value={tagFilterMode}
+                      onChange={(e) => {
+                        setTagFilterMode(e.target.value as 'none' | 'missing' | 'has');
+                        setVisibleListCount(120);
+                      }}
+                      className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300"
+                    >
+                      <option value="none">Tag filter…</option>
+                      <option value="missing">Missing tag</option>
+                      <option value="has">Has tag</option>
+                    </select>
+                  </HoverTip>
+                  {tagFilterMode !== 'none' && (
+                    <input
+                      type="text"
+                      maxLength={3}
+                      aria-label="3-digit MARC tag to filter"
+                      value={tagFilterCode}
+                      onChange={(e) => {
+                        setTagFilterCode(e.target.value);
+                        setVisibleListCount(120);
+                      }}
+                      placeholder="020"
+                      className="w-12 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100"
+                    />
+                  )}
+                  {tagFilterMode === 'none' && (
+                    <div className="flex items-center gap-1 overflow-x-auto">
+                      {(
+                        [
+                          ['020', 'Quick filter: show only records missing =020 (ISBN).'],
+                          ['856', 'Quick filter: show only records missing =856 (eBook / Online URL).'],
+                          ['952', 'Quick filter: show only records missing =952 (Koha item holdings).'],
+                        ] as const
+                      ).map(([t, tip]) => (
+                        <HoverTip key={t} side="right" text={tip}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTagFilterMode('missing');
+                              setTagFilterCode(t);
+                              setVisibleListCount(120);
+                            }}
+                            className="px-1.5 py-0.5 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
+                          >
+                            -{t}
+                          </button>
+                        </HoverTip>
+                      ))}
+                    </div>
+                  )}
+                  {tagFilterMode !== 'none' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTagFilterMode('none');
+                        setTagFilterCode('');
+                      }}
+                      className="ml-auto text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
               )}
+
+              {/* Multi-select delete bar OR Restore All bar */}
+              {navFilter === 'deleted' ? (
+                <div className="flex items-center justify-between gap-1 pt-0.5 text-[10px]">
+                  <span className="font-mono text-rose-700 dark:text-rose-400">
+                    {deletedSummaries.length} deleted record(s)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRestoreDeleted(deletedSummaries.map((d) => d.origIndex ?? d.index))
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/50 dark:border-emerald-700 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-medium cursor-pointer"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    Restore All
+                  </button>
+                </div>
+              ) : (
+                filteredSummaries.length > 0 && (
+                  <div className="flex items-center justify-between gap-1 pt-0.5 text-[10px]">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleSelectFiltered}
+                        className="text-zinc-600 dark:text-zinc-400 hover:text-[#0F4C81] dark:hover:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        Select {filteredSummaries.length === preview?.recordCount ? 'all' : `filtered (${filteredSummaries.length})`}
+                      </button>
+                      {selectedOrigSet.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrigSet(new Set())}
+                          className="text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {selectedOrigSet.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecordsByOrig(Array.from(selectedOrigSet))}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                        Delete ({selectedOrigSet.size})
+                      </button>
+                    )}
+                  </div>
+                )
+              )}
+
+              {navFilter !== 'deleted' &&
+                (navFilter === 'warnings' ||
+                  (tagFilterMode !== 'none' && tagFilterCode.trim().length === 3) ||
+                  searchQuery.trim()) && (
+                  <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    Showing {filteredSummaries.length.toLocaleString()} of{' '}
+                    {(preview?.recordCount ?? 0).toLocaleString()} records
+                  </div>
+                )}
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-[#E8E8E8] dark:divide-[#22272F]">
-              {filteredSummaries.slice(0, visibleListCount).map((item) => {
-                const isSelected = item.index === activeIndex;
-                const isEdited = Boolean(recordEdits[item.origIndex ?? item.index]);
-                return (
-                  <button
-                    key={item.index}
-                    type="button"
-                    onClick={() => {
-                      handleSelectRecord(item.index);
-                      if (centerView !== 'breaker') setCenterView('breaker');
-                    }}
-                    className={`w-full text-left px-2.5 py-2 transition-colors cursor-pointer block border-l-2 ${
-                      isSelected
-                        ? 'bg-[#E8EEF5] dark:bg-[#1E293B] border-l-[#0F4C81] dark:border-l-blue-400'
-                        : 'border-l-transparent hover:bg-[#ECECEC] dark:hover:bg-[#1E222A]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-                        #{item.index + 1}
-                        {item.year ? ` · ${item.year}` : ''}
-                        {isEdited ? ' · edited' : ''}
-                      </span>
-                      {item.warningCount > 0 && (
-                        <span
-                          title={`${item.warningCount} warning(s)`}
-                          className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400"
+              {navFilter === 'deleted' ? (
+                <>
+                  {filteredDeletedSummaries.map((item) => {
+                    const origIdx = item.origIndex ?? item.index;
+                    return (
+                      <div
+                        key={`deleted-${origIdx}`}
+                        className="px-2.5 py-2 bg-rose-50/40 dark:bg-rose-950/15 border-l-2 border-l-rose-400 dark:border-l-rose-700 flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-[10px] text-rose-700 dark:text-rose-400 tabular-nums">
+                            Orig #{origIdx + 1}
+                            {item.year ? ` · ${item.year}` : ''}
+                          </div>
+                          <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400 line-through truncate mt-0.5">
+                            {item.title}
+                          </div>
+                          {(item.isbn || item.controlNumber) && (
+                            <div className="font-mono text-[10px] text-zinc-400 truncate mt-0.5">
+                              {item.isbn || item.controlNumber}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreDeleted([origIdx])}
+                          title="Restore this record"
+                          className="shrink-0 mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-600/50 dark:border-emerald-700 bg-white dark:bg-[#141619] text-[10px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
                         >
-                          <AlertTriangle className="h-2.5 w-2.5" />
-                          {item.warningCount}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
-                      {item.title}
-                    </div>
-                    {(item.isbn || item.controlNumber) && (
-                      <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                        {item.isbn || item.controlNumber}
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          Restore
+                        </button>
                       </div>
-                    )}
-                  </button>
-                );
-              })}
+                    );
+                  })}
+                  {filteredDeletedSummaries.length === 0 && (
+                    <p className="p-4 text-xs text-zinc-500">No matching deleted records.</p>
+                  )}
+                </>
+              ) : (
+                <>
+                  {filteredSummaries.slice(0, visibleListCount).map((item) => {
+                    const origIdx = item.origIndex ?? item.index;
+                    const isSelected = item.index === activeIndex;
+                    const isChecked = selectedOrigSet.has(origIdx);
+                    const rawEdit = recordEdits[origIdx];
+                    const isEdited = Boolean(rawEdit && rawEdit !== DELETED_RECORD_SENTINEL);
+                    return (
+                      <div
+                        key={`${origIdx}-${item.index}`}
+                        className={`group flex items-start gap-1.5 px-2 py-2 transition-colors border-l-2 ${
+                          isSelected
+                            ? 'bg-[#E8EEF5] dark:bg-[#1E293B] border-l-[#0F4C81] dark:border-l-blue-400'
+                            : 'border-l-transparent hover:bg-[#ECECEC] dark:hover:bg-[#1E222A]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleSelectOrig(origIdx)}
+                          aria-label={`Select record #${item.index + 1} (${item.title})`}
+                          className="mt-1 shrink-0 accent-[#0F4C81] dark:accent-blue-500 cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSelectRecord(item.index);
+                            if (centerView !== 'breaker') setCenterView('breaker');
+                          }}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                              #{item.index + 1}
+                              {item.year ? ` · ${item.year}` : ''}
+                              {isEdited ? ' · edited' : ''}
+                            </span>
+                            {item.warningCount > 0 && (
+                              <span
+                                title={`${item.warningCount} warning(s)`}
+                                className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400"
+                              >
+                                <AlertTriangle className="h-2.5 w-2.5" />
+                                {item.warningCount}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
+                            {item.title}
+                          </div>
+                          {(item.isbn || item.controlNumber) && (
+                            <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                              {item.isbn || item.controlNumber}
+                            </div>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRecordsByOrig([origIdx], item.title)}
+                          title={`Delete record #${item.index + 1}`}
+                          aria-label={`Delete record #${item.index + 1}`}
+                          className="mt-0.5 p-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0 transition-opacity"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
 
-              {filteredSummaries.length > visibleListCount && (
-                <button
-                  type="button"
-                  onClick={() => setVisibleListCount((c) => c + 200)}
-                  className="w-full py-2 text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:bg-[#ECECEC] dark:hover:bg-[#1E222A] cursor-pointer"
-                >
-                  Load more ({filteredSummaries.length - visibleListCount} remaining)
-                </button>
-              )}
+                  {filteredSummaries.length > visibleListCount && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleListCount((c) => c + 200)}
+                      className="w-full py-2 text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:bg-[#ECECEC] dark:hover:bg-[#1E222A] cursor-pointer"
+                    >
+                      Load more ({filteredSummaries.length - visibleListCount} remaining)
+                    </button>
+                  )}
 
-              {filteredSummaries.length === 0 && !isPreviewLoading && (
-                <p className="p-4 text-xs text-zinc-500">No matching records.</p>
+                  {filteredSummaries.length === 0 && !isPreviewLoading && (
+                    <p className="p-4 text-xs text-zinc-500">
+                      {preview?.recordCount === 0
+                        ? 'All records are deleted or filtered out.'
+                        : 'No matching records.'}
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </aside>
@@ -1349,29 +1650,58 @@ export default function MarcConverter({
               <div role="tablist" aria-label="MARC workspace views" className="flex items-center gap-0.5 h-full">
                 {(
                   [
-                    ['breaker', 'Breaker'],
-                    ['all', `All Records (${preview?.recordCount?.toLocaleString() ?? 0})`],
-                    ['table', `Table (${preview?.previewCount ?? 0})`],
-                    ['diff', `Diff${preview?.stats?.modifiedRecords ? ` (${preview.stats.modifiedRecords})` : ''}`],
-                    ['tags', `Tags (${selectedTags.size}/${preview?.tags.length ?? 0})`],
-                    ['validation', `Validation${preview?.warningsCount ? ` (${preview.warningsCount})` : ''}`],
-                    ['links', `Links${linkAudit ? ` (${linkAudit.summary.broken > 0 ? `${linkAudit.summary.broken} err` : `${linkAudit.summary.ok} ok`})` : ''}`],
-                  ] as [CenterView, string][]
-                ).map(([viewKey, label]) => (
-                  <button
-                    key={viewKey}
-                    type="button"
-                    role="tab"
-                    aria-selected={centerView === viewKey}
-                    onClick={() => handleSelectCenterView(viewKey)}
-                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-                      centerView === viewKey
-                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
-                        : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    {label}
-                  </button>
+                    [
+                      'breaker',
+                      'Breaker',
+                      'Inspect and edit one MARC record at a time — structured fields/subfields or raw .mrk text.',
+                    ],
+                    [
+                      'all',
+                      `All Records (${preview?.recordCount?.toLocaleString() ?? 0})`,
+                      'View all records in a continuous stream, search across the whole file, bulk-edit a page as raw .mrk, or export matched records.',
+                    ],
+                    [
+                      'table',
+                      `Table (${preview?.previewCount ?? 0})`,
+                      'Spreadsheet-style column preview of the first 50 records to check how CSV/Excel export will look.',
+                    ],
+                    [
+                      'diff',
+                      `Diff${(preview?.stats?.modifiedRecords || preview?.stats?.recordsDeleted) ? ` (${(preview?.stats?.modifiedRecords ?? 0) + (preview?.stats?.recordsDeleted ?? 0)})` : ''}`,
+                      'Side-by-side before/after comparison showing every change made by Batch Tools or manual edits.',
+                    ],
+                    [
+                      'tags',
+                      `Tags (${selectedTags.size}/${preview?.tags.length ?? 0})`,
+                      'See every MARC tag found in this file, its occurrence count, and uncheck tags you want to exclude from export.',
+                    ],
+                    [
+                      'validation',
+                      `Validation${preview?.warningsCount ? ` (${preview.warningsCount})` : ''}`,
+                      'MARC21 & Koha quality audit with 1-click Auto-fix buttons, ISBN/DOI enrichment, and Excel QA report export.',
+                    ],
+                    [
+                      'links',
+                      `Links${linkAudit ? ` (${linkAudit.summary.broken > 0 ? `${linkAudit.summary.broken} err` : `${linkAudit.summary.ok} ok`})` : ''}`,
+                      'Test 856$u eBook URLs live to catch broken 404 links, timeouts, or restricted publisher URLs.',
+                    ],
+                  ] as [CenterView, string, string][]
+                ).map(([viewKey, label, tip]) => (
+                  <HoverTip key={viewKey} side="bottom" className="h-full flex" text={tip}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={centerView === viewKey}
+                      onClick={() => handleSelectCenterView(viewKey)}
+                      className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                        centerView === viewKey
+                          ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                          : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  </HoverTip>
                 ))}
               </div>
 
@@ -1450,17 +1780,30 @@ export default function MarcConverter({
                   )}
                   <span className="truncate">{error || success}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setSuccess(null);
-                  }}
-                  aria-label="Dismiss notification"
-                  className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 p-0.5"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!error && success && lastDeletedBatch.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleUndoLastDelete}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-700/40 dark:border-emerald-700 bg-white dark:bg-[#141619] text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950 font-medium cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Undo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setSuccess(null);
+                      setLastDeletedBatch([]);
+                    }}
+                    aria-label="Dismiss notification"
+                    className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 p-0.5"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1482,22 +1825,70 @@ export default function MarcConverter({
 
               {preview && (
                 <>
-                  {centerView === 'breaker' && (
-                    <MarcBreakerView
-                      key={`${activeFileKey}-${activeIndex}-${activeMrk}`}
-                      recordIndex={activeIndex}
-                      mrkText={activeMrk}
-                      isManuallyEdited={Boolean(recordEdits[getOrigIndexForVisible(activeIndex)])}
-                      isActive={isActive}
-                      onSaveEdit={handleSaveRecordEdit}
-                      onRevertEdit={handleRevertRecordEdit}
-                      onDirtyChange={(dirty) => {
-                        breakerDirtyRef.current = dirty;
-                      }}
-                      onEnrichRecord={() => handleEnrichRecords([activeIndex])}
-                      isEnriching={isEnriching}
-                    />
-                  )}
+                  {centerView === 'breaker' &&
+                    (preview.recordCount === 0 ? (
+                      <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3">
+                        <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                          All records in this file have been deleted or filtered out
+                        </div>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md">
+                          {deletedSummaries.length > 0
+                            ? `${deletedSummaries.length} record(s) are in the Deleted list and can be restored individually or all at once.`
+                            : 'A Batch Tools rule (such as Delete Records) removed every record. Disable or remove the rule in Batch Tools to bring records back.'}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          {deletedSummaries.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRestoreDeleted(
+                                  deletedSummaries.map((d) => d.origIndex ?? d.index),
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Restore All Deleted ({deletedSummaries.length})
+                            </button>
+                          )}
+                          {(preview.stats?.recordsDeleted ?? 0) > deletedSummaries.length && (
+                            <button
+                              type="button"
+                              onClick={() => setRightPane('tools')}
+                              className="px-3 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-[#F5F5F5] dark:hover:bg-[#1E222A] cursor-pointer"
+                            >
+                              Open Batch Tools
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <MarcBreakerView
+                        key={`${activeFileKey}-${activeIndex}-${activeMrk}`}
+                        recordIndex={activeIndex}
+                        mrkText={activeMrk}
+                        isManuallyEdited={Boolean(
+                          recordEdits[getOrigIndexForVisible(activeIndex)] &&
+                            recordEdits[getOrigIndexForVisible(activeIndex)] !==
+                              DELETED_RECORD_SENTINEL,
+                        )}
+                        isActive={isActive}
+                        onSaveEdit={handleSaveRecordEdit}
+                        onRevertEdit={handleRevertRecordEdit}
+                        onDirtyChange={(dirty) => {
+                          breakerDirtyRef.current = dirty;
+                        }}
+                        onEnrichRecord={() => handleEnrichRecords([activeIndex])}
+                        isEnriching={isEnriching}
+                        onDeleteRecord={() =>
+                          handleDeleteRecordsByOrig(
+                            [getOrigIndexForVisible(activeIndex)],
+                            preview.summaries?.[activeIndex]?.title ||
+                              `Record #${activeIndex + 1}`,
+                          )
+                        }
+                      />
+                    ))}
 
                   {centerView === 'all' && (
                     <MarcAllRecordsView
@@ -1526,6 +1917,9 @@ export default function MarcConverter({
                       onExportMatches={handleExportMatchingSubset}
                       isExportingMatches={isConverting}
                       outputFormatLabel={effectiveOutputFormat.toUpperCase()}
+                      onDeleteRecord={(origIdx, title) =>
+                        handleDeleteRecordsByOrig([origIdx], title)
+                      }
                     />
                   )}
 
@@ -1603,28 +1997,40 @@ export default function MarcConverter({
           {/* RIGHT DOCKED PANEL: Batch Tools & Export */}
           <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col">
             <div className="h-9 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] grid grid-cols-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setRightPane('tools')}
-                className={`text-xs font-medium border-b-2 cursor-pointer transition-colors ${
-                  rightPane === 'tools'
-                    ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-[#FAFAFA] dark:bg-[#181B20]'
-                    : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
+              <HoverTip
+                side="bottom"
+                className="h-full flex"
+                text="Apply bulk rules across all records (Presets, Subfields, Quick Fixes, Delete Records, Proxy URLs, Koha 952)."
               >
-                Batch Tools{enabledOpsCount > 0 ? ` (${enabledOpsCount})` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRightPane('export')}
-                className={`text-xs font-medium border-b-2 cursor-pointer transition-colors ${
-                  rightPane === 'export'
-                    ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-[#FAFAFA] dark:bg-[#181B20]'
-                    : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                }`}
+                <button
+                  type="button"
+                  onClick={() => setRightPane('tools')}
+                  className={`w-full text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+                    rightPane === 'tools'
+                      ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-[#FAFAFA] dark:bg-[#181B20]'
+                      : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  Batch Tools{enabledOpsCount > 0 ? ` (${enabledOpsCount})` : ''}
+                </button>
+              </HoverTip>
+              <HoverTip
+                side="bottom"
+                className="h-full flex"
+                text="Choose output format (.mrc, .mrk, .csv, .xlsx, .xml), CSV encoding, Merge/ZIP mode, or split large files for Koha staging."
               >
-                Export
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPane('export')}
+                  className={`w-full text-xs font-medium border-b-2 cursor-pointer transition-colors ${
+                    rightPane === 'export'
+                      ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-[#FAFAFA] dark:bg-[#181B20]'
+                      : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  Export
+                </button>
+              </HoverTip>
             </div>
 
             <div className="flex-1 overflow-y-auto">
@@ -1653,30 +2059,48 @@ export default function MarcConverter({
                       {FORMATS.map((fmt) => {
                         const isDisabled = fmt.id === disabledOutputFormat;
                         const isSelected = fmt.id === effectiveOutputFormat && !isDisabled;
+                        const formatHelp: Record<MarcFormat, string> = {
+                          mrc: 'Standard ISO 2709 binary MARC21 file — best for direct staging & import into Koha, Alma, Symphony, or OCLC.',
+                          mrk: 'Human-readable MarcEdit mnemonic text (.mrk) — easy to review, diff, or edit in any text editor.',
+                          marcxml: 'Library of Congress MARCXML (.xml) — best for XML pipelines, OAI-PMH, and institutional repositories.',
+                          csv: 'Flat spreadsheet CSV with one column per MARC subfield — works with Excel, Google Sheets, and scripts.',
+                          xlsx: 'Formatted Microsoft Excel workbook (.xlsx) — preserves ISBNs as text (no 9.78E+12 truncation).',
+                        };
                         return (
-                          <button
+                          <HoverTip
                             key={fmt.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={isSelected}
-                            disabled={isDisabled}
-                            onClick={() => setSettings((s) => ({ ...s, outputFormat: fmt.id }))}
-                            className={`flex items-center justify-between px-2.5 py-2 rounded border text-left transition-colors ${
-                              isSelected
-                                ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200'
-                                : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200 hover:border-zinc-400'
-                            } ${isDisabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                            side="left"
+                            block
+                            heading={`${fmt.label} (${fmt.extension})`}
+                            text={
+                              isDisabled
+                                ? 'Input is already in this format with no active edits. Queue a batch rule or edit a record to re-export in the same format.'
+                                : formatHelp[fmt.id]
+                            }
                           >
-                            <div>
-                              <div className="font-semibold leading-tight">{fmt.label}</div>
-                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                                {isDisabled ? 'Unmodified input format' : fmt.description}
+                            <button
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected}
+                              disabled={isDisabled}
+                              onClick={() => setSettings((s) => ({ ...s, outputFormat: fmt.id }))}
+                              className={`w-full flex items-center justify-between px-2.5 py-2 rounded border text-left transition-colors ${
+                                isSelected
+                                  ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200'
+                                  : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200 hover:border-zinc-400'
+                              } ${isDisabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                            >
+                              <div>
+                                <div className="font-semibold leading-tight">{fmt.label}</div>
+                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                  {isDisabled ? 'Unmodified input format' : fmt.description}
+                                </div>
                               </div>
-                            </div>
-                            <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                              {fmt.extension}
-                            </span>
-                          </button>
+                              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {fmt.extension}
+                              </span>
+                            </button>
+                          </HoverTip>
                         );
                       })}
                     </div>
@@ -1684,36 +2108,72 @@ export default function MarcConverter({
 
                   {isTabularOutput && (
                     <div className="flex flex-col gap-1.5">
-                      <label
-                        htmlFor="marc-include-labels"
-                        className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                      <HoverTip
+                        side="left"
+                        block
+                        text="Adds a friendly second header row showing plain-English MARC field names (e.g. 'Title Statement', 'ISBN') underneath tags like 245$a and 020$a."
                       >
-                        <input
-                          id="marc-include-labels"
-                          type="checkbox"
-                          checked={settings.includeLabels}
-                          onChange={(e) => setSettings((s) => ({ ...s, includeLabels: e.target.checked }))}
-                          className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
-                        />
-                        <span>Include MARC field name header row in CSV/Excel</span>
-                      </label>
-                      <label
-                        htmlFor="marc-include-indicators"
-                        className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        <label
+                          htmlFor="marc-include-labels"
+                          className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        >
+                          <input
+                            id="marc-include-labels"
+                            type="checkbox"
+                            checked={settings.includeLabels}
+                            onChange={(e) => setSettings((s) => ({ ...s, includeLabels: e.target.checked }))}
+                            className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
+                          />
+                          <span>Include MARC field name header row in CSV/Excel</span>
+                        </label>
+                      </HoverTip>
+                      <HoverTip
+                        side="left"
+                        block
+                        text="Includes indicator columns (like 245$ind) and preserves empty-slot alignment so if you edit this CSV in Excel and convert it back to .mrc later, zero indicators or repeatable subfields are lost."
                       >
-                        <input
-                          id="marc-include-indicators"
-                          type="checkbox"
-                          checked={settings.includeIndicators}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, includeIndicators: e.target.checked }))
-                          }
-                          className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
-                        />
-                        <span>
-                          Preserve indicators (<code className="font-mono">245$ind</code>) for lossless CSV→MARC round-trip
-                        </span>
-                      </label>
+                        <label
+                          htmlFor="marc-include-indicators"
+                          className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        >
+                          <input
+                            id="marc-include-indicators"
+                            type="checkbox"
+                            checked={settings.includeIndicators}
+                            onChange={(e) =>
+                              setSettings((s) => ({ ...s, includeIndicators: e.target.checked }))
+                            }
+                            className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
+                          />
+                          <span>
+                            Preserve indicators (<code className="font-mono">245$ind</code>) for lossless CSV→MARC round-trip
+                          </span>
+                        </label>
+                      </HoverTip>
+                      <HoverTip
+                        side="left"
+                        block
+                        heading="Repeated Columns per Item / Occurrence"
+                        text="Exports each copy or repeated MARC field into its own repeated column block (e.g. 952$a..$z for Item #1, then 952$a..$z for Item #2) instead of joining values with ' | ' in one column. Re-imports cleanly back into separate MARC fields."
+                      >
+                        <label
+                          htmlFor="marc-repeat-columns"
+                          className="flex items-start gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        >
+                          <input
+                            id="marc-repeat-columns"
+                            type="checkbox"
+                            checked={settings.repeatColumns}
+                            onChange={(e) =>
+                              setSettings((s) => ({ ...s, repeatColumns: e.target.checked }))
+                            }
+                            className="mt-0.5 accent-[#0F4C81] dark:accent-blue-500"
+                          />
+                          <span>
+                            Split repeated fields into separate columns (<code className="font-mono">952 #1, #2…</code>)
+                          </span>
+                        </label>
+                      </HoverTip>
                     </div>
                   )}
 
@@ -1746,28 +2206,40 @@ export default function MarcConverter({
                         Multi-File Output Mode
                       </span>
                       <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
-                        <button
-                          type="button"
-                          onClick={() => setBatchMode('individual')}
-                          className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
-                            batchMode === 'individual'
-                              ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
-                              : 'text-zinc-500'
-                          }`}
+                        <HoverTip
+                          side="left"
+                          block
+                          text="Converts each uploaded file separately with your rules & edits and packages all outputs into a single .zip download."
                         >
-                          Separate (.zip)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBatchMode('join')}
-                          className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
-                            batchMode === 'join'
-                              ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
-                              : 'text-zinc-500'
-                          }`}
+                          <button
+                            type="button"
+                            onClick={() => setBatchMode('individual')}
+                            className={`w-full py-1 rounded text-[11px] font-medium cursor-pointer ${
+                              batchMode === 'individual'
+                                ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
+                                : 'text-zinc-500'
+                            }`}
+                          >
+                            Separate (.zip)
+                          </button>
+                        </HoverTip>
+                        <HoverTip
+                          side="left"
+                          block
+                          text="Joins all uploaded files in queue order into ONE combined MARC/CSV file (with optional cross-file deduplication)."
                         >
-                          Merge into 1 File
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setBatchMode('join')}
+                            className={`w-full py-1 rounded text-[11px] font-medium cursor-pointer ${
+                              batchMode === 'join'
+                                ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
+                                : 'text-zinc-500'
+                            }`}
+                          >
+                            Merge into 1 File
+                          </button>
+                        </HoverTip>
                       </div>
                       {batchMode === 'join' && (
                         <div>
@@ -1799,6 +2271,11 @@ export default function MarcConverter({
                       {totalManualEditsCount > 0 && (
                         <div>· {totalManualEditsCount} manually edited record(s)</div>
                       )}
+                      {totalDeletedRecordsCount > 0 && (
+                        <div className="text-rose-700 dark:text-rose-400">
+                          · {totalDeletedRecordsCount} manually deleted record(s)
+                        </div>
+                      )}
                       {files.length === 1 && preview && selectedTags.size < preview.tags.length && (
                         <div>· Tag filter active ({selectedTags.size}/{preview.tags.length} tags)</div>
                       )}
@@ -1808,7 +2285,13 @@ export default function MarcConverter({
                   <button
                     type="button"
                     onClick={handleConvert}
-                    disabled={isConverting || isSplitting || (files.length === 1 && preview !== null && selectedTags.size === 0)}
+                    disabled={
+                      isConverting ||
+                      isSplitting ||
+                      (files.length === 1 &&
+                        preview !== null &&
+                        (selectedTags.size === 0 || preview.recordCount === 0))
+                    }
                     className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
                   >
                     {isConverting ? (
@@ -1869,30 +2352,37 @@ export default function MarcConverter({
                           ))}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleSplitDownload}
-                        disabled={isSplitting || isConverting || selectedTags.size === 0}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-45 font-medium text-xs cursor-pointer"
+                      <HoverTip
+                        side="left"
+                        block
+                        heading="Split File for Koha Staging"
+                        text="Breaks a large catalog file into smaller numbered parts (e.g. 1,000 records per file inside a .zip) so Koha's web uploader never times out."
                       >
-                        {isSplitting ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            <span>Splitting…</span>
-                          </>
-                        ) : (
-                          <>
-                            <Scissors className="h-3.5 w-3.5" />
-                            <span>
-                              Split into{' '}
-                              {Math.ceil(
-                                preview.recordCount / Math.max(1, parseInt(splitChunkSize, 10) || 1000),
-                              )}{' '}
-                              {effectiveOutputFormat.toUpperCase()} Files (.zip)
-                            </span>
-                          </>
-                        )}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={handleSplitDownload}
+                          disabled={isSplitting || isConverting || selectedTags.size === 0}
+                          className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-45 font-medium text-xs cursor-pointer"
+                        >
+                          {isSplitting ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>Splitting…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Scissors className="h-3.5 w-3.5" />
+                              <span>
+                                Split into{' '}
+                                {Math.ceil(
+                                  preview.recordCount / Math.max(1, parseInt(splitChunkSize, 10) || 1000),
+                                )}{' '}
+                                {effectiveOutputFormat.toUpperCase()} Files (.zip)
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </HoverTip>
                     </div>
                   )}
 
@@ -1930,7 +2420,12 @@ export default function MarcConverter({
                 <button
                   type="button"
                   onClick={handleConvert}
-                  disabled={isConverting || (files.length === 1 && preview !== null && selectedTags.size === 0)}
+                  disabled={
+                    isConverting ||
+                    (files.length === 1 &&
+                      preview !== null &&
+                      (selectedTags.size === 0 || preview.recordCount === 0))
+                  }
                   className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
                 >
                   {isConverting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
@@ -1979,6 +2474,15 @@ export default function MarcConverter({
               className="text-zinc-600 dark:text-zinc-300 hover:text-[#0F4C81] dark:hover:text-blue-400 cursor-pointer"
             >
               CSV: {getCsvEncodingMeta(settings.csvEncoding).shortLabel}
+            </button>
+          )}
+          {deletedSummaries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setNavFilter('deleted')}
+              className="text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
+            >
+              {deletedSummaries.length} deleted
             </button>
           )}
           {preview && preview.warningsCount > 0 && (

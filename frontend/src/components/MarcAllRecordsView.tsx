@@ -10,11 +10,13 @@ import {
   Pencil,
   Save,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { AllRecordItem } from '../types';
 import { copyToClipboard } from '../utils';
 import { renderMarcLine } from '../utils/marcHighlight';
+import HoverTip from './HoverTip';
 
 interface MarcAllRecordsViewProps {
   items: AllRecordItem[];
@@ -36,6 +38,7 @@ interface MarcAllRecordsViewProps {
   onExportMatches?: (query: string) => void;
   isExportingMatches?: boolean;
   outputFormatLabel?: string;
+  onDeleteRecord?: (origIndex: number, title: string) => void;
 }
 
 function splitEditedBlocks(rawText: string): string[] {
@@ -77,6 +80,7 @@ export default function MarcAllRecordsView({
   onExportMatches,
   isExportingMatches = false,
   outputFormatLabel = 'MRC',
+  onDeleteRecord,
 }: MarcAllRecordsViewProps) {
   const [searchInput, setSearchInput] = useState(globalQuery);
   const [jumpValue, setJumpValue] = useState('');
@@ -285,43 +289,59 @@ export default function MarcAllRecordsView({
           {!bulkEditMode ? (
             <>
               {globalQuery.trim() && matchedRecords > 0 && onExportMatches && (
-                <button
-                  type="button"
-                  disabled={isExportingMatches || isLoading}
-                  onClick={() => onExportMatches(globalQuery.trim())}
-                  title={`Export all ${matchedRecords.toLocaleString()} matching records as ${outputFormatLabel}`}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-40 cursor-pointer"
+                <HoverTip
+                  side="bottom"
+                  heading="Export Matched Subset"
+                  text={`Download a new ${outputFormatLabel} file containing ONLY the ${matchedRecords.toLocaleString()} records that match "${globalQuery.trim()}".`}
                 >
-                  {isExportingMatches ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Download className="h-3 w-3" />
-                  )}
-                  <span>
-                    Export {matchedRecords.toLocaleString()} Matches ({outputFormatLabel})
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={isExportingMatches || isLoading}
+                    onClick={() => onExportMatches(globalQuery.trim())}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    {isExportingMatches ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    <span>
+                      Export {matchedRecords.toLocaleString()} Matches ({outputFormatLabel})
+                    </span>
+                  </button>
+                </HoverTip>
               )}
 
-              <button
-                type="button"
-                disabled={items.length === 0 || isLoading}
-                onClick={handleEnterBulkEdit}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] disabled:opacity-40 cursor-pointer"
+              <HoverTip
+                side="bottom"
+                heading="Edit Page as Raw .mrk"
+                text="Opens all records currently shown on this page inside one continuous plain-text editor (just like MarcEdit's MarcEditor) so you can edit multiple records at once and click Apply Page."
               >
-                <Pencil className="h-3 w-3" />
-                <span>Edit Page (.mrk)</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={items.length === 0 || isLoading}
+                  onClick={handleEnterBulkEdit}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-[#0F4C81] dark:bg-blue-600 text-white hover:bg-[#0B3B66] disabled:opacity-40 cursor-pointer"
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit Page (.mrk)</span>
+                </button>
+              </HoverTip>
 
-              <button
-                type="button"
-                disabled={items.length === 0}
-                onClick={handleCopyAllShown}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] disabled:opacity-40 cursor-pointer"
+              <HoverTip
+                side="bottom"
+                text={`Copy all ${items.length} records displayed on this page as plain .mrk text.`}
               >
-                {copiedAll ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                <span>{copiedAll ? 'Copied' : `Copy ${items.length}`}</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={items.length === 0}
+                  onClick={handleCopyAllShown}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] disabled:opacity-40 cursor-pointer"
+                >
+                  {copiedAll ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedAll ? 'Copied' : `Copy ${items.length}`}</span>
+                </button>
+              </HoverTip>
             </>
           ) : (
             <>
@@ -449,6 +469,18 @@ export default function MarcAllRecordsView({
                         <Pencil className="h-2.5 w-2.5" />
                         <span>Edit</span>
                       </button>
+                      {onDeleteRecord && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRecord(editKey, item.title)}
+                          title={`Delete record #${item.index + 1}`}
+                          aria-label={`Delete record #${item.index + 1}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[10px] font-medium text-zinc-600 dark:text-zinc-300 hover:border-rose-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                          <span>Delete</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import MarcBreakerView from '../components/MarcBreakerView';
 import MarcAllRecordsView from '../components/MarcAllRecordsView';
 import CsvEncodingPicker from '../components/CsvEncodingPicker';
+import MarcDeleteRecordsSection from '../components/marc/MarcDeleteRecordsSection';
+import MarcPresetsSection from '../components/marc/MarcPresetsSection';
 
 describe('MARC21 Workbench Core UI Components', () => {
   it('MarcBreakerView displays occurrence badges (#1/#2), MARC tag tooltip, and converts duplicate 100 -> 700', () => {
@@ -111,5 +113,90 @@ describe('MARC21 Workbench Core UI Components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Which to choose\?/i }));
     fireEvent.click(screen.getByRole('button', { name: /UTF-8 with BOM/i }));
     expect(onChange).toHaveBeenCalledWith('utf8-bom');
+  });
+
+  it('MarcBreakerView and MarcAllRecordsView expose 1-click Delete Record callbacks', () => {
+    const onDeleteBreaker = vi.fn();
+    const onDeleteAll = vi.fn();
+
+    render(
+      <MarcBreakerView
+        recordIndex={0}
+        mrkText={'=LDR  00100nam a2200049 i 4500\n=245  00$aSample Book'}
+        isManuallyEdited={false}
+        onSaveEdit={vi.fn()}
+        onRevertEdit={vi.fn()}
+        onDeleteRecord={onDeleteBreaker}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete Record/i }));
+    expect(onDeleteBreaker).toHaveBeenCalledTimes(1);
+
+    render(
+      <MarcAllRecordsView
+        items={[
+          {
+            index: 0,
+            origIndex: 7,
+            title: 'Sample Book',
+            mrk: '=LDR  00100nam a2200049 i 4500\n=245  00$aSample Book',
+          },
+        ]}
+        totalRecords={1}
+        matchedRecords={1}
+        offset={0}
+        limit={100}
+        globalQuery=""
+        isLoading={false}
+        editedIndices={{}}
+        onSearchChange={vi.fn()}
+        onPageChange={vi.fn()}
+        onEditRecord={vi.fn()}
+        onSavePageEdits={vi.fn()}
+        onDeleteRecord={onDeleteAll}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete record #1/i }));
+    expect(onDeleteAll).toHaveBeenCalledWith(7, 'Sample Book');
+  });
+
+  it('MarcDeleteRecordsSection queues a conditional deleteRecords batch operation', () => {
+    const onAddOperation = vi.fn();
+    render(
+      <MarcDeleteRecordsSection isOpen={true} onToggle={vi.fn()} onAddOperation={onAddOperation} />,
+    );
+
+    // Default condition is missingTag with tag 856 -> click Queue Delete Records Rule
+    fireEvent.click(screen.getByRole('button', { name: /Queue Delete Records Rule/i }));
+    expect(onAddOperation).toHaveBeenCalledTimes(1);
+    expect(onAddOperation.mock.calls[0][0]).toMatchObject({
+      type: 'deleteRecords',
+      condition: 'missingTag',
+      tag: '856',
+      enabled: true,
+    });
+  });
+
+  it('MarcPresetsSection reveals full plain-English HoverTip steps on mouse hover', async () => {
+    render(
+      <MarcPresetsSection
+        isOpen={true}
+        onToggle={vi.fn()}
+        operations={[]}
+        onApplyPreset={vi.fn()}
+      />,
+    );
+
+    const presetTitle = screen.getByText('eBook Full Cleanup & RDA');
+    fireEvent.mouseEnter(presetTitle);
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent(/Normalize Leader to 24 chars/i);
+    expect(tooltip).toHaveTextContent(/Convert 10-digit ISBNs/i);
+
+    fireEvent.mouseLeave(presetTitle);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 });

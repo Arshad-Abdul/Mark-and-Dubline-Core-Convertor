@@ -44,6 +44,9 @@ function appendOptions(form: FormData, options?: ConvertOptions) {
   if (options.includeIndicators) {
     form.append('includeIndicators', 'true');
   }
+  if (options.repeatColumns) {
+    form.append('repeatColumns', 'true');
+  }
   if (options.filterQuery && options.filterQuery.trim()) {
     form.append('filterQuery', options.filterQuery.trim());
   }

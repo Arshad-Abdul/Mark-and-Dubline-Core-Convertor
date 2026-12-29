@@ -108,6 +108,11 @@ export async function convert(buffer, inputFormat, outputFormat, options = {}) {
     const applied = applyMarcOperations(records, options.operations || [], options.recordEdits || {});
     records = applied.records;
   }
+  if (records.length === 0) {
+    const err = new Error('No records remain to export (all records were deleted or filtered out). Restore at least one record before exporting.');
+    err.status = 400;
+    throw err;
+  }
   if (options.filterQuery && String(options.filterQuery).trim()) {
     const q = String(options.filterQuery).trim().toLowerCase();
     records = records.filter((rec, idx) => {

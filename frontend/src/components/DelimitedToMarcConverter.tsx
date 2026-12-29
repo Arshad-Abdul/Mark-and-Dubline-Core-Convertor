@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
@@ -28,6 +28,7 @@ import {
   parseContentDispositionFilename,
 } from '../utils';
 import MarcSyntaxBlock from './MarcSyntaxBlock';
+import HoverTip from './HoverTip';
 
 interface DelimitedToMarcProps {
   onRecordHistory: (entry: HistoryEntry) => void;
@@ -278,6 +279,43 @@ export default function DelimitedToMarcConverter({
 
   const mappedCount = mappings.filter((m) => m.enabled && /^[0-9A-Za-z]{3}$/.test(m.tag.trim())).length;
 
+  // Mirror backend left-to-right occurrence grouping so repeated item blocks (e.g. 952 #1, #2, #3)
+  // show live occurrence badges right inside the mapping table.
+  const { rowGroupNumber, tagGroupCounts } = useMemo(() => {
+    const groupsByTag = new Map<string, Array<Set<string>>>();
+    const rowGroup = new Map<number, number>();
+    const counts = new Map<string, number>();
+
+    mappings.forEach((m, idx) => {
+      const tag = m.tag.trim();
+      if (!m.enabled || !/^[0-9A-Za-z]{3}$/.test(tag) || CONTROL_TAGS.has(tag) || m.splitDelimiter) {
+        return;
+      }
+      const subCode = (m.subfield || 'a').trim().replace(/^\$/, '')[0] || 'a';
+      if (!groupsByTag.has(tag)) groupsByTag.set(tag, []);
+      const groups = groupsByTag.get(tag)!;
+
+      const explicitMatch = m.sourceColumn.trim().match(/^[0-9A-Za-z]{3}#(\d+)/);
+      let groupIdx: number;
+      if (explicitMatch) {
+        groupIdx = Math.max(0, parseInt(explicitMatch[1], 10) - 1);
+        while (groups.length <= groupIdx) groups.push(new Set());
+      } else {
+        const last = groups[groups.length - 1];
+        if (!last || last.has(subCode)) {
+          groups.push(new Set());
+        }
+        groupIdx = groups.length - 1;
+      }
+
+      groups[groupIdx].add(subCode);
+      rowGroup.set(idx, groupIdx + 1);
+      counts.set(tag, groups.length);
+    });
+
+    return { rowGroupNumber: rowGroup, tagGroupCounts: counts };
+  }, [mappings]);
+
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     dragDepthRef.current += 1;
@@ -425,32 +463,44 @@ export default function DelimitedToMarcConverter({
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
             <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
               <div role="tablist" aria-label="Field mapper views" className="flex items-center gap-0.5 h-full">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === 'map'}
-                  onClick={() => setActiveView('map')}
-                  className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
-                    activeView === 'map'
-                      ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
-                      : 'border-transparent text-zinc-600 dark:text-zinc-400'
-                  }`}
+                <HoverTip
+                  side="bottom"
+                  className="h-full flex"
+                  text="Assign each spreadsheet column to its MARC21 tag, indicators, subfield ($a/$b/$u), and multi-value split character."
                 >
-                  Column → MARC Map ({mappedCount}/{mappings.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeView === 'preview'}
-                  onClick={() => setActiveView('preview')}
-                  className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
-                    activeView === 'preview'
-                      ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
-                      : 'border-transparent text-zinc-600 dark:text-zinc-400'
-                  }`}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeView === 'map'}
+                    onClick={() => setActiveView('map')}
+                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                      activeView === 'map'
+                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                        : 'border-transparent text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Column → MARC Map ({mappedCount}/{mappings.length})
+                  </button>
+                </HoverTip>
+                <HoverTip
+                  side="bottom"
+                  className="h-full flex"
+                  text="Inspect the generated MARC21 .mrk output for the first 5 rows before downloading the full file."
                 >
-                  Live .mrk Preview (First 5)
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeView === 'preview'}
+                    onClick={() => setActiveView('preview')}
+                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                      activeView === 'preview'
+                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                        : 'border-transparent text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Live .mrk Preview (First 5)
+                  </button>
+                </HoverTip>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
@@ -484,18 +534,45 @@ export default function DelimitedToMarcConverter({
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
                       <tr>
-                        <th className="py-1.5 px-3 w-10">Use</th>
+                        <th className="py-1.5 px-3 w-10">
+                          <HoverTip side="bottom" text="Uncheck a column to skip it during MARC conversion.">
+                            <span className="cursor-help">Use</span>
+                          </HoverTip>
+                        </th>
                         <th className="py-1.5 px-3">Source Spreadsheet Column</th>
-                        <th className="py-1.5 px-2 font-mono w-20">Tag</th>
-                        <th className="py-1.5 px-2 font-mono w-14">Ind1</th>
-                        <th className="py-1.5 px-2 font-mono w-14">Ind2</th>
-                        <th className="py-1.5 px-2 font-mono w-16">Sub $</th>
-                        <th className="py-1.5 px-2 font-mono w-24">Split by</th>
+                        <th className="py-1.5 px-2 font-mono w-20">
+                          <HoverTip side="bottom" text="3-digit MARC21 tag (e.g. 245 Title, 100 Author, 020 ISBN, 264 Publisher, 650 Subject, 856 URL, 952 Koha item).">
+                            <span className="cursor-help">Tag</span>
+                          </HoverTip>
+                        </th>
+                        <th className="py-1.5 px-2 font-mono w-14">
+                          <HoverTip side="bottom" text="First MARC indicator (use \\ for blank). Controls filing/display rules on variable fields.">
+                            <span className="cursor-help">Ind1</span>
+                          </HoverTip>
+                        </th>
+                        <th className="py-1.5 px-2 font-mono w-14">
+                          <HoverTip side="bottom" text="Second MARC indicator (use \\ for blank). For 245, non-filing count can be auto-calculated on the right.">
+                            <span className="cursor-help">Ind2</span>
+                          </HoverTip>
+                        </th>
+                        <th className="py-1.5 px-2 font-mono w-16">
+                          <HoverTip side="bottom" text="Single subfield letter without $ (e.g. a for 245$a Title, b for 264$b Publisher, u for 856$u URL).">
+                            <span className="cursor-help">Sub $</span>
+                          </HoverTip>
+                        </th>
+                        <th className="py-1.5 px-2 font-mono w-24">
+                          <HoverTip side="bottom" text="Character that separates multiple values inside one cell (e.g. ';' splits 'Physics; Math' into two 650$a subject fields). Leave blank for single value.">
+                            <span className="cursor-help">Split by</span>
+                          </HoverTip>
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
                       {mappings.map((m, idx) => {
                         const isControl = CONTROL_TAGS.has(m.tag.trim());
+                        const cleanTag = m.tag.trim();
+                        const grpNum = rowGroupNumber.get(idx);
+                        const hasMultipleGroups = (tagGroupCounts.get(cleanTag) || 0) > 1 && grpNum !== undefined;
                         return (
                           <tr
                             key={m.sourceColumn}
@@ -520,15 +597,27 @@ export default function DelimitedToMarcConverter({
                                 </div>
                               )}
                             </td>
-                            <td className="py-1.5 px-2">
-                              <input
-                                type="text"
-                                maxLength={3}
-                                value={m.tag}
-                                onChange={(e) => updateMapping(idx, { tag: e.target.value })}
-                                placeholder="245"
-                                className={`w-14 ${cellInputCls}`}
-                              />
+                            <td className="py-1.5 px-2 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  maxLength={3}
+                                  value={m.tag}
+                                  onChange={(e) => updateMapping(idx, { tag: e.target.value })}
+                                  placeholder="245"
+                                  className={`w-14 ${cellInputCls}`}
+                                />
+                                {hasMultipleGroups && (
+                                  <HoverTip
+                                    side="top"
+                                    text={`Repeated item / field occurrence #${grpNum} for =${cleanTag}. Columns marked #${grpNum} are grouped into their own separate =${cleanTag} field.`}
+                                  >
+                                    <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[10px] font-semibold cursor-help">
+                                      #{grpNum}
+                                    </span>
+                                  </HoverTip>
+                                )}
+                              </div>
                             </td>
                             <td className="py-1.5 px-2">
                               <input
@@ -638,23 +727,24 @@ export default function DelimitedToMarcConverter({
                 <div className="grid grid-cols-3 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
                   {(
                     [
-                      ['mrc', '.mrc'],
-                      ['mrk', '.mrk'],
-                      ['marcxml', '.xml'],
-                    ] as [TargetMarcFormat, string][]
-                  ).map(([fmt, label]) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      onClick={() => setOutputFormat(fmt)}
-                      className={`py-1 rounded font-mono text-xs cursor-pointer ${
-                        outputFormat === fmt
-                          ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                          : 'text-zinc-600 dark:text-zinc-400'
-                      }`}
-                    >
-                      {label}
-                    </button>
+                      ['mrc', '.mrc', 'Binary ISO 2709 MARC21 — upload this directly into Koha, Alma, or Symphony staging.'],
+                      ['mrk', '.mrk', 'Plain-text MarcEdit mnemonic format — easy to read or inspect in MARC21 Workbench.'],
+                      ['marcxml', '.xml', 'Library of Congress MARCXML — best for XML tools and institutional repositories.'],
+                    ] as [TargetMarcFormat, string, string][]
+                  ).map(([fmt, label, tip]) => (
+                    <HoverTip key={fmt} side="left" block heading={`MARC ${label}`} text={tip}>
+                      <button
+                        type="button"
+                        onClick={() => setOutputFormat(fmt)}
+                        className={`w-full py-1 rounded font-mono text-xs cursor-pointer ${
+                          outputFormat === fmt
+                            ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                            : 'text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    </HoverTip>
                   ))}
                 </div>
               </div>
@@ -663,37 +753,68 @@ export default function DelimitedToMarcConverter({
                 <span className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500">
                   Auto-Generate MARC Essentials
                 </span>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={generateLeader} onChange={(e) => setGenerateLeader(e.target.checked)} className="accent-[#0F4C81]" />
-                  <span>Valid 24-char UTF-8 Leader (=LDR)</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={generate008} onChange={(e) => setGenerate008(e.target.checked)} className="accent-[#0F4C81]" />
-                  <span>40-char 008 fixed field</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={generateRda} onChange={(e) => setGenerateRda(e.target.checked)} className="accent-[#0F4C81]" />
-                  <span>RDA 336 / 337 / 338 fields</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={fix245Indicators} onChange={(e) => setFix245Indicators(e.target.checked)} className="accent-[#0F4C81]" />
-                  <span>Auto-set 245 non-filing indicator</span>
-                </label>
+                <HoverTip
+                  side="left"
+                  block
+                  text="Automatically builds the mandatory 24-character =LDR header with UTF-8 flag so Koha & MarcEdit read accents and records cleanly."
+                >
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={generateLeader} onChange={(e) => setGenerateLeader(e.target.checked)} className="accent-[#0F4C81]" />
+                    <span>Valid 24-char UTF-8 Leader (=LDR)</span>
+                  </label>
+                </HoverTip>
+                <HoverTip
+                  side="left"
+                  block
+                  text="Automatically generates the 40-character =008 fixed field using each book's publication year and online/print status (needed for Koha search filters)."
+                >
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={generate008} onChange={(e) => setGenerate008(e.target.checked)} className="accent-[#0F4C81]" />
+                    <span>40-char 008 fixed field</span>
+                  </label>
+                </HoverTip>
+                <HoverTip
+                  side="left"
+                  block
+                  text="Adds modern RDA 336 (text), 337 (computer/unmediated), and 338 (online resource/volume) tags automatically based on whether a URL (856$u) is mapped."
+                >
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={generateRda} onChange={(e) => setGenerateRda(e.target.checked)} className="accent-[#0F4C81]" />
+                    <span>RDA 336 / 337 / 338 fields</span>
+                  </label>
+                </HoverTip>
+                <HoverTip
+                  side="left"
+                  block
+                  text="Automatically sets the 245 second indicator (e.g. 4 for 'The ', 3 for 'An ', 2 for 'A ') so titles sort alphabetically without leading articles."
+                >
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={fix245Indicators} onChange={(e) => setFix245Indicators(e.target.checked)} className="accent-[#0F4C81]" />
+                    <span>Auto-set 245 non-filing indicator</span>
+                  </label>
+                </HoverTip>
               </div>
 
-              <div>
-                <label htmlFor="delim-942c" className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
-                  Koha 942$c Item Type (optional)
-                </label>
-                <input
-                  id="delim-942c"
-                  type="text"
-                  value={kohaItemType942c}
-                  onChange={(e) => setKohaItemType942c(e.target.value)}
-                  placeholder="BK, EBK, etc. (blank to skip)"
-                  className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
-                />
-              </div>
+              <HoverTip
+                side="left"
+                block
+                heading="Koha 942$c Item Type"
+                text="Writes the biblio-level item type code (e.g. BK for Books, EBK for eBooks) into tag 942$c so Koha displays the right material icon and circulation rules. Leave blank to omit 942."
+              >
+                <div className="w-full">
+                  <label htmlFor="delim-942c" className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
+                    Koha 942$c Item Type (optional)
+                  </label>
+                  <input
+                    id="delim-942c"
+                    type="text"
+                    value={kohaItemType942c}
+                    onChange={(e) => setKohaItemType942c(e.target.value)}
+                    placeholder="BK, EBK, etc. (blank to skip)"
+                    className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                  />
+                </div>
+              </HoverTip>
 
               <button
                 type="button"

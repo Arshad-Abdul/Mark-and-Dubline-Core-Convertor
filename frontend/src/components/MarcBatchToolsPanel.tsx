@@ -18,6 +18,8 @@ import type {
 import { generateId } from '../utils';
 import MarcPresetsSection from './marc/MarcPresetsSection';
 import MarcQuickFixesSection from './marc/MarcQuickFixesSection';
+import MarcDeleteRecordsSection from './marc/MarcDeleteRecordsSection';
+import HoverTip from './HoverTip';
 
 interface MarcBatchToolsPanelProps {
   operations: MarcOperation[];
@@ -34,7 +36,15 @@ interface MarcBatchToolsPanelProps {
   onJumpToDiff: () => void;
 }
 
-type ToolSection = 'presets' | 'quick' | 'subfields' | 'addDelete' | 'proxy' | 'swap' | 'koha';
+type ToolSection =
+  | 'presets'
+  | 'quick'
+  | 'subfields'
+  | 'addDelete'
+  | 'deleteRecords'
+  | 'proxy'
+  | 'swap'
+  | 'koha';
 type SubfieldOpMode = 'add' | 'modify' | 'delete' | 'indicators';
 
 const INPUT_CLS =
@@ -89,40 +99,47 @@ function OccurrenceSelector({
   onNumberChange: (val: string) => void;
 }) {
   return (
-    <div className="flex items-end gap-1.5">
-      <div className="flex-1">
-        <label htmlFor={`${idPrefix}-occ`} className="block text-[10px] text-zinc-500 mb-0.5">
-          Which occurrence?
-        </label>
-        <select
-          id={`${idPrefix}-occ`}
-          value={occurrence}
-          onChange={(e) => onOccurrenceChange(e.target.value as FieldOccurrenceMode)}
-          className={INPUT_CLS}
-        >
-          <option value="all">All occurrences</option>
-          <option value="first">1st only (#1)</option>
-          <option value="afterFirst">2nd+ (after 1st)</option>
-          <option value="last">Last only</option>
-          <option value="nth">Specific #N</option>
-        </select>
-      </div>
-      {occurrence === 'nth' && (
-        <div className="w-16 shrink-0">
-          <label htmlFor={`${idPrefix}-occ-n`} className="block text-[10px] text-zinc-500 mb-0.5">
-            #N
+    <HoverTip
+      side="left"
+      block
+      heading="Target Specific Occurrence"
+      text="When a record repeats the same tag (like multiple 700 authors, 650 subjects, or 856 links), choose whether this rule edits every copy, only #1, only #2+, only the last one, or a specific #N."
+    >
+      <div className="w-full flex items-end gap-1.5">
+        <div className="flex-1">
+          <label htmlFor={`${idPrefix}-occ`} className="block text-[10px] text-zinc-500 mb-0.5">
+            Which occurrence?
           </label>
-          <input
-            id={`${idPrefix}-occ-n`}
-            type="number"
-            min={1}
-            value={occurrenceNumber}
-            onChange={(e) => onNumberChange(e.target.value)}
+          <select
+            id={`${idPrefix}-occ`}
+            value={occurrence}
+            onChange={(e) => onOccurrenceChange(e.target.value as FieldOccurrenceMode)}
             className={INPUT_CLS}
-          />
+          >
+            <option value="all">All occurrences</option>
+            <option value="first">1st only (#1)</option>
+            <option value="afterFirst">2nd+ (after 1st)</option>
+            <option value="last">Last only</option>
+            <option value="nth">Specific #N</option>
+          </select>
         </div>
-      )}
-    </div>
+        {occurrence === 'nth' && (
+          <div className="w-16 shrink-0">
+            <label htmlFor={`${idPrefix}-occ-n`} className="block text-[10px] text-zinc-500 mb-0.5">
+              #N
+            </label>
+            <input
+              id={`${idPrefix}-occ-n`}
+              type="number"
+              min={1}
+              value={occurrenceNumber}
+              onChange={(e) => onNumberChange(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+        )}
+      </div>
+    </HoverTip>
   );
 }
 
@@ -326,19 +343,21 @@ export default function MarcBatchToolsPanel({
       });
     } else if (sfMode === 'indicators') {
       if (!/^[0-9A-Za-z]{3}$/.test(rawTag)) return;
-      const i1 = editInd1.trim();
-      const i2 = editInd2.trim();
-      if (!i1 && !i2) return;
+      const i1 = editInd1;
+      const i2 = editInd2;
+      if (i1 === '' && i2 === '') return;
 
+      const disp1 = i1 === '' ? '·' : i1 === ' ' ? '\\' : i1[0];
+      const disp2 = i2 === '' ? '·' : i2 === ' ' ? '\\' : i2[0];
       onAddOperation({
         id: generateId(),
         enabled: true,
         type: 'editIndicators',
         tag: rawTag,
-        ind1: i1 ? i1[0] : undefined,
-        ind2: i2 ? i2[0] : undefined,
+        ind1: i1 !== '' ? i1[0] : undefined,
+        ind2: i2 !== '' ? i2[0] : undefined,
         ...filters,
-        label: `Set Ind =${rawTag} → ${i1 || '·'}/${i2 || '·'}${suffix}`,
+        label: `Set Ind =${rawTag} → ${disp1}/${disp2}${suffix}`,
       });
     }
   };
@@ -355,8 +374,8 @@ export default function MarcBatchToolsPanel({
           filters.occurrenceNumber = Math.max(1, parseInt(deleteOccNum, 10) || 1);
         }
       }
-      if (deleteInd1Filter.trim()) filters.ind1Filter = deleteInd1Filter.trim()[0];
-      if (deleteInd2Filter.trim()) filters.ind2Filter = deleteInd2Filter.trim()[0];
+      if (deleteInd1Filter !== '') filters.ind1Filter = deleteInd1Filter[0];
+      if (deleteInd2Filter !== '') filters.ind2Filter = deleteInd2Filter[0];
       const suffix = formatTargetSuffix(filters);
 
       onAddOperation({
@@ -373,7 +392,7 @@ export default function MarcBatchToolsPanel({
       });
     } else {
       const content = fieldContent.trim();
-      if (!content) return;
+      if (!content || /^\$[0-9A-Za-z]$/.test(content)) return;
       onAddOperation({
         id: generateId(),
         enabled: true,
@@ -428,7 +447,15 @@ export default function MarcBatchToolsPanel({
   };
 
   const handleAddKohaOp = () => {
-    if (!kohaHome.trim() && !kohaType.trim() && !kohaLoc.trim()) return;
+    if (
+      !kohaHome.trim() &&
+      !kohaHold.trim() &&
+      !kohaType.trim() &&
+      !kohaLoc.trim() &&
+      !kohaBarcodePrefix.trim()
+    ) {
+      return;
+    }
     onAddOperation({
       id: generateId(),
       enabled: true,
@@ -441,7 +468,7 @@ export default function MarcBatchToolsPanel({
       barcodePrefix: kohaBarcodePrefix.trim() || undefined,
       barcodeStart: parseInt(kohaBarcodeStart, 10) || 1,
       onlyIfMissing: kohaOnlyMissing,
-      label: `Add Koha 952 (${[kohaHome.trim(), kohaType.trim()].filter(Boolean).join(' / ')})`,
+      label: `Add Koha 952 (${[kohaHome.trim() || kohaHold.trim(), kohaType.trim() || kohaBarcodePrefix.trim()].filter(Boolean).join(' / ') || 'Holdings'})`,
     });
   };
 
@@ -449,7 +476,23 @@ export default function MarcBatchToolsPanel({
     (sfMode === 'add' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
     (sfMode === 'modify' && modAction === 'replace' && !modFind) ||
     (sfMode === 'delete' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
-    (sfMode === 'indicators' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || (!editInd1.trim() && !editInd2.trim())));
+    (sfMode === 'indicators' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || (editInd1 === '' && editInd2 === '')));
+
+  const isFieldOpDisabled =
+    !/^[0-9A-Za-z]{3}$/.test(fieldTag.trim()) ||
+    (fieldAction === 'add' && (!fieldContent.trim() || /^\$[0-9A-Za-z]$/.test(fieldContent.trim())));
+
+  const isProxyDisabled = !proxyPrefix.trim() && !proxyNote.trim();
+
+  const isSwapDisabled =
+    !/^[0-9A-Za-z]{3}$/.test(swapSourceTag.trim()) || !/^[0-9A-Za-z]{3}$/.test(swapTargetTag.trim());
+
+  const isKohaDisabled =
+    !kohaHome.trim() &&
+    !kohaHold.trim() &&
+    !kohaType.trim() &&
+    !kohaLoc.trim() &&
+    !kohaBarcodePrefix.trim();
 
   return (
     <div className="flex flex-col text-xs divide-y divide-[#E5E5E5] dark:divide-[#262B33]">
@@ -461,45 +504,51 @@ export default function MarcBatchToolsPanel({
           </span>
           <div className="flex items-center gap-1.5">
             {onUndo && (
-              <button
-                type="button"
-                disabled={!canUndo}
-                onClick={onUndo}
-                title="Undo last batch rule change"
-                aria-label="Undo"
-                className="p-0.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer disabled:cursor-default"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-              </button>
+              <HoverTip side="left" text="Undo the last change to your queued batch rules.">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  aria-label="Undo"
+                  className="p-0.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
+              </HoverTip>
             )}
             {onRedo && (
-              <button
-                type="button"
-                disabled={!canRedo}
-                onClick={onRedo}
-                title="Redo batch rule change"
-                aria-label="Redo"
-                className="p-0.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer disabled:cursor-default"
-              >
-                <Redo2 className="h-3.5 w-3.5" />
-              </button>
+              <HoverTip side="left" text="Redo a batch rule change you just undid.">
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  aria-label="Redo"
+                  className="p-0.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                >
+                  <Redo2 className="h-3.5 w-3.5" />
+                </button>
+              </HoverTip>
             )}
             {operations.length > 0 && (
               <>
-                <button
-                  type="button"
-                  onClick={onJumpToDiff}
-                  className="text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
-                >
-                  Diff
-                </button>
-                <button
-                  type="button"
-                  onClick={onClearOperations}
-                  className="text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
-                >
-                  Clear
-                </button>
+                <HoverTip side="left" text="Inspect side-by-side before/after changes produced by your queued rules.">
+                  <button
+                    type="button"
+                    onClick={onJumpToDiff}
+                    className="text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Diff
+                  </button>
+                </HoverTip>
+                <HoverTip side="left" text="Remove all queued batch rules and revert records to their unmodified state.">
+                  <button
+                    type="button"
+                    onClick={onClearOperations}
+                    className="text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </HoverTip>
               </>
             )}
           </div>
@@ -547,21 +596,29 @@ export default function MarcBatchToolsPanel({
               ))}
             </ul>
 
-            {stats && (stats.modifiedRecords > 0 || stats.duplicatesRemoved > 0) && (
-              <div className="mt-2 pt-2 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 tabular-nums">
-                <span>{stats.modifiedRecords} rec modified</span>
-                {stats.fieldsAdded > 0 && (
-                  <span className="text-emerald-700 dark:text-emerald-400">+{stats.fieldsAdded} added</span>
-                )}
-                {stats.fieldsDeleted > 0 && (
-                  <span className="text-rose-700 dark:text-rose-400">-{stats.fieldsDeleted} deleted</span>
-                )}
-                {stats.fieldsModified > 0 && <span>{stats.fieldsModified} edited</span>}
-                {stats.duplicatesRemoved > 0 && (
-                  <span className="text-amber-700 dark:text-amber-400">{stats.duplicatesRemoved} deduped</span>
-                )}
-              </div>
-            )}
+            {stats &&
+              (stats.modifiedRecords > 0 ||
+                stats.duplicatesRemoved > 0 ||
+                (stats.recordsDeleted ?? 0) > 0) && (
+                <div className="mt-2 pt-2 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 tabular-nums">
+                  {stats.modifiedRecords > 0 && <span>{stats.modifiedRecords} rec modified</span>}
+                  {stats.fieldsAdded > 0 && (
+                    <span className="text-emerald-700 dark:text-emerald-400">+{stats.fieldsAdded} added</span>
+                  )}
+                  {stats.fieldsDeleted > 0 && (
+                    <span className="text-rose-700 dark:text-rose-400">-{stats.fieldsDeleted} fields</span>
+                  )}
+                  {stats.fieldsModified > 0 && <span>{stats.fieldsModified} edited</span>}
+                  {stats.duplicatesRemoved > 0 && (
+                    <span className="text-amber-700 dark:text-amber-400">{stats.duplicatesRemoved} deduped</span>
+                  )}
+                  {(stats.recordsDeleted ?? 0) > 0 && (
+                    <span className="text-rose-700 dark:text-rose-400 font-semibold">
+                      -{stats.recordsDeleted} rec deleted
+                    </span>
+                  )}
+                </div>
+              )}
           </>
         )}
       </div>
@@ -576,18 +633,25 @@ export default function MarcBatchToolsPanel({
 
       {/* 1. Subfield & Indicator Ops (Occurrence & Condition Targeted) */}
       <div>
-        <button
-          type="button"
-          onClick={() => toggleSection('subfields')}
-          className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+        <HoverTip
+          side="left"
+          block
+          heading="Subfield & Indicator Ops"
+          text="Add, modify, find & replace, or delete a specific subfield ($a, $e, $u) or indicator across all records — with optional occurrence (#1, #2+) and content filters."
         >
-          <span>Subfield &amp; Indicator Ops</span>
-          {openSection === 'subfields' ? (
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => toggleSection('subfields')}
+            className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+          >
+            <span>Subfield &amp; Indicator Ops</span>
+            {openSection === 'subfields' ? (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+            )}
+          </button>
+        </HoverTip>
 
         {openSection === 'subfields' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
@@ -595,24 +659,25 @@ export default function MarcBatchToolsPanel({
             <div className="grid grid-cols-4 rounded border border-[#D4D4D4] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
               {(
                 [
-                  ['add', 'Add $'],
-                  ['modify', 'Modify $'],
-                  ['delete', 'Del $'],
-                  ['indicators', 'Ind'],
-                ] as [SubfieldOpMode, string][]
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setSfMode(m)}
-                  className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
-                    sfMode === m
-                      ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
-                      : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  {label}
-                </button>
+                  ['add', 'Add $', 'Insert a new subfield (e.g. $e author.) into matching fields.'],
+                  ['modify', 'Modify $', 'Find & replace, overwrite, prepend, or append text inside existing subfields.'],
+                  ['delete', 'Del $', 'Remove a specific subfield (e.g. strip $c price from 020) from matching fields.'],
+                  ['indicators', 'Ind', 'Change Indicator 1 and/or Indicator 2 on matching MARC tags.'],
+                ] as [SubfieldOpMode, string, string][]
+              ).map(([m, label, tip]) => (
+                <HoverTip key={m} side="left" block text={tip}>
+                  <button
+                    type="button"
+                    onClick={() => setSfMode(m)}
+                    className={`w-full py-1 rounded text-[11px] font-medium cursor-pointer ${
+                      sfMode === m
+                        ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
+                        : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                </HoverTip>
               ))}
             </div>
 
@@ -891,24 +956,31 @@ export default function MarcBatchToolsPanel({
 
             {/* Collapsible Condition Filter (Ind1 / Ind2 / Where Subfield/Content) */}
             <div className="border-t border-[#EBEBEB] dark:border-[#242932] pt-1.5">
-              <button
-                type="button"
-                onClick={() => setShowCondFilter((v) => !v)}
-                className="w-full flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+              <HoverTip
+                side="left"
+                block
+                heading="Condition Filter (Optional)"
+                text="Restrict this rule so it only modifies fields whose indicators match or whose text contains / lacks a specific phrase or subfield."
               >
-                <span className="inline-flex items-center gap-1">
-                  <Filter className="h-3 w-3" />
-                  <span>
-                    Condition filter
-                    {hasActiveCondFilter ? ' (active)' : ' (optional)'}
+                <button
+                  type="button"
+                  onClick={() => setShowCondFilter((v) => !v)}
+                  className="w-full flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <Filter className="h-3 w-3" />
+                    <span>
+                      Condition filter
+                      {hasActiveCondFilter ? ' (active)' : ' (optional)'}
+                    </span>
                   </span>
-                </span>
-                {showCondFilter ? (
-                  <ChevronDown className="h-3 w-3" />
-                ) : (
-                  <ChevronRight className="h-3 w-3" />
-                )}
-              </button>
+                  {showCondFilter ? (
+                    <ChevronDown className="h-3 w-3" />
+                  ) : (
+                    <ChevronRight className="h-3 w-3" />
+                  )}
+                </button>
+              </HoverTip>
 
               {showCondFilter && (
                 <div className="mt-2 p-2 rounded border border-[#E0E0E0] dark:border-[#2C313A] bg-[#F8F8F8] dark:bg-[#141619] flex flex-col gap-1.5">
@@ -1069,43 +1141,54 @@ export default function MarcBatchToolsPanel({
 
       {/* 3. Add / Delete Whole Field */}
       <div>
-        <button
-          type="button"
-          onClick={() => toggleSection('addDelete')}
-          className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+        <HoverTip
+          side="left"
+          block
+          heading="Add / Delete Field"
+          text="Insert a brand-new MARC tag into every record (e.g. local note 500 or collection 942$c) or delete an unwanted field (e.g. vendor pricing tag 938) across the entire file."
         >
-          <span>Add / Delete Field</span>
-          {openSection === 'addDelete' ? (
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => toggleSection('addDelete')}
+            className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+          >
+            <span>Add / Delete Field</span>
+            {openSection === 'addDelete' ? (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+            )}
+          </button>
+        </HoverTip>
         {openSection === 'addDelete' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
-              <button
-                type="button"
-                onClick={() => setFieldAction('delete')}
-                className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
-                  fieldAction === 'delete'
-                    ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
-                    : 'text-zinc-500'
-                }`}
-              >
-                Delete Field
-              </button>
-              <button
-                type="button"
-                onClick={() => setFieldAction('add')}
-                className={`py-1 rounded text-[11px] font-medium cursor-pointer ${
-                  fieldAction === 'add'
-                    ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
-                    : 'text-zinc-500'
-                }`}
-              >
-                Add Field
-              </button>
+              <HoverTip side="left" block text="Remove a MARC tag (like 938 or 029) from records, optionally filtering by occurrence, indicators, or text.">
+                <button
+                  type="button"
+                  onClick={() => setFieldAction('delete')}
+                  className={`w-full py-1 rounded text-[11px] font-medium cursor-pointer ${
+                    fieldAction === 'delete'
+                      ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
+                      : 'text-zinc-500'
+                  }`}
+                >
+                  Delete Field
+                </button>
+              </HoverTip>
+              <HoverTip side="left" block text="Insert a new MARC tag with your chosen indicators and subfields into every record.">
+                <button
+                  type="button"
+                  onClick={() => setFieldAction('add')}
+                  className={`w-full py-1 rounded text-[11px] font-medium cursor-pointer ${
+                    fieldAction === 'add'
+                      ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100'
+                      : 'text-zinc-500'
+                  }`}
+                >
+                  Add Field
+                </button>
+              </HoverTip>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
@@ -1249,8 +1332,9 @@ export default function MarcBatchToolsPanel({
 
             <button
               type="button"
+              disabled={isFieldOpDisabled}
               onClick={handleAddFieldOp}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Queue {fieldAction === 'add' ? 'Add Field' : 'Delete Field'}</span>
@@ -1259,20 +1343,34 @@ export default function MarcBatchToolsPanel({
         )}
       </div>
 
+      {/* 3B. Delete Whole Records (Bulk Rule) */}
+      <MarcDeleteRecordsSection
+        isOpen={openSection === 'deleteRecords'}
+        onToggle={() => toggleSection('deleteRecords')}
+        onAddOperation={onAddOperation}
+      />
+
       {/* 4. Proxy URL Builder (856$u) */}
       <div>
-        <button
-          type="button"
-          onClick={() => toggleSection('proxy')}
-          className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+        <HoverTip
+          side="left"
+          block
+          heading="Proxy URL Builder (856$u)"
+          text="Prepends your library's EZproxy or OpenAthens login prefix to every eBook link (856$u) so students can access licensed eBooks off-campus, and optionally adds a public note (856$z)."
         >
-          <span>Proxy URL Builder (856$u)</span>
-          {openSection === 'proxy' ? (
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => toggleSection('proxy')}
+            className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+          >
+            <span>Proxy URL Builder (856$u)</span>
+            {openSection === 'proxy' ? (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+            )}
+          </button>
+        </HoverTip>
         {openSection === 'proxy' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             <div>
@@ -1318,8 +1416,9 @@ export default function MarcBatchToolsPanel({
             </div>
             <button
               type="button"
+              disabled={isProxyDisabled}
               onClick={handleAddProxyOp}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Queue 856 Proxy Rule</span>
@@ -1330,18 +1429,25 @@ export default function MarcBatchToolsPanel({
 
       {/* 5. Swap / Copy Field (with Occurrence Targeting) */}
       <div>
-        <button
-          type="button"
-          onClick={() => toggleSection('swap')}
-          className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+        <HoverTip
+          side="left"
+          block
+          heading="Swap / Copy Field"
+          text="Move or copy data from one MARC tag/subfield to another across all records (for example, move extra 100 authors to 700, or copy local call number 090 to 050)."
         >
-          <span>Swap / Copy Field</span>
-          {openSection === 'swap' ? (
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => toggleSection('swap')}
+            className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+          >
+            <span>Swap / Copy Field</span>
+            {openSection === 'swap' ? (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+            )}
+          </button>
+        </HoverTip>
         {openSection === 'swap' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             <div className="grid grid-cols-2 gap-1.5">
@@ -1433,8 +1539,9 @@ export default function MarcBatchToolsPanel({
             </div>
             <button
               type="button"
+              disabled={isSwapDisabled}
               onClick={handleAddSwapOp}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Queue Swap / Copy</span>
@@ -1445,18 +1552,25 @@ export default function MarcBatchToolsPanel({
 
       {/* 6. Koha 952 Holdings Builder */}
       <div>
-        <button
-          type="button"
-          onClick={() => toggleSection('koha')}
-          className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+        <HoverTip
+          side="left"
+          block
+          heading="Koha 952 Holdings Builder"
+          text="Adds Koha item/holdings fields (952$a branch, $c shelving location, $y item type, $o call number, optional sequential $p barcodes) so Koha creates physical or eBook item copies on import."
         >
-          <span>Koha 952 Holdings Builder</span>
-          {openSection === 'koha' ? (
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => toggleSection('koha')}
+            className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
+          >
+            <span>Koha 952 Holdings Builder</span>
+            {openSection === 'koha' ? (
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+            )}
+          </button>
+        </HoverTip>
         {openSection === 'koha' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             <div className="grid grid-cols-2 gap-1.5">
@@ -1564,8 +1678,9 @@ export default function MarcBatchToolsPanel({
             </label>
             <button
               type="button"
+              disabled={isKohaDisabled}
               onClick={handleAddKohaOp}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Queue Koha 952 Rule</span>

@@ -6,6 +6,7 @@ import ScopusConverter from './components/ScopusConverter';
 import WosConverter from './components/WosConverter';
 import CitationConverter from './components/CitationConverter';
 import History from './components/History';
+import HoverTip from './components/HoverTip';
 import { checkHealth } from './api';
 import { DEFAULT_SERVER_LIMITS } from './constants/csvEncoding';
 import type { AppMode, HistoryEntry, ServerLimits } from './types';
@@ -26,13 +27,43 @@ function loadHistory(): HistoryEntry[] {
   }
 }
 
-const ALL_TABS: readonly { id: AppMode; label: string; shortLabel: string }[] = [
-  { id: 'marc',      label: 'MARC21 Workbench',       shortLabel: 'MARC21' },
-  { id: 'scopus',    label: 'Scopus → Dublin Core',   shortLabel: 'Scopus' },
-  { id: 'wos',       label: 'WoS → Dublin Core',      shortLabel: 'WoS' },
-  { id: 'delimited', label: 'Excel/CSV → MARC',       shortLabel: 'CSV → MARC' },
-  { id: 'citations', label: 'BibTeX / RIS',           shortLabel: 'Bib/RIS' },
-  { id: 'book',      label: 'Catalog → Book CSV',     shortLabel: 'Book CSV' },
+const ALL_TABS: readonly { id: AppMode; label: string; shortLabel: string; tip: string }[] = [
+  {
+    id: 'marc',
+    label: 'MARC21 Workbench',
+    shortLabel: 'MARC21',
+    tip: 'Open, edit, validate (MARC21 & Koha), batch-fix, delete records, check eBook links, split/merge, and convert MARC files (.mrc, .mrk, .xml, .csv, .xlsx).',
+  },
+  {
+    id: 'scopus',
+    label: 'Scopus → Dublin Core',
+    shortLabel: 'Scopus',
+    tip: 'Convert Scopus research export files (.csv, .xlsx, .xls, .tsv) into a DSpace-ready Dublin Core CSV with duplicate detection.',
+  },
+  {
+    id: 'wos',
+    label: 'WoS → Dublin Core',
+    shortLabel: 'WoS',
+    tip: 'Convert Web of Science export files (.xls, .xlsx, .txt, .tsv, .csv) into a DSpace-ready Dublin Core CSV with ISSN + eISSN mapping.',
+  },
+  {
+    id: 'delimited',
+    label: 'Excel/CSV → MARC',
+    shortLabel: 'CSV → MARC',
+    tip: 'Map any plain Excel/CSV booklist (Title, Author, ISBN, Publisher, URL) visually into Koha-ready MARC21 (.mrc, .mrk, .xml) records.',
+  },
+  {
+    id: 'citations',
+    label: 'BibTeX / RIS',
+    shortLabel: 'Bib/RIS',
+    tip: 'Convert Zotero, Mendeley, Google Scholar, or IEEE reference files (.bib, .ris) into DSpace Dublin Core CSV or MARC21.',
+  },
+  {
+    id: 'book',
+    label: 'Catalog → Book CSV',
+    shortLabel: 'Book CSV',
+    tip: 'Convert book catalogs into a clean 12-column Book CSV.',
+  },
 ];
 
 const TABS = SHOW_BOOK_CATALOG ? ALL_TABS : ALL_TABS.filter((t) => t.id !== 'book');
@@ -93,61 +124,71 @@ export default function App() {
             aria-label="Conversion workspaces"
             className="flex items-center h-full gap-0.5 overflow-x-auto"
           >
-            {TABS.map(({ id, label, shortLabel }, idx) => {
+            {TABS.map(({ id, label, shortLabel, tip }, idx) => {
               const isSelected = mode === id;
               return (
-                <button
-                  key={id}
-                  id={`tab-${id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  aria-controls={`panel-${id}`}
-                  tabIndex={isSelected ? 0 : -1}
-                  onClick={() => setMode(id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                      e.preventDefault();
-                      const delta = e.key === 'ArrowRight' ? 1 : -1;
-                      const nextTab = TABS[(idx + delta + TABS.length) % TABS.length];
-                      setMode(nextTab.id);
-                      document.getElementById(`tab-${nextTab.id}`)?.focus();
-                    }
-                  }}
-                  className={`h-full px-3 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'border-[#0F4C81] dark:border-blue-400 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                      : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white/50 dark:hover:bg-white/5'
-                  }`}
-                >
-                  <span className="hidden sm:inline">{label}</span>
-                  <span className="sm:hidden">{shortLabel}</span>
-                </button>
+                <HoverTip key={id} side="bottom" className="h-full flex" heading={label} text={tip}>
+                  <button
+                    id={`tab-${id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={`panel-${id}`}
+                    tabIndex={isSelected ? 0 : -1}
+                    onClick={() => setMode(id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        const delta = e.key === 'ArrowRight' ? 1 : -1;
+                        const nextTab = TABS[(idx + delta + TABS.length) % TABS.length];
+                        setMode(nextTab.id);
+                        document.getElementById(`tab-${nextTab.id}`)?.focus();
+                      }
+                    }}
+                    className={`h-full px-3 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[#0F4C81] dark:border-blue-400 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                        : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white/50 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="hidden sm:inline">{label}</span>
+                    <span className="sm:hidden">{shortLabel}</span>
+                  </button>
+                </HoverTip>
               );
             })}
           </nav>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 cursor-pointer tabular-nums"
+          <HoverTip
+            side="bottom"
+            text="View a log of your recent conversions, record counts, and exported filenames in this browser."
           >
-            <HistoryIcon className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">History</span>
-            {history.length > 0 && <span className="font-mono text-[11px]">({history.length})</span>}
-          </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 cursor-pointer tabular-nums"
+            >
+              <HistoryIcon className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">History</span>
+              {history.length > 0 && <span className="font-mono text-[11px]">({history.length})</span>}
+            </button>
+          </HoverTip>
 
-          <button
-            type="button"
-            onClick={() => setIsDark((d) => !d)}
-            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="h-7 w-7 rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+          <HoverTip
+            side="bottom"
+            text={isDark ? 'Switch workspace to Light mode.' : 'Switch workspace to Dark mode.'}
           >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
+            <button
+              type="button"
+              onClick={() => setIsDark((d) => !d)}
+              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="h-7 w-7 rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+          </HoverTip>
         </div>
       </header>
 

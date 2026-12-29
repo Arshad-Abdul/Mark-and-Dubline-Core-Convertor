@@ -8,6 +8,7 @@ import { validateRecordsDetailed } from '../src/lib/validate.js';
 import { csvToGrid, gridToRecords, recordsToGrid, xlsxToGrid } from '../src/lib/tabular.js';
 import { decodeMarc8 } from '../src/lib/marc8.js';
 import { parseInput } from '../src/lib/convert.js';
+import { buildMarcFromDelimitedMapping, inspectDelimitedForMarc } from '../src/lib/delimitedToMarc.js';
 
 describe('Deep Audit Fixes (P0/P1/P2 Regressions)', () => {
   let server;
@@ -292,5 +293,151 @@ describe('Deep Audit Fixes (P0/P1/P2 Regressions)', () => {
     expect(text).toContain('Quantum Physics');
     expect(text).toContain('Quantum Computing');
     expect(text).not.toContain('Organic Chemistry');
+  });
+
+  it('supports manual whole-record deletion (__DELETED__), Restore via preview deletedSummaries, and conditional deleteRecords rules', async () => {
+    const three = [
+      '=LDR  00100nam a2200049 i 4500\n=001  A1\n=245  00$aKeep Online Book\n=856  40$uhttps://example.org/1',
+      '=LDR  00100nam a2200049 i 4500\n=001  A2\n=245  00$aDraft Erratum Title',
+      '=LDR  00100nam a2200049 i 4500\n=001  A3\n=245  00$aPrint Only Book',
+    ].join('\n\n');
+
+    // 1. Manual delete of record #2 (origIdx 1) via __DELETED__ sentinel
+    const pForm = new FormData();
+    pForm.append('file', new Blob([three], { type: 'text/plain' }), 'del.mrk');
+    pForm.append('recordEdits', JSON.stringify({ 1: '__DELETED__' }));
+    const pRes = await fetch(`${baseUrl}/api/preview`, { method: 'POST', body: pForm });
+    expect(pRes.status).toBe(200);
+    const pJson = await pRes.json();
+    expect(pJson.recordCount).toBe(2);
+    expect(pJson.stats.recordsDeleted).toBe(1);
+    expect(pJson.deletedSummaries).toHaveLength(1);
+    expect(pJson.deletedSummaries[0].origIndex).toBe(1);
+    expect(pJson.deletedSummaries[0].title).toBe('Draft Erratum Title');
+
+    // 2. Conditional deleteRecords rule: delete records missing tag 856
+    const recs = parseMarcMnemonic(three);
+    const { records: kept, stats } = applyMarcOperations(recs, [
+      { type: 'deleteRecords', condition: 'missingTag', tag: '856' },
+    ]);
+    expect(kept).toHaveLength(1);
+    expect(stats.recordsDeleted).toBe(2);
+    expect(kept[0].fields.find((f) => f.tag === '001').value).toBe('A1');
+
+    // 3. Conditional deleteRecords rule: contains text in 245$a
+    const { records: kept2, stats: stats2 } = applyMarcOperations(recs, [
+      { type: 'deleteRecords', condition: 'contains', tag: '245', subfield: 'a', matchText: 'erratum' },
+    ]);
+    expect(kept2).toHaveLength(2);
+    expect(stats2.recordsDeleted).toBe(1);
+
+    // 4. Exporting when all records are deleted returns HTTP 400
+    const allDelForm = new FormData();
+    allDelForm.append('file', new Blob([three], { type: 'text/plain' }), 'del.mrk');
+    allDelForm.append('outputFormat', 'mrk');
+    allDelForm.append('recordEdits', JSON.stringify({ 0: '__DELETED__', 1: '__DELETED__', 2: '__DELETED__' }));
+    const allDelRes = await fetch(`${baseUrl}/api/convert`, { method: 'POST', body: allDelForm });
+    expect(allDelRes.status).toBe(400);
+  });
+
+  it('parses repeated 952 item columns in CSV/Excel into separate =952 fields (tabular.js + repeatColumns round-trip)', () => {
+    const csv = [
+      '245$a,952$a,952$b,952$c,952$o,952$p,952$y,952$z,952$a,952$b,952$c,952$o,952$p,952$y,952$z',
+      'Physics Vol 1,MAIN,MAIN,GEN,530 PHY,ACC001,BK,Copy 1,MAIN,MAIN,REF,530 PHY,ACC002,BK,Copy 2',
+      'Chemistry Vol 1,MAIN,MAIN,GEN,540 CHE,ACC003,BK,Only 1,,,,,,,,',
+      'Biology Vol 1,MAIN,MAIN,GEN,570 BIO,ACC004,BK,Copy 1,,,,,ACC005,REF,No branch in item 2',
+    ].join('\n');
+
+    const records = gridToRecords(csvToGrid(csv));
+    expect(records).toHaveLength(3);
+
+    // Row 1: 2 complete separate 952 fields
+    const r1Items = records[0].fields.filter((f) => f.tag === '952');
+    expect(r1Items).toHaveLength(2);
+    expect(r1Items[0].subfields.find((s) => s.code === 'p').value).toBe('ACC001');
+    expect(r1Items[0].subfields.find((s) => s.code === 'c').value).toBe('GEN');
+    expect(r1Items[1].subfields.find((s) => s.code === 'p').value).toBe('ACC002');
+    expect(r1Items[1].subfields.find((s) => s.code === 'c').value).toBe('REF');
+
+    // Row 2: 2nd 952 block empty -> only 1 952 field
+    const r2Items = records[1].fields.filter((f) => f.tag === '952');
+    expect(r2Items).toHaveLength(1);
+    expect(r2Items[0].subfields.find((s) => s.code === 'p').value).toBe('ACC003');
+
+    // Row 3: 2nd 952 block missing $a -> STILL stays separate as Item #2 (never merges into Item #1!)
+    const r3Items = records[2].fields.filter((f) => f.tag === '952');
+    expect(r3Items).toHaveLength(2);
+    expect(r3Items[0].subfields.find((s) => s.code === 'p').value).toBe('ACC004');
+    expect(r3Items[1].subfields.find((s) => s.code === 'p').value).toBe('ACC005');
+    expect(r3Items[1].subfields.find((s) => s.code === 'y').value).toBe('REF');
+
+    // Round-trip export with repeatColumns: true -> expands into repeated 952$a..$z columns & re-imports identically
+    const expanded = recordsToGrid(records, { includeLabels: true, repeatColumns: true });
+    expect(expanded.header.filter((h) => h === '952$p')).toHaveLength(2);
+    expect(expanded.labelRow.some((l) => l.includes('(#1)'))).toBe(true);
+    expect(expanded.labelRow.some((l) => l.includes('(#2)'))).toBe(true);
+    const reimported = gridToRecords(expanded);
+    expect(reimported[0].fields.filter((f) => f.tag === '952')).toHaveLength(2);
+    expect(reimported[1].fields.filter((f) => f.tag === '952')).toHaveLength(1);
+    expect(reimported[2].fields.filter((f) => f.tag === '952')).toHaveLength(2);
+  });
+
+  it('auto-maps and groups repeated 952 item columns in Excel/CSV -> MARC (delimitedToMarc.js)', async () => {
+    // Test with genuine .xlsx having exact duplicate 952$a..$z headers for 2 items
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Books');
+    ws.addRow([
+      'Title',
+      '952$a', '952$b', '952$c', '952$o', '952$p', '952$y', '952$z',
+      '952$a', '952$b', '952$c', '952$o', '952$p', '952$y', '952$z',
+    ]);
+    ws.addRow([
+      'Linear Algebra',
+      'MAIN', 'MAIN', 'GEN', '512 LIN', 'ACC101', 'BK', 'Shelf 1',
+      'MAIN', 'MAIN', 'REF', '512 LIN', 'ACC102', 'BK', 'Reference',
+    ]);
+    ws.addRow([
+      'Single Copy Book',
+      'MAIN', 'MAIN', 'GEN', '510 SIN', 'ACC103', 'BK', 'Only copy',
+      '', '', '', '', '', '', '',
+    ]);
+    const xlsxBuf = Buffer.from(await wb.xlsx.writeBuffer());
+
+    const inspected = await inspectDelimitedForMarc(xlsxBuf, 'multi_items.xlsx');
+    // Every single one of the 15 columns (Title + 7 item-1 cols + 7 item-2 cols) auto-maps!
+    expect(inspected.mappings.filter((m) => m.enabled)).toHaveLength(15);
+    expect(inspected.mappings.filter((m) => m.tag === '952')).toHaveLength(14);
+
+    const { records } = await buildMarcFromDelimitedMapping(xlsxBuf, 'multi_items.xlsx', {
+      mappings: inspected.mappings,
+    });
+    expect(records).toHaveLength(2);
+
+    const r1Items = records[0].fields.filter((f) => f.tag === '952');
+    expect(r1Items).toHaveLength(2);
+    expect(r1Items[0].subfields.find((s) => s.code === 'p').value).toBe('ACC101');
+    expect(r1Items[1].subfields.find((s) => s.code === 'p').value).toBe('ACC102');
+    expect(r1Items[1].subfields.find((s) => s.code === 'c').value).toBe('REF');
+
+    const r2Items = records[1].fields.filter((f) => f.tag === '952');
+    expect(r2Items).toHaveLength(1);
+    expect(r2Items[0].subfields.find((s) => s.code === 'p').value).toBe('ACC103');
+  });
+
+  it('swapField handles control-to-data (001 -> 035$a) and data-to-control (020$a -> 001) cleanly', () => {
+    const recs = parseMarcMnemonic(
+      '=LDR  00100nam a2200049 i 4500\n=001  EDZ0001234\n=020  \\\\$a9780190050108\n=245  00$aTest Book',
+    );
+    const { records: r1 } = applyMarcOperations(recs, [
+      { type: 'swapField', sourceTag: '001', targetTag: '035', targetSubfield: 'a', mode: 'copy' },
+    ]);
+    const f035 = r1[0].fields.find((f) => f.tag === '035');
+    expect(f035.subfields).toEqual([{ code: 'a', value: 'EDZ0001234' }]);
+
+    const { records: r2 } = applyMarcOperations(recs, [
+      { type: 'swapField', sourceTag: '020', sourceSubfield: 'a', targetTag: '001', mode: 'copy' },
+    ]);
+    const f001s = r2[0].fields.filter((f) => f.tag === '001');
+    expect(f001s.map((f) => f.value)).toEqual(['EDZ0001234', '9780190050108']);
   });
 });

@@ -7,7 +7,10 @@ interface MarcDiffViewProps {
 }
 
 export default function MarcDiffView({ diffs, stats, onJumpToRecord }: MarcDiffViewProps) {
-  if (diffs.length === 0 && (!stats || stats.duplicatesRemoved === 0)) {
+  if (
+    diffs.length === 0 &&
+    (!stats || (stats.duplicatesRemoved === 0 && (stats.recordsDeleted ?? 0) === 0))
+  ) {
     return (
       <div className="h-full flex items-center justify-center p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
         No modifications yet. Queue a batch operation in the right panel or edit a record in Breaker view to
@@ -28,7 +31,17 @@ export default function MarcDiffView({ diffs, stats, onJumpToRecord }: MarcDiffV
           <span className="text-zinc-600 dark:text-zinc-400">{stats.fieldsModified} fields edited</span>
           {stats.duplicatesRemoved > 0 && (
             <span className="text-amber-700 dark:text-amber-400">
-              {stats.duplicatesRemoved} duplicates removed ({stats.originalCount} → {stats.finalCount})
+              {stats.duplicatesRemoved} duplicates removed
+            </span>
+          )}
+          {(stats.recordsDeleted ?? 0) > 0 && (
+            <span className="text-rose-700 dark:text-rose-400 font-semibold">
+              {stats.recordsDeleted} records deleted
+            </span>
+          )}
+          {(stats.duplicatesRemoved > 0 || (stats.recordsDeleted ?? 0) > 0) && (
+            <span className="text-zinc-500">
+              ({stats.originalCount} → {stats.finalCount})
             </span>
           )}
         </div>

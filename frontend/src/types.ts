@@ -140,6 +140,8 @@ export interface RecordDiff {
   lines: DiffLine[];
 }
 
+export const DELETED_RECORD_SENTINEL = '__DELETED__';
+
 export interface OperationStats {
   originalCount: number;
   finalCount: number;
@@ -148,6 +150,7 @@ export interface OperationStats {
   fieldsDeleted: number;
   fieldsModified: number;
   duplicatesRemoved: number;
+  recordsDeleted?: number;
   manualEditsApplied: number;
 }
 
@@ -182,7 +185,19 @@ export type MarcOperation =
   | { id: string; enabled?: boolean; label: string; type: 'generate008' }
   | { id: string; enabled?: boolean; label: string; type: 'generateRda'; forceOnline?: boolean }
   | { id: string; enabled?: boolean; label: string; type: 'normalizeLeader' }
-  | { id: string; enabled?: boolean; label: string; type: 'deduplicate'; by: '001' | '020' | '245' };
+  | { id: string; enabled?: boolean; label: string; type: 'deduplicate'; by: '001' | '020' | '245' }
+  | {
+      id: string;
+      enabled?: boolean;
+      label: string;
+      type: 'deleteRecords';
+      condition: 'missingTag' | 'hasTag' | 'contains' | 'notContains';
+      tag?: string;
+      subfield?: string;
+      matchText?: string;
+      useRegex?: boolean;
+      caseSensitive?: boolean;
+    };
 
 export interface TaskPreset {
   id: string;
@@ -216,6 +231,7 @@ export interface PreviewResult {
   truncatedWarnings?: boolean;
   kohaReadiness?: KohaReadiness;
   summaries?: RecordSummary[];
+  deletedSummaries?: RecordSummary[];
   activeRecordIndex?: number;
   activeRecordOrigIndex?: number;
   activeRecordMrk?: string;
@@ -243,6 +259,7 @@ export interface AllRecordsPageResult {
 export interface ConvertOptions {
   includeLabels: boolean;
   includeIndicators?: boolean;
+  repeatColumns?: boolean;
   filterQuery?: string;
   csvEncoding?: CsvEncoding;
   includeTags?: string[];

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
+import HoverTip from './HoverTip';
 import {
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
@@ -472,26 +473,43 @@ export default function ScopusConverter({
               <div role="tablist" aria-label="Scopus views" className="flex items-center gap-0.5 h-full">
                 {(
                   [
-                    ['preview', `Data Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`],
-                    ['duplicates', `Duplicates (${preview?.duplicateCount ?? 0})`],
-                    ['columns', `Source Columns (${detectedCols.length})`],
-                    ['crosswalk', 'Crosswalk Spec'],
-                  ] as [ScopusView, string][]
-                ).map(([v, label]) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeView === v}
-                    onClick={() => setActiveView(v)}
-                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
-                      activeView === v
-                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
-                        : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    {label}
-                  </button>
+                    [
+                      'preview',
+                      `Data Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`,
+                      'Preview the converted DSpace Dublin Core columns (dc.title, dc.contributor.author, dc.identifier.doi, etc.) before downloading.',
+                    ],
+                    [
+                      'duplicates',
+                      `Duplicates (${preview?.duplicateCount ?? 0})`,
+                      'Lists rows that share the same DOI, Scopus EID, or Title so you can inspect them or remove duplicates on export.',
+                    ],
+                    [
+                      'columns',
+                      `Source Columns (${detectedCols.length})`,
+                      'Shows every column header found in your Scopus file — green columns are mapped to DSpace fields.',
+                    ],
+                    [
+                      'crosswalk',
+                      'Crosswalk Spec',
+                      'Reference chart showing exactly which Scopus column maps into each DSpace Dublin Core field.',
+                    ],
+                  ] as [ScopusView, string, string][]
+                ).map(([v, label, tip]) => (
+                  <HoverTip key={v} side="bottom" className="h-full flex" text={tip}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeView === v}
+                      onClick={() => setActiveView(v)}
+                      className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                        activeView === v
+                          ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                          : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  </HoverTip>
                 ))}
               </div>
 
@@ -688,95 +706,115 @@ export default function ScopusConverter({
             </div>
 
             <div className="p-3.5 flex flex-col gap-4 text-xs">
-              <div>
-                <label
-                  htmlFor="scopus-collection-handle"
-                  className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1"
-                >
-                  Collection Handle <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  id="scopus-collection-handle"
-                  type="text"
-                  value={collectionHandle}
-                  onChange={(e) => handleHandleChange(e.target.value)}
-                  placeholder="e.g. 123456789/42"
-                  className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
-                    handleWarning
-                      ? 'border-rose-500'
-                      : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400'
-                  }`}
-                />
-                {handleWarning ? (
-                  <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
-                    Enter your DSpace collection handle before exporting.
-                  </p>
-                ) : (
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    Written to the <code className="font-mono">collection</code> column for DSpace 5–8.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
-                  Max Authors per Record
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-label="Maximum authors per record"
-                  className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5"
-                >
-                  {[5, 10, 20, 50, 0].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      role="radio"
-                      aria-checked={maxAuthors === n}
-                      onClick={() => handleMaxAuthorsChange(n)}
-                      className={`rounded py-1 text-xs font-mono cursor-pointer ${
-                        maxAuthors === n
-                          ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                          : 'text-zinc-600 dark:text-zinc-400'
-                      }`}
-                    >
-                      {n === 0 ? 'All' : n}
-                    </button>
-                  ))}
+              <HoverTip
+                side="left"
+                block
+                heading="DSpace Collection Handle"
+                text="Paste the handle ID of your target DSpace collection (found in its URL, e.g. 123456789/42). DSpace uses this column to know which collection to import each paper into."
+              >
+                <div className="w-full">
+                  <label
+                    htmlFor="scopus-collection-handle"
+                    className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1"
+                  >
+                    Collection Handle <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="scopus-collection-handle"
+                    type="text"
+                    value={collectionHandle}
+                    onChange={(e) => handleHandleChange(e.target.value)}
+                    placeholder="e.g. 123456789/42"
+                    className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
+                      handleWarning
+                        ? 'border-rose-500'
+                        : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400'
+                    }`}
+                  />
+                  {handleWarning ? (
+                    <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
+                      Enter your DSpace collection handle before exporting.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      Written to the <code className="font-mono">collection</code> column for DSpace 5–8.
+                    </p>
+                  )}
                 </div>
-                {maxAuthors > 0 && (preview?.truncatedAuthorCount ?? 0) > 0 && (
-                  <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
-                    {preview?.truncatedAuthorCount?.toLocaleString()} paper
-                    {preview?.truncatedAuthorCount === 1 ? '' : 's'} exceed {maxAuthors} authors (select{' '}
-                    <strong>All</strong> to keep every author).
-                  </p>
-                )}
-              </div>
+              </HoverTip>
+
+              <HoverTip
+                side="left"
+                block
+                heading="Max Authors per Record"
+                text="Limits how many authors are written into dc.contributor.author (helpful for physics/medical mega-papers with 500+ authors). Pick 'All' to keep every single author."
+              >
+                <div className="w-full">
+                  <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
+                    Max Authors per Record
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Maximum authors per record"
+                    className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5"
+                  >
+                    {[5, 10, 20, 50, 0].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        role="radio"
+                        aria-checked={maxAuthors === n}
+                        onClick={() => handleMaxAuthorsChange(n)}
+                        className={`rounded py-1 text-xs font-mono cursor-pointer ${
+                          maxAuthors === n
+                            ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                            : 'text-zinc-600 dark:text-zinc-400'
+                        }`}
+                      >
+                        {n === 0 ? 'All' : n}
+                      </button>
+                    ))}
+                  </div>
+                  {maxAuthors > 0 && (preview?.truncatedAuthorCount ?? 0) > 0 && (
+                    <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+                      {preview?.truncatedAuthorCount?.toLocaleString()} paper
+                      {preview?.truncatedAuthorCount === 1 ? '' : 's'} exceed {maxAuthors} authors (select{' '}
+                      <strong>All</strong> to keep every author).
+                    </p>
+                  )}
+                </div>
+              </HoverTip>
 
               {(preview?.duplicateCount ?? 0) > 0 && (
-                <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
-                    <span className="font-semibold">
-                      {preview?.duplicateCount} duplicate{preview?.duplicateCount === 1 ? '' : 's'} found
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveView('duplicates')}
-                      className="underline cursor-pointer"
-                    >
-                      Inspect
-                    </button>
+                <HoverTip
+                  side="left"
+                  block
+                  text="When checked, keeps the first copy and removes later duplicate rows (matched by DOI, Scopus EID, or Title) from the exported CSV."
+                >
+                  <div className="w-full p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
+                      <span className="font-semibold">
+                        {preview?.duplicateCount} duplicate{preview?.duplicateCount === 1 ? '' : 's'} found
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveView('duplicates')}
+                        className="underline cursor-pointer"
+                      >
+                        Inspect
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deduplicate}
+                        onChange={(e) => handleDeduplicateChange(e.target.checked)}
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Remove duplicate rows on export</span>
+                    </label>
                   </div>
-                  <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={deduplicate}
-                      onChange={(e) => handleDeduplicateChange(e.target.checked)}
-                      className="accent-[#0F4C81]"
-                    />
-                    <span>Remove duplicate rows on export</span>
-                  </label>
-                </div>
+                </HoverTip>
               )}
 
               <CsvEncodingPicker

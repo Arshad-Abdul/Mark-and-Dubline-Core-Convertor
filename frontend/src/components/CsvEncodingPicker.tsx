@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { CsvEncoding } from '../types';
 import { CSV_ENCODING_OPTIONS, getCsvEncodingMeta } from '../constants/csvEncoding';
+import HoverTip from './HoverTip';
 
 interface CsvEncodingPickerProps {
   idPrefix: string;
@@ -24,20 +25,31 @@ export default function CsvEncodingPicker({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label
-          htmlFor={`${idPrefix}-csv-encoding`}
-          className="font-medium text-zinc-800 dark:text-zinc-200"
+        <HoverTip
+          side="left"
+          heading="CSV Character Encoding"
+          text="Controls how accents and special symbols are saved in the CSV file. Use UTF-8 with BOM for Microsoft Excel, or UTF-8 without BOM for DSpace / Linux / Python."
         >
-          CSV Character Encoding
-        </label>
-        <button
-          type="button"
-          onClick={() => setShowGuide((v) => !v)}
-          className="inline-flex items-center gap-0.5 text-[11px] text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+          <label
+            htmlFor={`${idPrefix}-csv-encoding`}
+            className="font-medium text-zinc-800 dark:text-zinc-200 cursor-help"
+          >
+            CSV Character Encoding
+          </label>
+        </HoverTip>
+        <HoverTip
+          side="left"
+          text="Expand a side-by-side comparison of all 4 CSV encodings (UTF-8 BOM, UTF-8, Windows-1252, ASCII) and click any option to select it."
         >
-          {showGuide ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          <span>Which to choose?</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setShowGuide((v) => !v)}
+            className="inline-flex items-center gap-0.5 text-[11px] text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+          >
+            {showGuide ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            <span>Which to choose?</span>
+          </button>
+        </HoverTip>
       </div>
 
       <select

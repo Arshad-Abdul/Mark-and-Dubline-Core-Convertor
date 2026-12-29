@@ -6,6 +6,7 @@ import { isControlTag } from './fieldFormat.js';
 import { getFieldLabel, getSubfieldLabel } from './marcDictionary.js';
 
 const VALUE_SEPARATOR = ' | ';
+const MAX_REPEAT_COLUMNS = 50;
 
 // Marks the optional label row so it can be reliably skipped when reading a
 // grid back in, instead of being mistaken for a data row.
@@ -26,13 +27,25 @@ function columnLabel(tag, code) {
   return (code ? getSubfieldLabel(tag, code) : getFieldLabel(tag)) || '';
 }
 
-const HEADER_PREFIX_RE = /^(LDR|[0-9A-Za-z]{3})(?:\$(ind|[0-9A-Za-z]))?/;
+// Supports:
+//   LDR
+//   001, 008, 001_2, 001 (2)
+//   952$a, 952$ind, 952$a_2, 952$a (2)
+//   952#2$a, 952#2$ind
+//   952 a, 952 p, 952 p_2 (space instead of $)
+const HEADER_PREFIX_RE =
+  /^(LDR|[0-9A-Za-z]{3})(?:#(\d+))?(?:(?:\$(ind|[0-9A-Za-z]))|(?:\s+([0-9A-Za-z])(?:\b|_|\s|$)))?/;
 
 function parseColumnHeader(header) {
-  const match = String(header).match(HEADER_PREFIX_RE);
-  if (!match) return { tag: header, code: null };
-  const [, tag, code] = match;
-  return { tag, code: code || null };
+  const clean = String(header || '').trim();
+  const match = clean.match(HEADER_PREFIX_RE);
+  if (!match) return { tag: clean, code: null, explicitGroup: null };
+  const [, tag, groupNum, dollarCode, spaceCode] = match;
+  return {
+    tag,
+    code: dollarCode || spaceCode || null,
+    explicitGroup: groupNum ? Math.max(1, parseInt(groupNum, 10)) : null,
+  };
 }
 
 function stringifyExcelCell(value) {
@@ -67,11 +80,20 @@ function stringifyExcelCell(value) {
 }
 
 // Converts canonical records into a { header, labelRow, rows } grid, one row
-// per record. Columns are one per control tag (LDR, 001-009), optional `<tag>$ind`
-// indicator columns (when `includeIndicators` is true), and one per (tag, subfield code)
-// for data fields, sorted in MARC tag order. Repeatable fields pad empty subfield slots
-// so occurrence indices stay lossless on round-trip.
-export function recordsToGrid(records, { includeLabels = true, includeIndicators = false } = {}) {
+// per record.
+// - Default (`repeatColumns: false`): one column per (tag, subfield code), joining
+//   repeatable occurrences with ` | ` (with empty-slot padding for lossless alignment).
+// - Repeated-column mode (`repeatColumns: true`): expands each repeatable tag into
+//   repeated occurrence blocks across columns (e.g. `952$a..$z` for item #1, then
+//   `952$a..$z` for item #2, etc.) matching Koha / librarian spreadsheet conventions.
+export function recordsToGrid(
+  records,
+  { includeLabels = true, includeIndicators = false, repeatColumns = false } = {},
+) {
+  if (repeatColumns) {
+    return recordsToRepeatedColumnGrid(records, { includeLabels, includeIndicators });
+  }
+
   const columns = new Map(); // key -> { tag, code }
 
   for (const record of records) {
@@ -178,56 +200,217 @@ export function recordsToGrid(records, { includeLabels = true, includeIndicators
   return { header, labelRow, rows };
 }
 
-// Converts a { header, rows } grid back into canonical records,
-// restoring exact indicators from `<tag>$ind` columns and aligned repeatable subfield slots.
+function recordsToRepeatedColumnGrid(records, { includeLabels = true, includeIndicators = false } = {}) {
+  // Pass 1: discover all tags, their subfield code sets, and max occurrence count across records
+  const tagMeta = new Map(); // tag -> { isControl, maxOcc, subCodes: Set<string> }
+
+  for (const record of records) {
+    const occCounts = new Map();
+    for (const field of record.fields || []) {
+      const tag = field.tag;
+      const control = isControlTag(tag);
+      if (!tagMeta.has(tag)) {
+        tagMeta.set(tag, { isControl: control, maxOcc: 0, subCodes: new Set() });
+      }
+      const meta = tagMeta.get(tag);
+      const nextCount = (occCounts.get(tag) || 0) + 1;
+      occCounts.set(tag, nextCount);
+      if (nextCount > meta.maxOcc) {
+        meta.maxOcc = Math.min(nextCount, MAX_REPEAT_COLUMNS);
+      }
+      if (!control) {
+        for (const sf of field.subfields || []) {
+          meta.subCodes.add(sf.code);
+        }
+      }
+    }
+  }
+
+  const orderedTags = [...tagMeta.keys()].sort((a, b) => tagSortKey(a) - tagSortKey(b));
+
+  // Build column specifications grouped cleanly by occurrence block:
+  // e.g. 952$a, 952$b, ..., 952$z (Item #1), then 952$a, 952$b, ..., 952$z (Item #2)
+  const colSpecs = [{ tag: 'LDR', code: null, occIdx: 0, isRepeatable: false }];
+  for (const tag of orderedTags) {
+    const meta = tagMeta.get(tag);
+    const maxOcc = Math.max(1, meta.maxOcc);
+    const isRepeatable = maxOcc > 1;
+
+    if (meta.isControl) {
+      for (let occIdx = 0; occIdx < maxOcc; occIdx += 1) {
+        colSpecs.push({ tag, code: null, occIdx, isRepeatable });
+      }
+    } else {
+      const sortedCodes = [...meta.subCodes].sort((a, b) => a.localeCompare(b));
+      for (let occIdx = 0; occIdx < maxOcc; occIdx += 1) {
+        if (includeIndicators) {
+          colSpecs.push({ tag, code: 'ind', occIdx, isRepeatable });
+        }
+        for (const code of sortedCodes) {
+          colSpecs.push({ tag, code, occIdx, isRepeatable });
+        }
+      }
+    }
+  }
+
+  const header = colSpecs.map((spec) => columnKey(spec.tag, spec.code));
+  const labelRow = includeLabels
+    ? colSpecs.map((spec, idx) => {
+        if (idx === 0) return LABEL_ROW_MARKER;
+        const base = columnLabel(spec.tag, spec.code);
+        if (!spec.isRepeatable) return base;
+        return base ? `${base} (#${spec.occIdx + 1})` : `${spec.tag} (#${spec.occIdx + 1})`;
+      })
+    : null;
+
+  const rows = records.map((record) => {
+    const byTag = new Map();
+    for (const field of record.fields || []) {
+      if (!byTag.has(field.tag)) byTag.set(field.tag, []);
+      byTag.get(field.tag).push(field);
+    }
+
+    return colSpecs.map((spec) => {
+      if (spec.tag === 'LDR') return record.leader || '';
+      const occs = byTag.get(spec.tag) || [];
+      if (spec.occIdx >= occs.length) return '';
+
+      const isOverflowSlot =
+        spec.occIdx === MAX_REPEAT_COLUMNS - 1 && occs.length > MAX_REPEAT_COLUMNS;
+
+      if (isControlTag(spec.tag)) {
+        if (isOverflowSlot) {
+          return occs
+            .slice(spec.occIdx)
+            .map((f) => f.value ?? '')
+            .join(VALUE_SEPARATOR);
+        }
+        return occs[spec.occIdx]?.value ?? '';
+      }
+
+      const formatOne = (field) => {
+        if (spec.code === 'ind') {
+          const i1 = !field.ind1 || field.ind1 === ' ' ? '\\' : field.ind1;
+          const i2 = !field.ind2 || field.ind2 === ' ' ? '\\' : field.ind2;
+          return `${i1}${i2}`;
+        }
+        const matched = (field.subfields || []).filter((sf) => sf.code === spec.code);
+        return matched.length > 0 ? matched.map((sf) => sf.value ?? '').join(' ; ') : '';
+      };
+
+      if (isOverflowSlot) {
+        return occs.slice(spec.occIdx).map(formatOne).join(VALUE_SEPARATOR);
+      }
+      return formatOne(occs[spec.occIdx]);
+    });
+  });
+
+  return { header, labelRow, rows };
+}
+
+// Converts a { header, rows } grid back into canonical records.
+// Supports BOTH:
+//   1. Single-column joined format (`952$a` = `MAIN | MAIN`, `952$p` = `ACC001 | ACC002`)
+//   2. Repeated-column item/field blocks (`952$a..$z`, `952$a..$z` or `952#2$a`, `952$a_2`, `952 a`)
+// Grouping is resolved at the header level so blank cells in Item #2 never merge into Item #1.
 export function gridToRecords({ header, rows }) {
   const columns = header.map((key) => parseColumnHeader(key));
 
+  let ldrColIndex = -1;
+  const controlColsByTag = new Map(); // tag -> number[] (column indices)
+  const dataGroupsByTag = new Map(); // tag -> Array<{ seenCodes: Set<string>, cols: Array<{ colIndex, code }> }>
+
+  columns.forEach((col, colIndex) => {
+    if (!col.tag) return;
+    if (col.tag === 'LDR') {
+      if (ldrColIndex === -1) ldrColIndex = colIndex;
+      return;
+    }
+    if (isControlTag(col.tag)) {
+      if (!controlColsByTag.has(col.tag)) controlColsByTag.set(col.tag, []);
+      controlColsByTag.get(col.tag).push(colIndex);
+      return;
+    }
+    if (!col.code) return;
+
+    if (!dataGroupsByTag.has(col.tag)) dataGroupsByTag.set(col.tag, []);
+    const groups = dataGroupsByTag.get(col.tag);
+
+    let targetGroup;
+    if (col.explicitGroup !== null) {
+      const idx = col.explicitGroup - 1;
+      while (groups.length <= idx) {
+        groups.push({ seenCodes: new Set(), cols: [] });
+      }
+      targetGroup = groups[idx];
+    } else {
+      const lastGroup = groups[groups.length - 1];
+      if (!lastGroup || lastGroup.seenCodes.has(col.code)) {
+        targetGroup = { seenCodes: new Set(), cols: [] };
+        groups.push(targetGroup);
+      } else {
+        targetGroup = lastGroup;
+      }
+    }
+
+    targetGroup.seenCodes.add(col.code);
+    targetGroup.cols.push({ colIndex, code: col.code });
+  });
+
+  const orderedTags = [
+    ...new Set([...controlColsByTag.keys(), ...dataGroupsByTag.keys()]),
+  ].sort((a, b) => tagSortKey(a) - tagSortKey(b));
+
   return rows.map((row) => {
     const record = { leader: '', fields: [] };
-    const byTag = new Map(); // tag -> { code -> string[] }
 
-    columns.forEach((col, colIndex) => {
-      const cell = row[colIndex];
-      if (cell === undefined || cell === null || cell === '') return;
-      const values = String(cell).split(VALUE_SEPARATOR);
-
-      if (col.tag === 'LDR') {
-        record.leader = values[0] || '';
-        return;
+    if (ldrColIndex !== -1) {
+      const rawLdr = row[ldrColIndex];
+      if (rawLdr !== undefined && rawLdr !== null && rawLdr !== '') {
+        record.leader = String(rawLdr).split(VALUE_SEPARATOR)[0] || '';
       }
-      if (!byTag.has(col.tag)) byTag.set(col.tag, new Map());
-      byTag.get(col.tag).set(col.code, values);
-    });
+    }
 
-    const tags = [...byTag.keys()].sort((a, b) => tagSortKey(a) - tagSortKey(b));
-    for (const tag of tags) {
-      const codeMap = byTag.get(tag);
+    for (const tag of orderedTags) {
       if (isControlTag(tag)) {
-        for (const value of codeMap.get(null) || []) {
-          record.fields.push({ tag, value });
+        const colIndices = controlColsByTag.get(tag) || [];
+        for (const colIndex of colIndices) {
+          const cell = row[colIndex];
+          if (cell === undefined || cell === null || cell === '') continue;
+          for (const value of String(cell).split(VALUE_SEPARATOR)) {
+            if (value !== '') record.fields.push({ tag, value });
+          }
         }
         continue;
       }
 
-      const indSlots = codeMap.get('ind') || [];
-      const subfieldEntries = [...codeMap.entries()].filter(([code]) => code !== 'ind');
-      const occurrenceCount = Math.max(
-        0,
-        ...subfieldEntries.map(([, v]) => v.length),
-      );
-      for (let i = 0; i < occurrenceCount; i++) {
-        const subfields = [];
-        for (const [code, values] of subfieldEntries) {
-          if (values[i] !== undefined && values[i] !== '') {
-            subfields.push({ code, value: values[i] });
-          }
+      const groups = dataGroupsByTag.get(tag) || [];
+      for (const group of groups) {
+        const codeValues = new Map(); // code -> string[]
+        for (const { colIndex, code } of group.cols) {
+          const cell = row[colIndex];
+          if (cell === undefined || cell === null || cell === '') continue;
+          codeValues.set(code, String(cell).split(VALUE_SEPARATOR));
         }
-        if (subfields.length > 0) {
-          const rawInd = indSlots[i] || '  ';
-          const ind1 = !rawInd[0] || rawInd[0] === '\\' ? ' ' : rawInd[0];
-          const ind2 = !rawInd[1] || rawInd[1] === '\\' ? ' ' : rawInd[1];
-          record.fields.push({ tag, ind1, ind2, subfields });
+        if (codeValues.size === 0) continue;
+
+        const indSlots = codeValues.get('ind') || [];
+        const subfieldEntries = [...codeValues.entries()].filter(([code]) => code !== 'ind');
+        const occurrenceCount = Math.max(0, ...subfieldEntries.map(([, v]) => v.length));
+
+        for (let i = 0; i < occurrenceCount; i += 1) {
+          const subfields = [];
+          for (const [code, values] of subfieldEntries) {
+            if (values[i] !== undefined && values[i] !== '') {
+              subfields.push({ code, value: values[i] });
+            }
+          }
+          if (subfields.length > 0) {
+            const rawInd = indSlots[i] || '  ';
+            const ind1 = !rawInd[0] || rawInd[0] === '\\' ? ' ' : rawInd[0];
+            const ind2 = !rawInd[1] || rawInd[1] === '\\' ? ' ' : rawInd[1];
+            record.fields.push({ tag, ind1, ind2, subfields });
+          }
         }
       }
     }

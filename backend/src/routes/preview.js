@@ -8,6 +8,7 @@ import {
   applyMarcOperations,
   buildRecordSummaries,
   computeRecordDiffs,
+  DELETED_RECORD_SENTINEL,
 } from '../lib/marcOperations.js';
 import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
 import { upload, parseConvertOptions } from './convert.js';
@@ -73,9 +74,32 @@ router.post('/', upload.single('file'), async (req, res) => {
             fieldsDeleted: 0,
             fieldsModified: 0,
             duplicatesRemoved: 0,
+            recordsDeleted: 0,
             manualEditsApplied: 0,
           },
         };
+
+    // Build summaries of manually deleted records so the user can inspect & restore them 1-by-1
+    const deletedSummaries = [];
+    if (options.recordEdits && typeof options.recordEdits === 'object') {
+      const deletedPairs = [];
+      for (const [k, val] of Object.entries(options.recordEdits)) {
+        if (val !== DELETED_RECORD_SENTINEL) continue;
+        const origIdx = parseInt(k, 10);
+        if (!Number.isNaN(origIdx) && origIdx >= 0 && origIdx < originalRecords.length) {
+          deletedPairs.push({ rec: originalRecords[origIdx], origIdx });
+        }
+      }
+      deletedPairs.sort((a, b) => a.origIdx - b.origIdx);
+      if (deletedPairs.length > 0) {
+        const built = buildRecordSummaries(
+          deletedPairs.map((p) => p.rec),
+          [],
+          deletedPairs.map((p) => p.origIdx),
+        );
+        deletedSummaries.push(...built);
+      }
+    }
 
     const detailedWarnings = validateRecordsDetailed(records, { kohaMode });
     const kohaReadiness = computeKohaReadiness(records);
@@ -110,6 +134,7 @@ router.post('/', upload.single('file'), async (req, res) => {
       truncatedWarnings: detailedWarnings.length > 200,
       kohaReadiness,
       ...(summaries ? { summaries } : {}),
+      deletedSummaries,
       activeRecordIndex: safeIndex,
       activeRecordOrigIndex: origIndices[safeIndex] ?? safeIndex,
       activeRecordMrk: recordsWindow[safeIndex] || '',

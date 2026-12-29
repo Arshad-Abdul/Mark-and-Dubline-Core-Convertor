@@ -18,6 +18,7 @@ import {
 import { copyToClipboard, generateId } from '../utils';
 import { MARC_CONTROL_TAGS, renderMarcLine } from '../utils/marcHighlight';
 import { getMarcTagLabel } from '../constants/marcTags';
+import HoverTip from './HoverTip';
 
 interface MarcBreakerViewProps {
   recordIndex: number;
@@ -29,6 +30,7 @@ interface MarcBreakerViewProps {
   onDirtyChange?: (dirty: boolean) => void;
   onEnrichRecord?: () => void;
   isEnriching?: boolean;
+  onDeleteRecord?: () => void;
 }
 
 interface EditableSubfield {
@@ -169,6 +171,7 @@ export default function MarcBreakerView({
   onDirtyChange,
   onEnrichRecord,
   isEnriching = false,
+  onDeleteRecord,
 }: MarcBreakerViewProps) {
   const [editorMode, setEditorMode] = useState<'structured' | 'raw'>('structured');
   const [structured, setStructured] = useState<ParsedRecord>(() => parseMrkToStructured(mrkText));
@@ -450,30 +453,57 @@ export default function MarcBreakerView({
 
         <div className="flex items-center gap-1.5">
           {onEnrichRecord && (
-            <button
-              type="button"
-              disabled={isEnriching}
-              onClick={onEnrichRecord}
-              title="Fill missing publisher, pages, abstract, subjects from OpenLibrary / CrossRef using ISBN or DOI"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] disabled:opacity-45 cursor-pointer"
+            <HoverTip
+              side="bottom"
+              heading="Enrich via ISBN / DOI"
+              text="Looks up this book's ISBN (020$a) or DOI in free OpenLibrary & CrossRef catalogs to fill in missing publisher (264), page count (300), abstract (520), and subject headings (650)."
             >
-              {isEnriching ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <BookOpenCheck className="h-3 w-3" />
-              )}
-              <span>{isEnriching ? 'Enriching…' : 'Enrich ISBN/DOI'}</span>
-            </button>
+              <button
+                type="button"
+                disabled={isEnriching}
+                onClick={onEnrichRecord}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] disabled:opacity-45 cursor-pointer"
+              >
+                {isEnriching ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <BookOpenCheck className="h-3 w-3" />
+                )}
+                <span>{isEnriching ? 'Enriching…' : 'Enrich ISBN/DOI'}</span>
+              </button>
+            </HoverTip>
           )}
 
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] cursor-pointer"
+          {onDeleteRecord && (
+            <HoverTip
+              side="bottom"
+              heading="Delete Entire Record"
+              text="Removes this whole title from the exported file. Completely reversible — restore it anytime from the Deleted tab or Undo."
+            >
+              <button
+                type="button"
+                onClick={onDeleteRecord}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-rose-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>Delete Record</span>
+              </button>
+            </HoverTip>
+          )}
+
+          <HoverTip
+            side="bottom"
+            text="Copy this record's formatted .mrk text to your clipboard."
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-            <span>{copied ? 'Copied' : 'Copy .mrk'}</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] cursor-pointer"
+            >
+              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              <span>{copied ? 'Copied' : 'Copy .mrk'}</span>
+            </button>
+          </HoverTip>
 
           {isManuallyEdited && !structuredDirty && !rawEditing && (
             <button

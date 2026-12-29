@@ -27,18 +27,32 @@ const AUTO_MAP_RULES = [
   { match: /^(url|e-?book\s*url|link|web\s*link|access\s*url|doi\s*link|856)$/i, tag: '856', ind1: '4', ind2: '0', subfield: 'u', splitDelimiter: '' },
   { match: /^(price|cost|list\s*price)$/i, tag: '020', ind1: ' ', ind2: ' ', subfield: 'c', splitDelimiter: '' },
   { match: /^(language|lang|041)$/i, tag: '041', ind1: '0', ind2: ' ', subfield: 'a', splitDelimiter: '' },
-  { match: /^(branch|home\s*branch|library|952\$?a)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'a', splitDelimiter: '' },
+  { match: /^(branch|home\s*branch|permanent\s*location|library|952\$?a)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'a', splitDelimiter: '' },
+  { match: /^(holding\s*branch|current\s*location|952\$?b)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'b', splitDelimiter: '' },
   { match: /^(location|shelving\s*location|shelf|952\$?c)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'c', splitDelimiter: '' },
+  { match: /^(date\s*acquired|accession\s*date|acq\.?\s*date|952\$?d)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'd', splitDelimiter: '' },
+  { match: /^(item\s*call\s*(no\.?|number)|full\s*call\s*(no\.?|number)|952\$?o)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'o', splitDelimiter: '' },
   { match: /^(barcode|accession\s*no\.?|accession\s*number|acc\.?\s*no\.?|952\$?p)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'p', splitDelimiter: '' },
+  { match: /^(copy\s*(no\.?|number)|952\$?t)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 't', splitDelimiter: '' },
   { match: /^(item\s*type|material\s*type|itype|952\$?y|942\$?c)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'y', splitDelimiter: '' },
+  { match: /^(public\s*note|item\s*note|copy\s*note|952\$?z)$/i, tag: '952', ind1: ' ', ind2: ' ', subfield: 'z', splitDelimiter: '' },
 ];
+
+function stripCopySuffix(clean) {
+  return clean
+    .replace(/\s*(?:_\d+|\(\d+\)|#\d+|\b(?:copy|item)\s*#?\d+|\s+\d+)$/i, '')
+    .trim();
+}
 
 function guessColumnMapping(columnName) {
   const clean = String(columnName || '').trim();
-  // Direct MARC header like "245$a" or "020$a" or "001"
-  const direct = clean.match(/^([0-9A-Za-z]{3})(?:\$([0-9A-Za-z]))?$/);
+  // Direct MARC header like "245$a", "952$p_2", "952#2$p", "952$a (2)", "952 p", "952 p_2", "001"
+  const direct = clean.match(
+    /^([0-9A-Za-z]{3})(?:#(\d+))?(?:(?:\$([0-9A-Za-z]))|(?:\s+([0-9A-Za-z])))?(?:\s*(?:_\d+|\(\d+\)|(?:copy|item)\s*#?\d+))?$/i,
+  );
   if (direct) {
-    const [, tag, sf] = direct;
+    const [, tag, , dollarSf, spaceSf] = direct;
+    const sf = dollarSf || spaceSf || '';
     return {
       sourceColumn: columnName,
       tag,
@@ -50,17 +64,20 @@ function guessColumnMapping(columnName) {
     };
   }
 
-  for (const rule of AUTO_MAP_RULES) {
-    if (rule.match.test(clean)) {
-      return {
-        sourceColumn: columnName,
-        tag: rule.tag,
-        ind1: rule.ind1,
-        ind2: rule.ind2,
-        subfield: rule.subfield,
-        splitDelimiter: rule.splitDelimiter,
-        enabled: true,
-      };
+  const normalized = stripCopySuffix(clean);
+  for (const candidate of normalized && normalized !== clean ? [clean, normalized] : [clean]) {
+    for (const rule of AUTO_MAP_RULES) {
+      if (rule.match.test(candidate)) {
+        return {
+          sourceColumn: columnName,
+          tag: rule.tag,
+          ind1: rule.ind1,
+          ind2: rule.ind2,
+          subfield: rule.subfield,
+          splitDelimiter: rule.splitDelimiter,
+          enabled: true,
+        };
+      }
     }
   }
 
@@ -159,79 +176,180 @@ export async function buildMarcFromDelimitedMapping(
     throw err;
   }
 
+  // Group non-split, non-control columns into per-tag occurrence blocks AT THE COLUMN LEVEL
+  // so repeated item blocks (e.g. 952$a..$z followed by 952$a_2..$z_2, or Barcode 1 / Barcode 2)
+  // always emit separate MARC fields even if a row leaves some subfields blank in Item #2.
+  const controlMappings = [];
+  const splitMappings = [];
+  const groupedColsByTag = new Map(); // tag -> Array<{ ind1, ind2, seenCodes: Set<string>, cols: Array<{ m, subCode }> }>
+
+  for (const m of activeMappings) {
+    const tag = String(m.tag).trim();
+    const ind1 = normalizeInd(m.ind1);
+    const ind2 = normalizeInd(m.ind2);
+    const subCode = String(m.subfield || 'a').trim().replace(/^\$/, '')[0] || 'a';
+    const delim = String(m.splitDelimiter || '');
+
+    if (isControlTag(tag)) {
+      controlMappings.push({ m, tag });
+      continue;
+    }
+    if (delim) {
+      splitMappings.push({ m, tag, ind1, ind2, subCode, delim });
+      continue;
+    }
+
+    if (!groupedColsByTag.has(tag)) groupedColsByTag.set(tag, []);
+    const groups = groupedColsByTag.get(tag);
+
+    const explicitMatch = String(m.sourceColumn || '').trim().match(/^[0-9A-Za-z]{3}#(\d+)/);
+    let targetGroup;
+    if (explicitMatch) {
+      const idx = Math.max(0, parseInt(explicitMatch[1], 10) - 1);
+      while (groups.length <= idx) {
+        groups.push({ ind1, ind2, seenCodes: new Set(), cols: [] });
+      }
+      targetGroup = groups[idx];
+    } else {
+      const lastGroup = groups[groups.length - 1];
+      if (!lastGroup || lastGroup.seenCodes.has(subCode)) {
+        targetGroup = { ind1, ind2, seenCodes: new Set(), cols: [] };
+        groups.push(targetGroup);
+      } else {
+        targetGroup = lastGroup;
+      }
+    }
+
+    targetGroup.seenCodes.add(subCode);
+    targetGroup.cols.push({ m, subCode });
+  }
+
   const slice = previewLimit > 0 ? rows.slice(0, previewLimit) : rows;
   const builtRecords = slice.map((row) => {
     const fields = [];
-    // Group non-split columns sharing the same tag into a single MARC field (e.g. 264$a+$b+$c, 952$a+$b+$c+$p+$y)
-    const groupedByTag = new Map();
 
-    for (const m of activeMappings) {
+    // 1. Control fields (001-009)
+    for (const { m, tag } of controlMappings) {
       const rawVal = String(row[m.sourceColumn] ?? '').trim();
-      if (!rawVal) continue;
-
-      const tag = String(m.tag).trim();
-      const ind1 = normalizeInd(m.ind1);
-      const ind2 = normalizeInd(m.ind2);
-      const subCode = String(m.subfield || 'a').trim().replace(/^\$/, '')[0] || 'a';
-      const delim = String(m.splitDelimiter || '');
-
-      if (isControlTag(tag)) {
-        fields.push({ tag, value: rawVal });
-        continue;
-      }
-
-      if (delim) {
-        const parts = rawVal
-          .split(delim)
-          .map((p) => p.trim())
-          .filter(Boolean);
-        for (const part of parts) {
-          fields.push({
-            tag,
-            ind1,
-            ind2,
-            subfields: [{ code: subCode, value: part }],
-          });
-        }
-        continue;
-      }
-
-      // Special case: if 100 has ';' or '|' multiple authors, put 1st in 100 and rest in 700!
-      if (tag === '100' && subCode === 'a' && /[;|]/.test(rawVal)) {
-        const authors = rawVal
-          .split(/[;|]/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-        if (authors.length > 0) {
-          fields.push({ tag: '100', ind1: ind1 === ' ' ? '1' : ind1, ind2, subfields: [{ code: 'a', value: authors[0] }] });
-          for (const extra of authors.slice(1)) {
-            fields.push({ tag: '700', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: extra }] });
-          }
-          continue;
-        }
-      }
-
-      if (!groupedByTag.has(tag)) {
-        groupedByTag.set(tag, { tag, ind1, ind2, subfields: [] });
-      }
-      const group = groupedByTag.get(tag);
-      group.subfields.push({ code: subCode, value: rawVal });
+      if (rawVal) fields.push({ tag, value: rawVal });
     }
 
-    for (const groupedField of groupedByTag.values()) {
-      // Auto-populate 952$b holding branch from 952$a if user only mapped home branch
-      if (groupedField.tag === '952') {
-        const hasA = groupedField.subfields.find((s) => s.code === 'a');
-        const hasB = groupedField.subfields.some((s) => s.code === 'b');
-        if (hasA && !hasB) {
-          groupedField.subfields.splice(1, 0, { code: 'b', value: hasA.value });
+    // Check if a holdings tag (952/852) has 1 base group + 1 delimited split column (e.g. multiple barcodes in one cell separated by ;)
+    const splitByTag = new Map();
+    for (const sm of splitMappings) {
+      if (!splitByTag.has(sm.tag)) splitByTag.set(sm.tag, []);
+      splitByTag.get(sm.tag).push(sm);
+    }
+    const consumedSplitTags = new Set();
+
+    // 2. Grouped data field occurrence blocks (e.g. 245, 264, 952 #1, 952 #2, 650 #1, 650 #2)
+    for (const [tag, groups] of groupedColsByTag.entries()) {
+      const tagSplits = splitByTag.get(tag) || [];
+      const mergeSplitIntoHoldings =
+        (tag === '952' || tag === '852') && groups.length === 1 && tagSplits.length === 1;
+
+      for (const group of groups) {
+        const subfields = [];
+        let handledMulti100 = false;
+
+        for (const { m, subCode } of group.cols) {
+          const rawVal = String(row[m.sourceColumn] ?? '').trim();
+          if (!rawVal) continue;
+
+          // Special case: if 100$a has ';' or '|' multiple authors, put 1st in 100 and rest in 700
+          if (tag === '100' && subCode === 'a' && /[;|]/.test(rawVal)) {
+            const authors = rawVal
+              .split(/[;|]/)
+              .map((p) => p.trim())
+              .filter(Boolean);
+            if (authors.length > 0) {
+              subfields.push({ code: 'a', value: authors[0] });
+              for (const extra of authors.slice(1)) {
+                fields.push({
+                  tag: '700',
+                  ind1: '1',
+                  ind2: ' ',
+                  subfields: [{ code: 'a', value: extra }],
+                });
+              }
+              handledMulti100 = true;
+              continue;
+            }
+          }
+
+          subfields.push({ code: subCode, value: rawVal });
         }
+
+        if (mergeSplitIntoHoldings) {
+          const sm = tagSplits[0];
+          const splitRaw = String(row[sm.m.sourceColumn] ?? '').trim();
+          const parts = splitRaw
+            ? splitRaw
+                .split(sm.delim)
+                .map((p) => p.trim())
+                .filter(Boolean)
+            : [];
+
+          if (parts.length > 0) {
+            consumedSplitTags.add(tag);
+            for (const part of parts) {
+              const itemSubfields = [
+                ...subfields.map((s) => ({ ...s })),
+                { code: sm.subCode, value: part },
+              ];
+              if (tag === '952') {
+                const hasA = itemSubfields.find((s) => s.code === 'a');
+                const hasB = itemSubfields.some((s) => s.code === 'b');
+                if (hasA && !hasB) {
+                  itemSubfields.splice(1, 0, { code: 'b', value: hasA.value });
+                }
+              }
+              fields.push({ tag, ind1: group.ind1, ind2: group.ind2, subfields: itemSubfields });
+            }
+            continue;
+          }
+        }
+
+        if (subfields.length === 0) continue;
+
+        // Auto-populate 952$b holding branch from 952$a if user only mapped home branch
+        if (tag === '952') {
+          const hasA = subfields.find((s) => s.code === 'a');
+          const hasB = subfields.some((s) => s.code === 'b');
+          if (hasA && !hasB) {
+            subfields.splice(1, 0, { code: 'b', value: hasA.value });
+          }
+        }
+
+        let ind1 = group.ind1;
+        let ind2 = group.ind2;
+        if (handledMulti100 && tag === '100' && ind1 === ' ') ind1 = '1';
+        if (tag === '245' && fix245Indicators) {
+          const titleA = subfields.find((s) => s.code === 'a')?.value || '';
+          ind2 = expectedNonFilingIndicator(titleA);
+        }
+
+        fields.push({ tag, ind1, ind2, subfields });
       }
-      if (groupedField.tag === '245' && fix245Indicators) {
-        const titleA = groupedField.subfields.find((s) => s.code === 'a')?.value || '';
-        groupedField.ind2 = expectedNonFilingIndicator(titleA);
+    }
+
+    // 3. Delimiter-split repeatable columns (e.g. subjects separated by ';')
+    for (const sm of splitMappings) {
+      if (consumedSplitTags.has(sm.tag)) continue;
+      const rawVal = String(row[sm.m.sourceColumn] ?? '').trim();
+      if (!rawVal) continue;
+      const parts = rawVal
+        .split(sm.delim)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      for (const part of parts) {
+        fields.push({
+          tag: sm.tag,
+          ind1: sm.ind1,
+          ind2: sm.ind2,
+          subfields: [{ code: sm.subCode, value: part }],
+        });
       }
-      fields.push(groupedField);
     }
 
     if (kohaItemType942c && String(kohaItemType942c).trim()) {

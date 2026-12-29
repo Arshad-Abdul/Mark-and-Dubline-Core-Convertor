@@ -51,10 +51,26 @@ export async function loadTabularRecords(buffer, filename = '') {
             }
           }
         }
-        // raw: false converts numbers and dates into formatted strings
-        const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
-        if (rows && rows.length > 0) {
-          return rows;
+        // Read as 2D array and disambiguate duplicate headers consistently with CSV (_2, _3, ...)
+        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false });
+        if (matrix && matrix.length > 1) {
+          const rawHeader = Array.isArray(matrix[0]) ? matrix[0] : [];
+          const headers = disambiguateHeaders(rawHeader);
+          const rows = [];
+          for (let r = 1; r < matrix.length; r += 1) {
+            const cells = Array.isArray(matrix[r]) ? matrix[r] : [];
+            const obj = {};
+            let hasAnyValue = false;
+            for (let c = 0; c < headers.length; c += 1) {
+              const val = cells[c] == null ? '' : String(cells[c]);
+              if (val.trim() !== '') hasAnyValue = true;
+              obj[headers[c]] = val;
+            }
+            if (hasAnyValue) rows.push(obj);
+          }
+          if (rows.length > 0) {
+            return rows;
+          }
         }
       }
     } catch (excelErr) {

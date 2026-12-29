@@ -33,6 +33,7 @@ import {
   parseContentDispositionFilename,
 } from '../utils';
 import MarcSyntaxBlock from './MarcSyntaxBlock';
+import HoverTip from './HoverTip';
 
 interface CitationPreview {
   sessionId?: string;
@@ -412,25 +413,38 @@ export default function CitationConverter({
               <div role="tablist" aria-label="Citation views" className="flex items-center gap-0.5 h-full">
                 {(
                   [
-                    ['dc', `DSpace Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`],
-                    ['marc', 'MARC21 Preview (.mrk)'],
-                    ['duplicates', `Duplicates (${preview?.duplicateCount ?? 0})`],
-                  ] as [CitationView, string][]
-                ).map(([v, label]) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeView === v}
-                    onClick={() => setActiveView(v)}
-                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
-                      activeView === v
-                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
-                        : 'border-transparent text-zinc-600 dark:text-zinc-400'
-                    }`}
-                  >
-                    {label}
-                  </button>
+                    [
+                      'dc',
+                      `DSpace Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`,
+                      'Preview how your BibTeX/RIS entries map into DSpace Dublin Core columns (dc.title, dc.contributor.author, dc.identifier.doi).',
+                    ],
+                    [
+                      'marc',
+                      'MARC21 Preview (.mrk)',
+                      'Preview the first 5 references converted directly into MARC21 (.mrk) catalog records.',
+                    ],
+                    [
+                      'duplicates',
+                      `Duplicates (${preview?.duplicateCount ?? 0})`,
+                      'Shows entries sharing the same DOI or Title so you can deduplicate them before export.',
+                    ],
+                  ] as [CitationView, string, string][]
+                ).map(([v, label, tip]) => (
+                  <HoverTip key={v} side="bottom" className="h-full flex" text={tip}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeView === v}
+                      onClick={() => setActiveView(v)}
+                      className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                        activeView === v
+                          ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                          : 'border-transparent text-zinc-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  </HoverTip>
                 ))}
               </div>
 
@@ -584,97 +598,138 @@ export default function CitationConverter({
                 <div className="flex flex-col gap-1">
                   {(
                     [
-                      ['dspace-csv', 'DSpace Dublin Core', '.csv'],
-                      ['mrc', 'MARC21 Binary (ISO 2709)', '.mrc'],
-                      ['mrk', 'MARC21 Breaker Text', '.mrk'],
-                      ['marcxml', 'MARCXML (LoC slim)', '.xml'],
-                    ] as [ExportTarget, string, string][]
-                  ).map(([val, label, ext]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setTarget(val)}
-                      className={`flex items-center justify-between px-2.5 py-1.5 rounded border text-left cursor-pointer ${
-                        target === val
-                          ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200 font-semibold'
-                          : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200'
-                      }`}
-                    >
-                      <span>{label}</span>
-                      <span className="font-mono text-[11px] text-zinc-500">{ext}</span>
-                    </button>
+                      [
+                        'dspace-csv',
+                        'DSpace Dublin Core',
+                        '.csv',
+                        'Exports a DSpace 5–8 batch metadata CSV with || multi-value delimiters and your Collection Handle.',
+                      ],
+                      [
+                        'mrc',
+                        'MARC21 Binary (ISO 2709)',
+                        '.mrc',
+                        'Exports standard binary MARC21 (.mrc) ready to stage & import into Koha, Alma, or Symphony.',
+                      ],
+                      [
+                        'mrk',
+                        'MARC21 Breaker Text',
+                        '.mrk',
+                        'Exports human-readable MarcEdit .mrk text that you can review or open in MARC21 Workbench.',
+                      ],
+                      [
+                        'marcxml',
+                        'MARCXML (LoC slim)',
+                        '.xml',
+                        'Exports Library of Congress MARCXML (.xml) for XML workflows and repository ingest.',
+                      ],
+                    ] as [ExportTarget, string, string, string][]
+                  ).map(([val, label, ext, tip]) => (
+                    <HoverTip key={val} side="left" block heading={`${label} (${ext})`} text={tip}>
+                      <button
+                        type="button"
+                        onClick={() => setTarget(val)}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded border text-left cursor-pointer ${
+                          target === val
+                            ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200 font-semibold'
+                            : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        <span className="font-mono text-[11px] text-zinc-500">{ext}</span>
+                      </button>
+                    </HoverTip>
                   ))}
                 </div>
               </div>
 
               {(preview?.duplicateCount ?? 0) > 0 && (
-                <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
-                    <span className="font-semibold">{preview?.duplicateCount} duplicate(s) found</span>
-                    <button type="button" onClick={() => setActiveView('duplicates')} className="underline cursor-pointer">
-                      Inspect
-                    </button>
+                <HoverTip
+                  side="left"
+                  block
+                  text="When checked, keeps the first reference and removes later duplicates (matched by DOI or Title) before exporting."
+                >
+                  <div className="w-full p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
+                      <span className="font-semibold">{preview?.duplicateCount} duplicate(s) found</span>
+                      <button type="button" onClick={() => setActiveView('duplicates')} className="underline cursor-pointer">
+                        Inspect
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deduplicate}
+                        onChange={(e) => {
+                          setDeduplicate(e.target.checked);
+                          if (file) fetchPreview(file, maxAuthors, collectionHandle, e.target.checked, true);
+                        }}
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Remove duplicate entries on export</span>
+                    </label>
                   </div>
-                  <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={deduplicate}
-                      onChange={(e) => {
-                        setDeduplicate(e.target.checked);
-                        if (file) fetchPreview(file, maxAuthors, collectionHandle, e.target.checked, true);
-                      }}
-                      className="accent-[#0F4C81]"
-                    />
-                    <span>Remove duplicate entries on export</span>
-                  </label>
-                </div>
+                </HoverTip>
               )}
 
               {target === 'dspace-csv' && (
                 <>
-                  <div>
-                    <label htmlFor="cit-handle" className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
-                      DSpace Collection Handle <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      id="cit-handle"
-                      type="text"
-                      value={collectionHandle}
-                      onChange={(e) => handleHandleChange(e.target.value)}
-                      placeholder="e.g. 123456789/42"
-                      className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
-                        handleWarning ? 'border-rose-500' : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81]'
-                      }`}
-                    />
-                    {handleWarning && (
-                      <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
-                        Enter your DSpace collection handle before exporting CSV.
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">Max Authors</span>
-                    <div className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
-                      {[5, 10, 20, 50, 0].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => {
-                            setMaxAuthors(n);
-                            if (file) fetchPreview(file, n, collectionHandle, deduplicate, true);
-                          }}
-                          className={`rounded py-1 text-xs font-mono cursor-pointer ${
-                            maxAuthors === n
-                              ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                              : 'text-zinc-600 dark:text-zinc-400'
-                          }`}
-                        >
-                          {n === 0 ? 'All' : n}
-                        </button>
-                      ))}
+                  <HoverTip
+                    side="left"
+                    block
+                    heading="DSpace Collection Handle"
+                    text="Paste your DSpace target collection handle (e.g. 123456789/42). Required so DSpace knows which collection to place imported citations in."
+                  >
+                    <div className="w-full">
+                      <label htmlFor="cit-handle" className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
+                        DSpace Collection Handle <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="cit-handle"
+                        type="text"
+                        value={collectionHandle}
+                        onChange={(e) => handleHandleChange(e.target.value)}
+                        placeholder="e.g. 123456789/42"
+                        className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
+                          handleWarning ? 'border-rose-500' : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81]'
+                        }`}
+                      />
+                      {handleWarning && (
+                        <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
+                          Enter your DSpace collection handle before exporting CSV.
+                        </p>
+                      )}
                     </div>
-                  </div>
+                  </HoverTip>
+
+                  <HoverTip
+                    side="left"
+                    block
+                    heading="Max Authors per Record"
+                    text="Limits how many authors are written into dc.contributor.author per citation. Select 'All' to include every author."
+                  >
+                    <div className="w-full">
+                      <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">Max Authors</span>
+                      <div className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
+                        {[5, 10, 20, 50, 0].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => {
+                              setMaxAuthors(n);
+                              if (file) fetchPreview(file, n, collectionHandle, deduplicate, true);
+                            }}
+                            className={`rounded py-1 text-xs font-mono cursor-pointer ${
+                              maxAuthors === n
+                                ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                                : 'text-zinc-600 dark:text-zinc-400'
+                            }`}
+                          >
+                            {n === 0 ? 'All' : n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </HoverTip>
 
                   <CsvEncodingPicker
                     idPrefix="cit"
