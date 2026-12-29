@@ -16,8 +16,9 @@ import {
   reconstructOpenAlexAbstract,
   worksToRis,
 } from '../src/lib/openScholarlyApis.js';
+import { isSafeViafPersonalMatch } from '../src/lib/marcAudit.js';
 import { scopusCsvToDublinCoreCsv } from '../src/lib/scopusDublinCore.js';
-import { citationsToDublinCore } from '../src/lib/citationParser.js';
+import { citationsToDublinCore, parseBibtex } from '../src/lib/citationParser.js';
 import { buildMarcFromDelimitedMapping } from '../src/lib/delimitedToMarc.js';
 
 describe('Open & Free APIs Integration (All 15 APIs + LRU Cache)', () => {
@@ -189,6 +190,42 @@ describe('Open & Free APIs Integration (All 15 APIs + LRU Cache)', () => {
     expect(q5.family).toBe('Murty');
     expect(q5.nameClauses[0]).toBe('given-names:"Budaraju" AND family-name:"Murty"');
     expect(q5.nameClauses[1]).toContain('given-names:"BS"');
+  });
+
+  it('guards VIAF batch standardization against multi-author or mismatched headings and decodes LaTeX dotless-i', () => {
+    expect(
+      isSafeViafPersonalMatch('Cetto, Ana María; de la Peña, Luis', {
+        label: 'Cetto, Ana María',
+        uri: 'https://viaf.org/viaf/123',
+        nametype: 'personal',
+      }),
+    ).toBe(false);
+    expect(
+      isSafeViafPersonalMatch('Toyin Falola', {
+        label: 'Toyin Falola International Conference',
+        uri: 'https://viaf.org/viaf/456',
+        nametype: 'corporate',
+      }),
+    ).toBe(false);
+    expect(
+      isSafeViafPersonalMatch('O\'Riordan, Lenton', {
+        label: 'Smith, John',
+        uri: 'https://viaf.org/viaf/789',
+        nametype: 'personal',
+      }),
+    ).toBe(false);
+    expect(
+      isSafeViafPersonalMatch('Toyin Falola', {
+        label: 'Falola, Toyin, 1953-',
+        uri: 'https://viaf.org/viaf/109356800',
+        nametype: 'personal',
+      }),
+    ).toBe(true);
+
+    const parsed = parseBibtex(
+      '@article{k1, title={Test}, author={Garc{\\\'\\i}a, Mar{\\\'\\i}a and Mart{\\\'\\i}nez, Jos{\\\'e}}, year={2025}}',
+    );
+    expect(parsed[0].authors).toEqual(['García, María', 'Martínez, José']);
   });
 
   it('filters short junk OpenLibrary notes from 520 abstracts', () => {

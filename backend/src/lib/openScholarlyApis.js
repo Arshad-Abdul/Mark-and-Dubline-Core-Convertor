@@ -239,8 +239,144 @@ export async function fetchOpenAlexWork({ doi = '', title = '', url: landingUrl 
   return null;
 }
 
+function normalizeEuropePmcRecord(r, fallbackPmid = '', fallbackDoi = '') {
+  if (!r) return null;
+  const authors = (r.authorList?.author || [])
+    .map((a) => a.fullName || [a.lastName, a.firstName].filter(Boolean).join(', '))
+    .filter(Boolean);
+  const keywords = [
+    ...(r.keywordList?.keyword || []),
+    ...(r.meshHeadingList?.meshHeading || []).map((m) => m.descriptorName),
+  ]
+    .filter(Boolean)
+    .slice(0, 8);
+  const oaPdfUrl =
+    (r.fullTextUrlList?.fullTextUrl || []).find((u) => u.availabilityCode === 'OA')?.url || '';
+
+  return {
+    source: 'Europe PMC',
+    title: stripHtml(r.title || ''),
+    authors,
+    year: r.pubYear ? String(r.pubYear) : '',
+    journal: r.journalInfo?.journal?.title || r.journalTitle || '',
+    volume: r.journalInfo?.volume || '',
+    issue: r.journalInfo?.issue || '',
+    pages: r.pageInfo || '',
+    issn: cleanIssn(r.journalInfo?.journal?.issn || ''),
+    publisher: '',
+    doi: cleanDoi(r.doi || fallbackDoi),
+    pmid: r.pmid || fallbackPmid,
+    pmcid: r.pmcid || '',
+    type: 'article',
+    abstract: stripHtml(r.abstractText || ''),
+    keywords: [...new Set(keywords)],
+    isOa: r.isOpenAccess === 'Y',
+    oaPdfUrl,
+    license: '',
+    retracted: false,
+  };
+}
+
 /**
- * API #8B: OpenAlex Institution Works Search (supports up to 1,000 works/call + year range + cursor pagination!)
+ * Fallback Institution Works Search via free Europe PMC (AFF:"<canonicalName>", no API key, no IP budget!)
+ */
+async function fetchEuropePmcByInstitution(
+  canonicalName,
+  { limit = 25, yearFrom = '', yearTo = '', cursor = '*' } = {},
+) {
+  const cap = Math.min(300, Math.max(1, parseInt(String(limit), 10) || 25));
+  const from = parseInt(String(yearFrom || '').trim(), 10);
+  const to = parseInt(String(yearTo || '').trim(), 10);
+  const lo = Number.isInteger(from) && from >= 1700 && from <= 2100 ? from : null;
+  const hi = Number.isInteger(to) && to >= 1700 && to <= 2100 ? to : null;
+
+  const queryParts = [`AFF:"${escapeLuceneTerm(canonicalName)}"`];
+  if (lo && hi) queryParts.push(`PUB_YEAR:[${Math.min(lo, hi)} TO ${Math.max(lo, hi)}]`);
+  else if (lo) queryParts.push(`PUB_YEAR:[${lo} TO 2100]`);
+  else if (hi) queryParts.push(`PUB_YEAR:[1700 TO ${hi}]`);
+  const queryStr = queryParts.join(' AND ');
+
+  let cursorMark = cursor && cursor.startsWith('epmc:') ? cursor.slice(5) : '*';
+  let totalAvailable = 0;
+  const works = [];
+  let pages = 0;
+  const maxPages = Math.min(4, Math.ceil(cap / 100) + 1);
+
+  while (works.length < cap && cursorMark && pages < maxPages) {
+    const pageSize = Math.min(100, Math.max(1, cap - works.length));
+    const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(queryStr)}&format=json&resultType=core&pageSize=${pageSize}&sort=P_PDATE_D%20desc&cursorMark=${encodeURIComponent(cursorMark)}`;
+    const data = await cachedFetchJson(
+      `epmc-inst:${queryStr.toLowerCase()}:${pageSize}:${cursorMark}`,
+      url,
+      { timeoutMs: 8500 },
+    );
+    const list = data?.resultList?.result;
+    if (!Array.isArray(list) || list.length === 0) break;
+
+    if (pages === 0 && typeof data.hitCount === 'number') {
+      totalAvailable = data.hitCount;
+    }
+    for (const r of list) {
+      const w = normalizeEuropePmcRecord(r);
+      if (w?.title) works.push(w);
+    }
+    const nextMark = data.nextCursorMark || '';
+    pages += 1;
+    if (!nextMark || nextMark === cursorMark || list.length < pageSize) {
+      cursorMark = '';
+      break;
+    }
+    cursorMark = nextMark;
+  }
+
+  return {
+    works: works.slice(0, cap),
+    totalAvailable: totalAvailable || works.length,
+    nextCursor: cursorMark ? `epmc:${cursorMark}` : '',
+    hasMore: Boolean(cursorMark) && works.length < totalAvailable,
+  };
+}
+
+/**
+ * Secondary Fallback Institution Works Search via CrossRef ROR filter (filter=ror-id:..., free & no key!)
+ */
+async function fetchCrossRefByRorId(
+  rorId,
+  { limit = 25, yearFrom = '', yearTo = '', cursor = '' } = {},
+) {
+  if (!rorId) return { works: [], totalAvailable: 0, nextCursor: '', hasMore: false };
+  const cap = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 25));
+  const offset =
+    cursor && cursor.startsWith('cr:') ? Math.max(0, parseInt(cursor.slice(3), 10) || 0) : 0;
+
+  const from = parseInt(String(yearFrom || '').trim(), 10);
+  const to = parseInt(String(yearTo || '').trim(), 10);
+  const filters = [`ror-id:${rorId}`];
+  if (Number.isInteger(from) && from >= 1700 && from <= 2100) filters.push(`from-pub-date:${from}-01-01`);
+  if (Number.isInteger(to) && to >= 1700 && to <= 2100) filters.push(`until-pub-date:${to}-12-31`);
+
+  const filterStr = filters.join(',');
+  const url = `https://api.crossref.org/works?filter=${encodeURIComponent(filterStr)}&sort=published&order=desc&rows=${cap}&offset=${offset}`;
+  const data = await cachedFetchJson(`cr-ror:${filterStr}:${cap}:${offset}`, url, {
+    timeoutMs: 8500,
+  });
+  const items = Array.isArray(data?.message?.items) ? data.message.items : [];
+  const totalAvailable = Number(data?.message?.['total-results'] || items.length);
+  const works = items.map(parseCrossRefWork).filter((w) => w?.title);
+  const nextOffset = offset + items.length;
+  const hasMore = items.length === cap && nextOffset < totalAvailable;
+
+  return {
+    works,
+    totalAvailable,
+    nextCursor: hasMore ? `cr:${nextOffset}` : '',
+    hasMore,
+  };
+}
+
+/**
+ * API #8B: OpenAlex Institution Works Search (+ automatic ROR v2 -> Europe PMC -> CrossRef ROR fallback!)
+ * Supports up to 1,000 works/call + year range + cursor pagination even when OpenAlex hits shared-IP 429.
  */
 export async function fetchOpenAlexByInstitution(query, optsOrLimit = 25) {
   const clean = String(query || '').trim();
@@ -251,7 +387,45 @@ export async function fetchOpenAlexByInstitution(query, optsOrLimit = 25) {
       ? optsOrLimit
       : { limit: optsOrLimit };
   const cap = Math.min(1000, Math.max(1, parseInt(String(opts.limit || 25), 10) || 25));
+  const rawCursor = String(opts.cursor || '*').trim();
 
+  // Direct continuation on Europe PMC or CrossRef fallback cursor
+  if (rawCursor.startsWith('epmc:') || rawCursor.startsWith('cr:')) {
+    const rorInst = await resolveInstitutionViaRor(clean);
+    const canonicalName = rorInst?.name || clean;
+    if (rawCursor.startsWith('epmc:')) {
+      const epmc = await fetchEuropePmcByInstitution(canonicalName, {
+        limit: cap,
+        yearFrom: opts.yearFrom,
+        yearTo: opts.yearTo,
+        cursor: rawCursor,
+      });
+      return {
+        institution: `${canonicalName} (via Europe PMC)`,
+        institutionId: rorInst?.rorId || '',
+        totalAvailable: epmc.totalAvailable,
+        nextCursor: epmc.nextCursor,
+        hasMore: epmc.hasMore,
+        works: epmc.works,
+      };
+    }
+    const cr = await fetchCrossRefByRorId(rorInst?.rorId || '', {
+      limit: cap,
+      yearFrom: opts.yearFrom,
+      yearTo: opts.yearTo,
+      cursor: rawCursor,
+    });
+    return {
+      institution: `${canonicalName} (via CrossRef ROR)`,
+      institutionId: rorInst?.rorId || '',
+      totalAvailable: cr.totalAvailable,
+      nextCursor: cr.nextCursor,
+      hasMore: cr.hasMore,
+      works: cr.works,
+    };
+  }
+
+  // Primary: OpenAlex (fastest, widest coverage across all disciplines)
   const instUrl = withOpenAlexParams(
     `https://api.openalex.org/institutions?search=${encodeURIComponent(clean)}&per-page=1`,
   );
@@ -259,26 +433,71 @@ export async function fetchOpenAlexByInstitution(query, optsOrLimit = 25) {
     timeoutMs: 5500,
   });
   const inst = instData?.results?.[0];
-  if (!inst?.id) return { institution: '', totalAvailable: 0, nextCursor: '', hasMore: false, works: [] };
+  if (inst?.id) {
+    const instId = inst.id.split('/').pop();
+    const yearFilter = buildYearFilter(opts.yearFrom, opts.yearTo);
+    const filterStr = [`authorships.institutions.id:${instId}`, yearFilter].filter(Boolean).join(',');
 
-  const instId = inst.id.split('/').pop();
-  const yearFilter = buildYearFilter(opts.yearFrom, opts.yearTo);
-  const filterStr = [`authorships.institutions.id:${instId}`, yearFilter].filter(Boolean).join(',');
+    const paged = await fetchOpenAlexWorksPaged(filterStr, {
+      limit: cap,
+      cursor: rawCursor || '*',
+      cachePrefix: 'oa-inst-works',
+    });
 
-  const paged = await fetchOpenAlexWorksPaged(filterStr, {
+    if (paged.works.length > 0) {
+      return {
+        institution: inst.display_name || clean,
+        institutionId: instId,
+        totalAvailable: paged.totalAvailable,
+        nextCursor: paged.nextCursor,
+        hasMore: paged.hasMore,
+        works: paged.works,
+      };
+    }
+  }
+
+  // Automatic Fallback when OpenAlex is rate-limited (429) or misses an institution:
+  // ROR v2 canonical name + ROR ID -> Europe PMC -> CrossRef ROR
+  const rorInst = await resolveInstitutionViaRor(clean);
+  const canonicalName = rorInst?.name || clean;
+
+  const epmc = await fetchEuropePmcByInstitution(canonicalName, {
     limit: cap,
-    cursor: opts.cursor || '*',
-    cachePrefix: 'oa-inst-works',
+    yearFrom: opts.yearFrom,
+    yearTo: opts.yearTo,
+    cursor: '*',
   });
+  if (epmc.works.length > 0) {
+    return {
+      institution: `${canonicalName} (via Europe PMC)`,
+      institutionId: rorInst?.rorId || '',
+      totalAvailable: epmc.totalAvailable,
+      nextCursor: epmc.nextCursor,
+      hasMore: epmc.hasMore,
+      works: epmc.works,
+    };
+  }
 
-  return {
-    institution: inst.display_name || clean,
-    institutionId: instId,
-    totalAvailable: paged.totalAvailable,
-    nextCursor: paged.nextCursor,
-    hasMore: paged.hasMore,
-    works: paged.works,
-  };
+  if (rorInst?.rorId) {
+    const cr = await fetchCrossRefByRorId(rorInst.rorId, {
+      limit: cap,
+      yearFrom: opts.yearFrom,
+      yearTo: opts.yearTo,
+      cursor: '',
+    });
+    if (cr.works.length > 0) {
+      return {
+        institution: `${canonicalName} (via CrossRef ROR)`,
+        institutionId: rorInst.rorId,
+        totalAvailable: cr.totalAvailable,
+        nextCursor: cr.nextCursor,
+        hasMore: cr.hasMore,
+        works: cr.works,
+      };
+    }
+  }
+
+  return { institution: canonicalName, totalAvailable: 0, nextCursor: '', hasMore: false, works: [] };
 }
 
 function escapeLuceneTerm(raw) {
@@ -379,7 +598,11 @@ async function resolveInstitutionViaRor(query) {
     top.names?.[0]?.value ||
     clean;
   const country = top.locations?.[0]?.geonames_details?.country_code || '';
-  return { name: String(displayName).trim(), country: String(country).trim() };
+  return {
+    rorId: String(top.id || '').trim(),
+    name: String(displayName).trim(),
+    country: String(country).trim(),
+  };
 }
 
 /**
@@ -630,9 +853,10 @@ export async function fetchOpenAlexByAuthor(query, optsOrLimit = 100) {
       yearFrom: opts.yearFrom,
       yearTo: opts.yearTo,
       cursor: opts.cursor,
+      authorLabel: opts.authorLabel,
     });
     return {
-      authorName: String(opts.authorLabel || '').trim() || `ORCID ${orcidId}`,
+      authorName: String(opts.authorLabel || '').trim() || orcidRes.personName || `ORCID ${orcidId}`,
       authorId: `orcid:${orcidId}`,
       orcid: orcidId,
       totalAvailable: orcidRes.totalAvailable,
@@ -710,10 +934,15 @@ export async function fetchUnpaywallByDoi(doi) {
       ? licenseCode
       : `https://creativecommons.org/licenses/${licenseCode.replace(/^cc-/i, '')}/4.0/`
     : '';
+  const isDoab = /doabooks\.org|oapen/i.test(
+    `${best.pmh_id || ''} ${best.repository_institution || ''} ${best.url || ''}`,
+  );
 
   return {
     source: 'Unpaywall',
     isOa: Boolean(data.is_oa),
+    isDoab,
+    repository: String(best.repository_institution || '').trim(),
     oaStatus: data.oa_status || 'closed',
     license: licenseCode,
     licenseUri,
@@ -819,8 +1048,23 @@ export async function findDoiByTitleCrossRef(title, author = '', year = '') {
   return parseCrossRefWork(top);
 }
 
+async function fetchOrcidPersonName(orcid) {
+  const url = `https://pub.orcid.org/v3.0/${encodeURIComponent(orcid)}/person`;
+  const data = await cachedFetchJson(`orcid-person:${orcid}`, url, {
+    timeoutMs: 4500,
+    headers: { Accept: 'application/orcid+json' },
+  });
+  const nameObj = data?.name;
+  if (!nameObj) return '';
+  const credit = String(nameObj['credit-name']?.value || '').trim();
+  if (credit) return credit;
+  const given = String(nameObj['given-names']?.value || '').trim();
+  const family = String(nameObj['family-name']?.value || '').trim();
+  return family && given ? `${family}, ${given}` : [given, family].filter(Boolean).join(' ').trim();
+}
+
 /**
- * API #11: ORCID Public API + OpenAlex ORCID Fallback + Batch DOI Hydration (up to 500 works in ~3-5s!)
+ * API #11: ORCID Public API + OpenAlex ORCID Fallback + Full Batch DOI Hydration
  */
 export async function fetchOrcidWorks(rawOrcid, optsOrLimit = 100) {
   const clean = String(rawOrcid || '')
@@ -906,27 +1150,37 @@ export async function fetchOrcidWorks(rawOrcid, optsOrLimit = 100) {
 
   // Batch-hydrate all DOIs via OpenAlex (50 DOIs per 1 request — 15x faster than per-DOI lookups!)
   const doisToHydrate = sliced.map((s) => s.doi).filter(Boolean);
-  const oaMap = await batchHydrateDoisViaOpenAlex(doisToHydrate);
+  const [oaMap, personName] = await Promise.all([
+    batchHydrateDoisViaOpenAlex(doisToHydrate),
+    opts.authorLabel ? Promise.resolve(String(opts.authorLabel).trim()) : fetchOrcidPersonName(clean),
+  ]);
 
-  // Fallback CrossRef/DataCite for any DOIs missed by OpenAlex (capped at 20 individual calls for speed)
-  const missedDois = [...new Set(doisToHydrate.filter((d) => !oaMap.has(d.toLowerCase())))].slice(0, 20);
+  // Fallback CrossRef/DataCite for ALL DOIs missed by OpenAlex (up to 100/batch, concurrency 5 — prevents blank authors when OA hits 429!)
+  const missedDois = [...new Set(doisToHydrate.filter((d) => !oaMap.has(d.toLowerCase())))].slice(0, 100);
   const fallbackMap = new Map();
   if (missedDois.length > 0) {
-    await runBoundedPool(missedDois, 4, async (doi) => {
+    await runBoundedPool(missedDois, 5, async (doi) => {
       const resolved = (await fetchCrossRefByDoi(doi)) || (await fetchDataCiteByDoi(doi));
       if (resolved) fallbackMap.set(doi.toLowerCase(), resolved);
     });
   }
 
+  const fallbackAuthorName = String(personName || '').replace(/\s*\([^)]+\)\s*$/, '').trim();
+
   const works = sliced
     .map((s) => {
       const key = s.doi.toLowerCase();
-      if (s.doi && oaMap.has(key)) return oaMap.get(key);
-      if (s.doi && fallbackMap.has(key)) return fallbackMap.get(key);
+      const hydrated = (s.doi && oaMap.get(key)) || (s.doi && fallbackMap.get(key)) || null;
+      if (hydrated) {
+        if ((!hydrated.authors || hydrated.authors.length === 0) && fallbackAuthorName) {
+          return { ...hydrated, authors: [fallbackAuthorName] };
+        }
+        return hydrated;
+      }
       return {
         source: 'ORCID',
         title: s.title,
-        authors: [],
+        authors: fallbackAuthorName ? [fallbackAuthorName] : [],
         year: s.year,
         journal: s.journal,
         volume: '',
@@ -947,10 +1201,11 @@ export async function fetchOrcidWorks(rawOrcid, optsOrLimit = 100) {
 
   return {
     orcid: clean,
+    personName: fallbackAuthorName,
     totalAvailable,
     nextCursor: hasMoreOrcid ? String(nextOffset) : '',
     hasMore: hasMoreOrcid,
-    sourceUsed: 'ORCID + OpenAlex Batch',
+    sourceUsed: oaMap.size > 0 ? 'ORCID + OpenAlex Batch' : 'ORCID + CrossRef',
     works,
   };
 }
@@ -1025,42 +1280,7 @@ export async function fetchEuropePmc({ pmid = '', doi = '' } = {}) {
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&format=json&resultType=core&pageSize=1`;
   const data = await cachedFetchJson(`epmc:${query.toLowerCase()}`, url, { timeoutMs: 5500 });
   const r = data?.resultList?.result?.[0];
-  if (!r) return null;
-
-  const authors = (r.authorList?.author || [])
-    .map((a) => a.fullName || [a.lastName, a.firstName].filter(Boolean).join(', '))
-    .filter(Boolean);
-  const keywords = [
-    ...(r.keywordList?.keyword || []),
-    ...(r.meshHeadingList?.meshHeading || []).map((m) => m.descriptorName),
-  ]
-    .filter(Boolean)
-    .slice(0, 8);
-  const oaPdfUrl =
-    (r.fullTextUrlList?.fullTextUrl || []).find((u) => u.availabilityCode === 'OA')?.url || '';
-
-  return {
-    source: 'Europe PMC',
-    title: stripHtml(r.title || ''),
-    authors,
-    year: r.pubYear ? String(r.pubYear) : '',
-    journal: r.journalInfo?.journal?.title || r.journalTitle || '',
-    volume: r.journalInfo?.volume || '',
-    issue: r.journalInfo?.issue || '',
-    pages: r.pageInfo || '',
-    issn: cleanIssn(r.journalInfo?.journal?.issn || ''),
-    publisher: '',
-    doi: cleanDoi(r.doi || d),
-    pmid: r.pmid || cleanPmid,
-    pmcid: r.pmcid || '',
-    type: 'article',
-    abstract: stripHtml(r.abstractText || ''),
-    keywords: [...new Set(keywords)],
-    isOa: r.isOpenAccess === 'Y',
-    oaPdfUrl,
-    license: '',
-    retracted: false,
-  };
+  return normalizeEuropePmcRecord(r, cleanPmid, d);
 }
 
 /**

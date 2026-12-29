@@ -473,6 +473,37 @@ function sortFields(fields) {
   });
 }
 
+function normalizeNameToken(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Guards batch VIAF standardization against overwriting multi-author strings
+ * (e.g. "Cetto, Ana María; de la Peña, Luis") or replacing with unrelated headings.
+ */
+export function isSafeViafPersonalMatch(rawName, hit) {
+  const src = String(rawName || '').trim();
+  if (!src || !hit?.label || !hit?.uri) return false;
+  // Never overwrite multi-author combined strings
+  if (/[;|]|\s+and\s+|\s*&\s*/i.test(src)) return false;
+  if (hit.nametype && String(hit.nametype).toLowerCase() !== 'personal') return false;
+
+  const surnameRaw = src.includes(',')
+    ? src.split(',')[0].trim()
+    : src.split(/\s+/).filter(Boolean).pop() || '';
+  const surname = normalizeNameToken(surnameRaw).split(/\s+/).pop() || '';
+  if (surname.length < 2) return false;
+
+  const hitWords = new Set(normalizeNameToken(hit.label).split(/\s+/).filter(Boolean));
+  return hitWords.has(surname);
+}
+
 /**
  * Enriches selected MARC records via our full 7+ Open API waterfall:
  *   Library of Congress SRU -> Harvard LibraryCloud -> OpenLibrary (+ Covers) ->
@@ -507,10 +538,13 @@ export async function enrichMarcRecords(
         if (f.subfields.some((s) => s.code === '0' && /viaf\.org/i.test(s.value))) continue;
         const sfA = f.subfields.find((s) => s.code === 'a');
         if (!sfA?.value) continue;
-        const hits = await lookupViafAuthorities(sfA.value, 1);
-        if (hits.length > 0 && hits[0].uri) {
-          sfA.value = hits[0].label;
-          f.subfields.push({ code: '0', value: hits[0].uri });
+        // Skip multi-author combined strings safely
+        if (/[;|]|\s+and\s+|\s*&\s*/i.test(sfA.value)) continue;
+        const hits = await lookupViafAuthorities(sfA.value, 5);
+        const safeHit = hits.find((h) => isSafeViafPersonalMatch(sfA.value, h));
+        if (safeHit) {
+          sfA.value = safeHit.label;
+          f.subfields.push({ code: '0', value: safeHit.uri });
           added.push(`${f.tag}$0`);
         }
       }
@@ -530,16 +564,16 @@ export async function enrichMarcRecords(
       return;
     }
 
-    // Mode B: DOAB Open Access Tagger only
+    // Mode B: Open Access eBook Tagger (DOAB / OAPEN via Unpaywall + CrossRef ISBN->DOI)
     if (doabOnly) {
       const doab = await fetchDoabByIdentifier(isbn, doi);
       if (!doab) {
-        details[slotIdx] = { recordIndex: idx, status: 'not_found', identifier: isbn || doi, reason: 'Not listed in DOAB' };
+        details[slotIdx] = { recordIndex: idx, status: 'not_found', identifier: isbn || doi, reason: 'Not verified as Open Access in DOAB / Unpaywall' };
         return;
       }
       const added = [];
       if (!fields.some((f) => f.tag === '506')) {
-        fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: 'Open access (DOAB verified)' }] });
+        fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: `Open access (${doab.source || 'DOAB / Unpaywall'})` }] });
         added.push('506');
       }
       if (doab.license && !fields.some((f) => f.tag === '540')) {
@@ -553,7 +587,7 @@ export async function enrichMarcRecords(
           ind2: '0',
           subfields: [
             { code: 'u', value: doab.openAccessUrl },
-            { code: 'z', value: 'Open Access eBook (DOAB)' },
+            { code: 'z', value: `Open Access eBook (${doab.source || 'DOAB'})` },
           ],
         });
         added.push('856');
@@ -561,9 +595,9 @@ export async function enrichMarcRecords(
       if (added.length > 0) {
         sortFields(fields);
         edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
-        details[slotIdx] = { recordIndex: idx, status: 'enriched', source: 'DOAB', identifier: isbn || doi, added };
+        details[slotIdx] = { recordIndex: idx, status: 'enriched', source: doab.source || 'DOAB / Unpaywall', identifier: isbn || doi, added };
       } else {
-        details[slotIdx] = { recordIndex: idx, status: 'complete', source: 'DOAB', identifier: isbn || doi, reason: 'Already tagged with 506/540/856' };
+        details[slotIdx] = { recordIndex: idx, status: 'complete', source: doab.source || 'DOAB / Unpaywall', identifier: isbn || doi, reason: 'Already tagged with 506/540/856' };
       }
       return;
     }

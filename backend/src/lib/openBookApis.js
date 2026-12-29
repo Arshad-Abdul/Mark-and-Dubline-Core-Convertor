@@ -14,7 +14,7 @@ import { cachedFetchJson, cachedFetchText, getCached, runBoundedPool, setCached 
 import { parseMarcXml } from './marcXml.js';
 import { applyMarcOperations } from './marcOperations.js';
 import { writeMarcMnemonic } from './marcMnemonic.js';
-import { fetchCrossRefByIsbn } from './openScholarlyApis.js';
+import { fetchCrossRefByIsbn, fetchUnpaywallByDoi } from './openScholarlyApis.js';
 
 export function cleanIsbn(raw) {
   const match = String(raw || '').match(/(97[89][\d-]{10,14}|\d[\d-]{8,12}[\dXx])/);
@@ -52,20 +52,24 @@ export async function lookupBookCoverUrl(isbn) {
   const cached = getCached(cacheKey);
   if (cached.hit) return cached.value;
 
-  // 1. Probe OpenLibrary Cover (returns HTTP 404 when no cover exists thanks to ?default=false)
+  // 1. Fast OpenLibrary Cover check using redirect:'manual' (~1s vs ~5s following archive.org)
+  //    With ?default=false, OpenLibrary returns 302 (Location -> archive.org JPEG) when a cover exists, or 404 when none.
   const olUrl = openLibraryCoverUrl(clean);
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 5500);
     try {
       const res = await fetch(olUrl, {
         method: 'HEAD',
-        redirect: 'follow',
+        redirect: 'manual',
         signal: controller.signal,
-        headers: { 'User-Agent': 'MARC-Workbench/1.0 (+library-catalog-cover)' },
+        headers: { 'User-Agent': 'MARC-Workbench/2.0 (+library-catalog-cover)' },
       });
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (res.ok && ct.startsWith('image/')) {
+      const loc = res.headers.get('location') || '';
+      const isRedirectWithTarget = res.status >= 300 && res.status < 400 && Boolean(loc);
+      const isDirectImage = res.ok && ct.startsWith('image/');
+      if (isRedirectWithTarget || isDirectImage) {
         const hit = { url: olUrl, source: 'OpenLibrary Covers' };
         setCached(cacheKey, hit);
         return hit;
@@ -221,22 +225,69 @@ export async function searchLocSruByTitle(query, maxRecords = 5) {
 
 /**
  * API #1B: Library of Congress Authorities (id.loc.gov — LCSH Subjects & LCNAF Names)
+ * For authors, queries PersonalName with inverted "Last, First" priority so personal names
+ * (e.g. "Falola, Toyin") rank above conference/corporate names.
  */
 export async function lookupLcAuthorities(query, kind = 'subject', limit = 6) {
   const clean = String(query || '').trim();
   if (clean.length < 2) return [];
   const endpoint = kind === 'author' ? 'names' : 'subjects';
-  const url = `https://id.loc.gov/authorities/${endpoint}/suggest2?q=${encodeURIComponent(clean)}&count=${limit}`;
-  const data = await cachedFetchJson(`lc-auth:${endpoint}:${clean.toLowerCase()}`, url, {
-    timeoutMs: 5000,
-  });
-  const hits = Array.isArray(data?.hits) ? data.hits : [];
-  return hits.slice(0, limit).map((h) => ({
-    source: kind === 'author' ? 'LCNAF' : 'LCSH',
-    label: String(h.aLabel || h.suggestLabel || '').trim(),
-    uri: String(h.uri || '').trim(),
-    scheme: kind === 'author' ? '' : 'lcsh',
-  })).filter((item) => item.label);
+
+  const fetchSuggest = async (term, rdfType = '') => {
+    const typeParam = rdfType ? `&rdftype=${encodeURIComponent(rdfType)}` : '';
+    const url = `https://id.loc.gov/authorities/${endpoint}/suggest2?q=${encodeURIComponent(term)}&count=${limit}${typeParam}`;
+    const data = await cachedFetchJson(
+      `lc-auth:${endpoint}:${rdfType || 'any'}:${term.toLowerCase()}`,
+      url,
+      { timeoutMs: 5000 },
+    );
+    const hits = Array.isArray(data?.hits) ? data.hits : [];
+    return hits
+      .slice(0, limit)
+      .map((h) => ({
+        source: kind === 'author' ? 'LCNAF' : 'LCSH',
+        label: String(h.aLabel || h.suggestLabel || '').trim(),
+        uri: String(h.uri || '').trim(),
+        scheme: kind === 'author' ? '' : 'lcsh',
+      }))
+      .filter((item) => item.label);
+  };
+
+  if (kind === 'author') {
+    const queries = [];
+    if (!clean.includes(',')) {
+      const parts = clean.replace(/\./g, ' ').trim().split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        const inverted = `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
+        queries.push(inverted);
+      }
+    }
+    queries.push(clean);
+
+    const seen = new Set();
+    const collected = [];
+    const pushUnique = (list) => {
+      for (const item of list) {
+        const key = (item.uri || item.label).toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        collected.push(item);
+        if (collected.length >= limit) break;
+      }
+    };
+
+    // Prioritize PersonalName headings first
+    const personalLists = await Promise.all(queries.map((q) => fetchSuggest(q, 'PersonalName')));
+    for (const list of personalLists) pushUnique(list);
+
+    // Fallback to unrestricted names (handles CorporateName / ConferenceName if no PersonalName hit)
+    if (collected.length === 0) {
+      pushUnique(await fetchSuggest(clean, ''));
+    }
+    return collected.slice(0, limit);
+  }
+
+  return fetchSuggest(clean, '');
 }
 
 /**
@@ -349,13 +400,19 @@ export async function searchHarvardByTitle(query, maxRecords = 5) {
   const clean = String(query || '').trim();
   if (!clean) return [];
   const cap = Math.min(10, Math.max(1, maxRecords));
-  const url = `https://api.lib.harvard.edu/v2/items.json?title=${encodeURIComponent(clean)}&limit=${cap}`;
-  const data = await cachedFetchJson(`harvard-title:${clean.toLowerCase()}:${cap}`, url, {
-    timeoutMs: 6000,
-  });
-  const rawMods = data?.items?.mods;
-  const list = Array.isArray(rawMods) ? rawMods : rawMods ? [rawMods] : [];
-  return list.map(parseHarvardModsItem).filter((b) => b?.title);
+  const run = async (param) => {
+    const url = `https://api.lib.harvard.edu/v2/items.json?${param}=${encodeURIComponent(clean)}&limit=${cap}`;
+    const data = await cachedFetchJson(`harvard-${param}:${clean.toLowerCase()}:${cap}`, url, {
+      timeoutMs: 6000,
+    });
+    const rawMods = data?.items?.mods;
+    const list = Array.isArray(rawMods) ? rawMods : rawMods ? [rawMods] : [];
+    return list.map(parseHarvardModsItem).filter((b) => b?.title);
+  };
+  const byTitle = await run('title');
+  if (byTitle.length > 0) return byTitle;
+  // Fallback to general keyword query when user includes author alongside title (e.g. "Higher Engineering Mathematics B S Grewal")
+  return run('q');
 }
 
 /**
@@ -415,39 +472,57 @@ export async function searchOpenLibraryByTitle(query, maxRecords = 5) {
   if (!clean) return [];
   const cap = Math.min(10, Math.max(1, maxRecords));
   const fields = 'title,subtitle,author_name,first_publish_year,publisher,publish_place,isbn,lcc,ddc,subject,number_of_pages_median';
-  const url = `https://openlibrary.org/search.json?title=${encodeURIComponent(clean)}&limit=${cap}&fields=${fields}`;
-  const data = await cachedFetchJson(`ol-title:${clean.toLowerCase()}:${cap}`, url, {
-    timeoutMs: 6000,
-  });
-  const docs = Array.isArray(data?.docs) ? data.docs : [];
-  return docs
-    .map((doc) => {
-      const isbns = Array.isArray(doc.isbn) ? doc.isbn.map(cleanIsbn).filter(Boolean) : [];
-      const bestIsbn = isbns.find((i) => i.length === 13) || isbns[0] || '';
-      return {
-        source: 'OpenLibrary',
-        isbn: bestIsbn,
-        title: [doc.title, doc.subtitle].filter(Boolean).join(': ').trim(),
-        authors: (doc.author_name || []).slice(0, 6),
-        place: doc.publish_place?.[0] || '',
-        publisher: doc.publisher?.[0] || '',
-        year: doc.first_publish_year ? String(doc.first_publish_year) : '',
-        edition: '',
-        pages: doc.number_of_pages_median ? `${doc.number_of_pages_median} pages.` : '',
-        lcCall: doc.lcc?.[0] || '',
-        dewey: doc.ddc?.[0] || '',
-        lccn: '',
-        oclc: '',
-        toc: '',
-        abstract: '',
-        subjects: (doc.subject || []).slice(0, 6),
-        language: '',
-        openAccessUrl: '',
-        license: '',
-        coverUrl: bestIsbn ? openLibraryCoverUrl(bestIsbn) : '',
-      };
-    })
-    .filter((b) => b.title);
+  const run = async (param) => {
+    const url = `https://openlibrary.org/search.json?${param}=${encodeURIComponent(clean)}&limit=${cap}&fields=${fields}`;
+    const data = await cachedFetchJson(`ol-${param}:${clean.toLowerCase()}:${cap}`, url, {
+      timeoutMs: 6000,
+    });
+    const docs = Array.isArray(data?.docs) ? data.docs : [];
+    return docs
+      .map((doc) => {
+        const isbns = Array.isArray(doc.isbn) ? doc.isbn.map(cleanIsbn).filter(Boolean) : [];
+        const bestIsbn = isbns.find((i) => i.length === 13) || isbns[0] || '';
+        return {
+          source: 'OpenLibrary',
+          isbn: bestIsbn,
+          title: [doc.title, doc.subtitle].filter(Boolean).join(': ').trim(),
+          authors: (doc.author_name || []).slice(0, 6),
+          place: doc.publish_place?.[0] || '',
+          publisher: doc.publisher?.[0] || '',
+          year: doc.first_publish_year ? String(doc.first_publish_year) : '',
+          edition: '',
+          pages: doc.number_of_pages_median ? `${doc.number_of_pages_median} pages.` : '',
+          lcCall: doc.lcc?.[0] || '',
+          dewey: doc.ddc?.[0] || '',
+          lccn: '',
+          oclc: '',
+          toc: '',
+          abstract: '',
+          subjects: (doc.subject || []).slice(0, 6),
+          language: '',
+          openAccessUrl: '',
+          license: '',
+          coverUrl: bestIsbn ? openLibraryCoverUrl(bestIsbn) : '',
+        };
+      })
+      .filter((b) => b.title);
+  };
+
+  const byTitle = await run('title');
+  if (byTitle.length >= cap) return byTitle;
+
+  // Fallback to general keyword query (?q=) when user enters "Title + Author" (e.g. "Higher Engineering Mathematics B S Grewal")
+  const byKeyword = await run('q');
+  const seen = new Set(byTitle.map((b) => (b.isbn || b.title).toLowerCase()));
+  const merged = [...byTitle];
+  for (const item of byKeyword) {
+    if (merged.length >= cap) break;
+    const key = (item.isbn || item.title).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
 }
 
 /**
@@ -577,59 +652,74 @@ export async function lookupFastSubjects(query, limit = 6) {
 }
 
 /**
- * API #7: DOAB — Directory of Open Access Books (peer-reviewed OA eBooks, 506/540 licenses, free 856$u)
+ * API #7: Open Access eBook Verifier (DOAB / OAPEN via Unpaywall + CrossRef ISBN->DOI fallback)
+ * Note: directory.doabooks.org/rest/search now blocks public IPs with HTTP 403, whereas Unpaywall
+ * indexes DOAB & OAPEN records (oai:directory.doabooks.org:...) freely with exact CC licenses!
  */
 export async function fetchDoabByIdentifier(isbn, doi) {
   const cleanI = cleanIsbn(isbn);
-  const cleanD = cleanDoi(doi);
-  const query = cleanI || cleanD;
-  if (!query) return null;
-  const url = `https://directory.doabooks.org/rest/search?query=${encodeURIComponent(query)}&expand=metadata&limit=1`;
-  const data = await cachedFetchJson(`doab:${query.toLowerCase()}`, url, { timeoutMs: 5500 });
-  const book = Array.isArray(data) ? data[0] : null;
-  if (!book || !Array.isArray(book.metadata)) return null;
+  let resolvedDoi = cleanDoi(doi);
+  let crBook = null;
 
-  const metaValues = (key) =>
-    book.metadata
-      .filter((m) => m.key === key && m.value)
-      .map((m) => String(m.value).trim());
+  if (!resolvedDoi && cleanI) {
+    crBook = await fetchCrossRefByIsbn(cleanI);
+    if (crBook?.doi) resolvedDoi = cleanDoi(crBook.doi);
+  }
 
-  const title = metaValues('dc.title')[0] || '';
-  const publisher = metaValues('publisher.name')[0] || metaValues('dc.publisher')[0] || '';
-  const year = extractYear(metaValues('dc.date.issued')[0] || '');
-  const abstract = stripHtml(metaValues('dc.description.abstract')[0] || '');
-  const subjects = metaValues('dc.subject').slice(0, 6);
-  const authors = [
-    ...metaValues('dc.contributor.author'),
-    ...metaValues('dc.contributor.editor'),
-  ].slice(0, 6);
-  const license = metaValues('dc.rights.uri')[0] || metaValues('dc.rights')[0] || 'Open Access (DOAB)';
-  const openAccessUrl =
-    metaValues('oapen.relation.isbn').find((u) => /^https?:\/\//i.test(u)) ||
-    (book.handle ? `https://directory.doabooks.org/handle/${book.handle}` : '');
+  if (resolvedDoi) {
+    const up = await fetchUnpaywallByDoi(resolvedDoi);
+    if (up?.isOa) {
+      const isDoabRepo = Boolean(up.isDoab);
+      return {
+        source: isDoabRepo ? 'DOAB / OAPEN (via Unpaywall)' : 'Open Access (Unpaywall)',
+        isOpenAccess: true,
+        title: crBook?.title || '',
+        authors: crBook?.authors || [],
+        place: crBook?.place || '',
+        publisher: crBook?.publisher || '',
+        year: crBook?.year || '',
+        edition: '',
+        pages: crBook?.pages ? `${crBook.pages} pages.` : '',
+        lcCall: '',
+        dewey: '',
+        lccn: '',
+        oclc: '',
+        toc: '',
+        abstract: crBook?.abstract || '',
+        subjects: crBook?.keywords || [],
+        language: '',
+        openAccessUrl: up.pdfUrl || `https://doi.org/${resolvedDoi}`,
+        license: up.licenseUri || up.license || 'Open Access',
+        coverUrl: '',
+      };
+    }
+    if (crBook?.licenseUri && /creativecommons\.org/i.test(crBook.licenseUri)) {
+      return {
+        source: 'CrossRef Open Access',
+        isOpenAccess: true,
+        title: crBook.title || '',
+        authors: crBook.authors || [],
+        place: crBook.place || '',
+        publisher: crBook.publisher || '',
+        year: crBook.year || '',
+        edition: '',
+        pages: crBook.pages ? `${crBook.pages} pages.` : '',
+        lcCall: '',
+        dewey: '',
+        lccn: '',
+        oclc: '',
+        toc: '',
+        abstract: crBook.abstract || '',
+        subjects: crBook.keywords || [],
+        language: '',
+        openAccessUrl: `https://doi.org/${resolvedDoi}`,
+        license: crBook.licenseUri,
+        coverUrl: '',
+      };
+    }
+  }
 
-  return {
-    source: 'DOAB (Open Access)',
-    isOpenAccess: true,
-    title,
-    authors,
-    place: '',
-    publisher,
-    year,
-    edition: '',
-    pages: '',
-    lcCall: '',
-    dewey: '',
-    lccn: '',
-    oclc: '',
-    toc: '',
-    abstract,
-    subjects,
-    language: metaValues('dc.language')[0] || '',
-    openAccessUrl,
-    license,
-    coverUrl: '',
-  };
+  return null;
 }
 
 /**

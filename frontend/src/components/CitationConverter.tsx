@@ -518,10 +518,16 @@ export default function CitationConverter({
       });
       if (controller.signal.aborted) return;
       if (res.foundCount === 0 || !res.ris.trim()) {
+        const hasLandingUrl =
+          liveImportMode === 'ids' &&
+          /https?:\/\//i.test(liveImportInput) &&
+          !/10\.\d{4,}\//i.test(liveImportInput);
         setError(
           liveImportMode === 'orcid'
             ? 'No public works found for this ORCID iD (profile may be private/empty). Try the Faculty Name + Institution picker instead!'
-            : 'No matching publications found. Check your DOIs/URLs, ORCID iD, or institution name.',
+            : hasLandingUrl
+              ? 'Publisher web URL could not be resolved directly (publisher blocked scraping or OpenAlex daily shared-IP limit reached). Paste the DOI instead (e.g. 10.5871/bacad/9780197265536.001.0001).'
+              : 'No matching publications found. Check your DOIs/URLs, ORCID iD, or institution name.',
         );
         return;
       }
@@ -546,8 +552,15 @@ export default function CitationConverter({
         res.totalAvailable && res.totalAvailable > res.foundCount
           ? ` of ${res.totalAvailable.toLocaleString()} available`
           : '';
+      const missedUrlHint =
+        res.notFound?.length > 0 &&
+        res.notFound.some((u) => /^https?:\/\//i.test(u) && !/10\.\d{4,}\//i.test(u))
+          ? ` · ${res.notFound.length} publisher URL(s) could not resolve directly (paste DOI instead)`
+          : res.notFound?.length > 0
+            ? ` · ${res.notFound.length} not found`
+            : '';
       setSuccess(
-        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} publication(s) (${res.label})${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}`,
+        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} publication(s) (${res.label})${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}${missedUrlHint}`,
       );
     } catch (err) {
       if (!controller.signal.aborted) {
