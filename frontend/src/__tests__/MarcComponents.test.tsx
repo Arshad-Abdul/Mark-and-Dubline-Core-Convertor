@@ -5,6 +5,8 @@ import MarcAllRecordsView from '../components/MarcAllRecordsView';
 import CsvEncodingPicker from '../components/CsvEncodingPicker';
 import MarcDeleteRecordsSection from '../components/marc/MarcDeleteRecordsSection';
 import MarcPresetsSection from '../components/marc/MarcPresetsSection';
+import MarcCopyCatalogModal from '../components/marc/MarcCopyCatalogModal';
+import PaginationToolbar from '../components/PaginationToolbar';
 
 describe('MARC21 Workbench Core UI Components', () => {
   it('MarcBreakerView displays occurrence badges (#1/#2), MARC tag tooltip, and converts duplicate 100 -> 700', () => {
@@ -198,5 +200,41 @@ describe('MARC21 Workbench Core UI Components', () => {
 
     fireEvent.mouseLeave(presetTitle);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('MarcCopyCatalogModal renders Batch ISBN & Title Search tabs cleanly', () => {
+    render(<MarcCopyCatalogModal open={true} onClose={vi.fn()} onLoadFile={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: /Batch ISBNs/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Title Search \(LoC \/ Harvard \/ OL\)/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Insert sample ISBNs/i }));
+    expect(screen.getByLabelText(/Paste ISBN-10 \/ ISBN-13/i)).toHaveValue(
+      '9780190050108\n9780262033848\n9781108836128',
+    );
+  });
+
+  it('PaginationToolbar renders range, advances pages, and jumps to row number', () => {
+    const onPageChange = vi.fn();
+    const onSearch = vi.fn();
+    render(
+      <PaginationToolbar
+        offset={0}
+        limit={50}
+        totalCount={3000}
+        filteredCount={3000}
+        query=""
+        onPageChange={onPageChange}
+        onSearch={onSearch}
+      />,
+    );
+
+    expect(screen.getByText(/1–50/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Next page/i }));
+    expect(onPageChange).toHaveBeenCalledWith(50);
+
+    const jumpInput = screen.getByLabelText(/Jump to row number/i);
+    fireEvent.change(jumpInput, { target: { value: '125' } });
+    fireEvent.keyDown(jumpInput, { key: 'Enter' });
+    expect(onPageChange).toHaveBeenCalledWith(100);
   });
 });

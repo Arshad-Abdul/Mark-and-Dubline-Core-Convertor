@@ -67,10 +67,17 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const wosIdField = resolveWosIdField(req.body.wosIdField);
     const deduplicate = req.body.deduplicate === 'true';
+    const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
+    const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
+    const query = String(req.body.query || '').trim();
 
     const {
       header,
       rows,
+      rowIndices,
+      offset: safeOffset,
+      limit: safeLimit,
+      filteredCount,
       recordCount,
       originalRecordCount,
       duplicateCount,
@@ -83,7 +90,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       collectionHandle,
       wosIdField,
       deduplicate,
-      previewLimit: 10,
+      previewLimit: limit,
+      previewOffset: offset,
+      searchQuery: query,
     });
     assertRecordLimit(originalRecordCount);
 
@@ -91,6 +100,10 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       sessionId,
       recordCount,
       originalRecordCount,
+      filteredCount,
+      offset: safeOffset,
+      limit: safeLimit,
+      rowIndices,
       duplicateCount,
       duplicates,
       truncatedAuthorCount,

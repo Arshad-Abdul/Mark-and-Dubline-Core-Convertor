@@ -68,10 +68,14 @@ export const fileFilter = (_req, file, cb) => {
   return cb(null, true);
 };
 
-export function createUpload({ maxFiles = MAX_BATCH_FILES, maxFileSize = MAX_FILE_SIZE_BYTES } = {}) {
+export function createUpload({
+  maxFiles = MAX_BATCH_FILES,
+  maxFileSize = MAX_FILE_SIZE_BYTES,
+  fieldSize = 25 * 1024 * 1024,
+} = {}) {
   return multer({
     storage,
-    limits: { fileSize: maxFileSize, files: maxFiles },
+    limits: { fileSize: maxFileSize, files: maxFiles, fieldSize },
     fileFilter,
   });
 }

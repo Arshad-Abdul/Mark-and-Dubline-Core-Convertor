@@ -377,7 +377,15 @@ function citationToDcMap(entry, maxAuthors = 0) {
 
 export function citationsToDublinCore(
   buffer,
-  { filename = '', collectionHandle = '', maxAuthors = 0, deduplicate = false, previewLimit = 0 } = {},
+  {
+    filename = '',
+    collectionHandle = '',
+    maxAuthors = 0,
+    deduplicate = false,
+    previewLimit = 0,
+    previewOffset = 0,
+    searchQuery = '',
+  } = {},
 ) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
   const HEADER = ['id', 'collection', ...CITATION_DC_ELEMENTS];
@@ -385,15 +393,45 @@ export function citationsToDublinCore(
   const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped);
 
   const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
-  const slice = previewLimit > 0 ? activeMapped.slice(0, previewLimit) : activeMapped;
 
-  const rows = slice.map((mapped) => [
+  if (previewLimit > 0) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    const indexed = activeMapped.map((mapped, idx) => ({ mapped, idx }));
+    const filtered = q
+      ? indexed.filter(({ mapped }) =>
+          CITATION_DC_ELEMENTS.some((el) => String(mapped[el] || '').toLowerCase().includes(q)),
+        )
+      : indexed;
+    const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
+    const slice = filtered.slice(safeOffset, safeOffset + previewLimit);
+    const rows = slice.map(({ mapped }) => [
+      '+',
+      collectionHandle,
+      ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
+    ]);
+    return {
+      detectedFormat,
+      csv: '',
+      header: HEADER,
+      rows,
+      rowIndices: slice.map((s) => s.idx),
+      offset: safeOffset,
+      limit: previewLimit,
+      filteredCount: filtered.length,
+      recordCount: activeMapped.length,
+      originalRecordCount: entries.length,
+      duplicateCount: duplicates.length,
+      duplicates: duplicates.slice(0, 100),
+    };
+  }
+
+  const rows = activeMapped.map((mapped) => [
     '+',
     collectionHandle,
     ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
   ]);
 
-  const csv = previewLimit > 0 ? '' : stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
+  const csv = stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
 
   return {
     detectedFormat,
@@ -407,12 +445,29 @@ export function citationsToDublinCore(
   };
 }
 
-export function citationsToMarcRecords(buffer, { filename = '', deduplicate = false, previewLimit = 0 } = {}) {
+export function citationsToMarcRecords(
+  buffer,
+  { filename = '', deduplicate = false, previewLimit = 0, previewOffset = 0, searchQuery = '' } = {},
+) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
   const mappedForDedup = entries.map((e) => citationToDcMap(e));
   const { uniqueIndices } = detectDublinCoreDuplicates(mappedForDedup);
   const activeAll = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
-  const active = previewLimit > 0 ? activeAll.slice(0, previewLimit) : activeAll;
+
+  let active = activeAll;
+  if (previewLimit > 0) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    const filtered = q
+      ? activeAll.filter((e) =>
+          [e.title, ...(e.authors || []), e.journal, e.year, e.doi, e.isbn, e.issn, ...(e.keywords || [])]
+            .join(' ')
+            .toLowerCase()
+            .includes(q),
+        )
+      : activeAll;
+    const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
+    active = filtered.slice(safeOffset, safeOffset + previewLimit);
+  }
 
   const rawRecords = active.map((entry) => {
     const fields = [];

@@ -165,6 +165,8 @@ export async function wosToDublinCoreCsv(
     collectionHandle = '',
     wosIdField = 'dc.identifier.wos',
     previewLimit = 0,
+    previewOffset = 0,
+    searchQuery = '',
     deduplicate = false,
   } = {},
 ) {
@@ -193,19 +195,30 @@ export async function wosToDublinCoreCsv(
   });
 
   const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
-  const slice = previewLimit > 0 ? activeMapped.slice(0, previewLimit) : activeMapped;
-
-  const rows = slice.map((mapped) => [
-    '+',
-    collectionHandle,
-    ...dcElements.map((el) => stripLineBreaks(mapped[el])),
-  ]);
 
   if (previewLimit > 0) {
+    const q = String(searchQuery || '').trim().toLowerCase();
+    const indexed = activeMapped.map((mapped, idx) => ({ mapped, idx }));
+    const filtered = q
+      ? indexed.filter(({ mapped }) =>
+          dcElements.some((el) => String(mapped[el] || '').toLowerCase().includes(q)),
+        )
+      : indexed;
+    const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
+    const slice = filtered.slice(safeOffset, safeOffset + previewLimit);
+    const rows = slice.map(({ mapped }) => [
+      '+',
+      collectionHandle,
+      ...dcElements.map((el) => stripLineBreaks(mapped[el])),
+    ]);
     return {
       csv: '',
       header: HEADER,
       rows,
+      rowIndices: slice.map((s) => s.idx),
+      offset: safeOffset,
+      limit: previewLimit,
+      filteredCount: filtered.length,
       recordCount: activeMapped.length,
       originalRecordCount: records.length,
       duplicateCount: duplicates.length,
@@ -214,6 +227,12 @@ export async function wosToDublinCoreCsv(
       detectedColumns,
     };
   }
+
+  const rows = activeMapped.map((mapped) => [
+    '+',
+    collectionHandle,
+    ...dcElements.map((el) => stripLineBreaks(mapped[el])),
+  ]);
 
   const csv = stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
 

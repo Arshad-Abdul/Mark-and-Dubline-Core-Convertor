@@ -156,6 +156,8 @@ export async function buildMarcFromDelimitedMapping(
     fix245Indicators = true,
     kohaItemType942c = '',
     previewLimit = 0,
+    previewOffset = 0,
+    searchQuery = '',
   } = {},
 ) {
   const rows = await loadTabularRecords(buffer, filename);
@@ -224,7 +226,15 @@ export async function buildMarcFromDelimitedMapping(
     targetGroup.cols.push({ m, subCode });
   }
 
-  const slice = previewLimit > 0 ? rows.slice(0, previewLimit) : rows;
+  const q = String(searchQuery || '').trim().toLowerCase();
+  const filteredRows =
+    previewLimit > 0 && q
+      ? rows.filter((row) =>
+          Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q)),
+        )
+      : rows;
+  const safeOffset = previewLimit > 0 ? Math.max(0, Math.min(filteredRows.length, previewOffset || 0)) : 0;
+  const slice = previewLimit > 0 ? filteredRows.slice(safeOffset, safeOffset + previewLimit) : filteredRows;
   const builtRecords = slice.map((row) => {
     const fields = [];
 
@@ -377,5 +387,11 @@ export async function buildMarcFromDelimitedMapping(
   if (fix245Indicators) postOps.push({ type: 'fixIndicators' });
 
   const finalRecords = postOps.length > 0 ? applyMarcOperations(builtRecords, postOps, {}).records : builtRecords;
-  return { records: finalRecords, totalRecords: rows.length };
+  return {
+    records: finalRecords,
+    totalRecords: rows.length,
+    filteredRecords: filteredRows.length,
+    offset: safeOffset,
+    limit: previewLimit || rows.length,
+  };
 }

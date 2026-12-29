@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookPlus,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -28,6 +29,7 @@ import MarcTableView from './marc/MarcTableView';
 import MarcTagsView from './marc/MarcTagsView';
 import MarcValidationView from './marc/MarcValidationView';
 import MarcLinksView from './marc/MarcLinksView';
+import MarcCopyCatalogModal from './marc/MarcCopyCatalogModal';
 import HoverTip from './HoverTip';
 import {
   checkMarcLinks,
@@ -185,6 +187,18 @@ export default function MarcConverter({
   const [isCheckingLinks, setIsCheckingLinks] = useState(false);
   const [brokenLinksOnly, setBrokenLinksOnly] = useState(false);
   const [isEnriching, setIsEnriching] = useState(false);
+  const [enrichProgress, setEnrichProgress] = useState<{
+    done: number;
+    total: number;
+    enriched: number;
+    modeLabel: string;
+  } | null>(null);
+  const [enrichCursor, setEnrichCursor] = useState<{ full: number; doab: number; viaf: number }>({
+    full: 0,
+    doab: 0,
+    viaf: 0,
+  });
+  const [copyCatalogOpen, setCopyCatalogOpen] = useState(false);
 
   // Export feedback
   const [isConverting, setIsConverting] = useState(false);
@@ -456,6 +470,9 @@ export default function MarcConverter({
           return;
         }
       }
+      // Abort any in-flight link check or chunked enrichment before replacing/clearing files
+      linkAbortRef.current?.abort();
+      enrichAbortRef.current?.abort();
       // Clean up server temp cache for removed/closed files immediately
       const remainingKeys = new Set(nextFiles.map((f) => `${f.name}-${f.size}`));
       for (const [k, sid] of Object.entries(sessionByFileRef.current)) {
@@ -483,6 +500,7 @@ export default function MarcConverter({
       setAllRecordsState({ key: '', items: [], matchedRecords: 0, error: null });
       setAllRecordsOffset(0);
       setAllRecordsQuery('');
+      setEnrichCursor({ full: 0, doab: 0, viaf: 0 });
 
       if (!preserveOps) {
         sessionByFileRef.current = {};
@@ -563,12 +581,15 @@ export default function MarcConverter({
   const handleSelectBatchFile = (fileIdx: number) => {
     if (fileIdx === safeFileIndex || !files[fileIdx]) return;
     if (!confirmDiscardUnsaved('switch files')) return;
+    linkAbortRef.current?.abort();
+    enrichAbortRef.current?.abort();
     setActiveFileIndex(fileIdx);
     setActiveIndex(0);
     setNavFilter('all');
     setSelectedOrigSet(new Set());
     setLastDeletedBatch([]);
     setLinkAudit(null);
+    setEnrichCursor({ full: 0, doab: 0, viaf: 0 });
     setAllRecordsOffset(0);
     setAllRecordsQuery('');
     const nextFile = files[fileIdx];
@@ -1040,7 +1061,10 @@ export default function MarcConverter({
     setIsCheckingLinks(false);
   };
 
-  const handleEnrichRecords = async (indices: number[]) => {
+  const handleEnrichRecords = async (
+    indices: number[],
+    flags?: { includeCoverLink?: boolean; doabOnly?: boolean; standardizeAuthors?: boolean },
+  ) => {
     if (!activeFile || indices.length === 0) return;
     enrichAbortRef.current?.abort();
     const controller = new AbortController();
@@ -1049,36 +1073,107 @@ export default function MarcConverter({
     setError(null);
     setSuccess(null);
     setLastDeletedBatch([]);
+
+    const modeKey: 'full' | 'doab' | 'viaf' = flags?.doabOnly
+      ? 'doab'
+      : flags?.standardizeAuthors
+        ? 'viaf'
+        : 'full';
+    const modeLabel = flags?.doabOnly
+      ? 'DOAB Open Access'
+      : flags?.standardizeAuthors
+        ? 'VIAF Authority'
+        : 'LoC / Harvard / OpenLibrary / Google Books / DOAB / CrossRef';
+
+    const CHUNK_SIZE = 25;
+    let accumulatedEdits: Record<number, string> = { ...recordEdits };
+    let totalChecked = 0;
+    let totalEnriched = 0;
+    let lastProcessedIdx = -1;
+    let firstReason = '';
+    const isMultiChunk = indices.length > 1;
+
+    if (isMultiChunk) {
+      setEnrichProgress({ done: 0, total: indices.length, enriched: 0, modeLabel });
+    }
+
     try {
-      const res = await enrichMarcRecordsApi(
-        activeFile,
-        indices,
-        buildExportOptions(true),
-        sessionByFileRef.current[activeFileKey] || null,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      if (res.enrichedCount > 0) {
-        updateActiveFileEdits({ ...recordEdits, ...res.edits }, activeIndex);
+      for (let start = 0; start < indices.length; start += CHUNK_SIZE) {
+        if (controller.signal.aborted) break;
+        const chunk = indices.slice(start, start + CHUNK_SIZE);
+        const res = await enrichMarcRecordsApi(
+          activeFile,
+          chunk,
+          { ...buildExportOptions(true), recordEdits: Object.keys(accumulatedEdits).length > 0 ? accumulatedEdits : undefined },
+          sessionByFileRef.current[activeFileKey] || null,
+          controller.signal,
+          flags,
+        );
+        if (controller.signal.aborted) break;
+
+        totalChecked += res.checked;
+        totalEnriched += res.enrichedCount;
+        lastProcessedIdx = Math.max(lastProcessedIdx, chunk[chunk.length - 1]);
+        if (!firstReason && res.details?.[0]?.reason) {
+          firstReason = res.details[0].reason;
+        }
+        if (res.enrichedCount > 0) {
+          accumulatedEdits = { ...accumulatedEdits, ...res.edits };
+        }
+        if (isMultiChunk) {
+          setEnrichProgress({
+            done: Math.min(indices.length, start + chunk.length),
+            total: indices.length,
+            enriched: totalEnriched,
+            modeLabel,
+          });
+        }
+      }
+
+      if (totalEnriched > 0) {
+        updateActiveFileEdits(accumulatedEdits, activeIndex);
+      }
+      if (isMultiChunk && lastProcessedIdx >= 0) {
+        setEnrichCursor((prev) => ({ ...prev, [modeKey]: lastProcessedIdx + 1 }));
+      }
+
+      if (controller.signal.aborted) {
+        if (totalChecked > 0) {
+          setSuccess(
+            `Stopped after ${totalChecked} record(s) — kept ${totalEnriched} enriched record(s).`,
+          );
+        }
+      } else if (totalEnriched > 0) {
         setSuccess(
-          `Enriched ${res.enrichedCount} of ${res.checked} record(s) from OpenLibrary / CrossRef.`,
+          `Enriched ${totalEnriched} of ${totalChecked} record(s) via ${modeLabel}.`,
         );
       } else {
-        const firstNote = res.details[0]?.reason || 'No missing metadata matched in OpenLibrary / CrossRef.';
-        setSuccess(`Checked ${res.checked} record(s): ${firstNote}`);
+        setSuccess(
+          `Checked ${totalChecked} record(s): ${firstReason || `No missing metadata matched in ${modeLabel}.`}`,
+        );
       }
     } catch (err) {
+      if (totalEnriched > 0) {
+        updateActiveFileEdits(accumulatedEdits, activeIndex);
+      }
+      if (isMultiChunk && lastProcessedIdx >= 0) {
+        setEnrichCursor((prev) => ({ ...prev, [modeKey]: lastProcessedIdx + 1 }));
+      }
       if (!controller.signal.aborted) {
         setError(err instanceof Error ? err.message : 'Metadata enrichment failed.');
+      } else if (totalChecked > 0) {
+        setSuccess(
+          `Stopped after ${totalChecked} record(s) — kept ${totalEnriched} enriched record(s).`,
+        );
       }
     } finally {
-      if (!controller.signal.aborted) setIsEnriching(false);
+      setIsEnriching(false);
+      setEnrichProgress(null);
     }
   };
 
   const handleCancelEnrich = () => {
     enrichAbortRef.current?.abort();
-    setIsEnriching(false);
   };
 
   const handleSelectCenterView = (viewKey: CenterView) => {
@@ -1212,6 +1307,7 @@ export default function MarcConverter({
           onSelectSampleTab={setSampleTab}
           onLoadSample={(sampleFile) => syncFiles([sampleFile])}
           onOpenFilePicker={() => fileInputRef.current?.click()}
+          onOpenCopyCatalog={() => setCopyCatalogOpen(true)}
           limits={limits}
           error={error}
         />
@@ -1732,6 +1828,20 @@ export default function MarcConverter({
                   </div>
                 )}
 
+                <HoverTip
+                  side="bottom"
+                  text="Fetch complete MARC21 records by ISBN list or Title search from Library of Congress SRU, Harvard, OpenLibrary, Google Books & DOAB."
+                >
+                  <button
+                    type="button"
+                    onClick={() => setCopyCatalogOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:bg-[#E8EEF5] dark:hover:bg-[#1E293B] cursor-pointer"
+                  >
+                    <BookPlus className="h-3 w-3" />
+                    <span>+ ISBN / LoC</span>
+                  </button>
+                </HoverTip>
+
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -1960,10 +2070,13 @@ export default function MarcConverter({
                       preview={preview}
                       kohaMode={kohaMode}
                       isEnriching={isEnriching}
+                      enrichProgress={enrichProgress}
+                      enrichCursor={enrichCursor}
                       isExportingQa={isExportingQa}
                       isQuickFixQueued={isQuickFixQueued}
                       onToggleKohaMode={handleToggleKohaMode}
                       onEnrichBatch={handleEnrichRecords}
+                      onResetEnrichCursor={() => setEnrichCursor({ full: 0, doab: 0, viaf: 0 })}
                       onCancelEnrich={handleCancelEnrich}
                       onDownloadQaReport={handleDownloadQaReport}
                       onInspectRecord={(idx) => {
@@ -2442,6 +2555,12 @@ export default function MarcConverter({
           </aside>
         </div>
       )}
+
+      <MarcCopyCatalogModal
+        open={copyCatalogOpen}
+        onClose={() => setCopyCatalogOpen(false)}
+        onLoadFile={(fetchedFile) => handleAddFiles([fetchedFile], files.length === 0)}
+      />
 
       {/* IDE-STYLE BOTTOM STATUS BAR */}
       <footer className="h-7 px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 overflow-x-auto tabular-nums">

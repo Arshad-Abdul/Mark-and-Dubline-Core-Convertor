@@ -352,7 +352,11 @@ router.post('/enrich', upload.single('file'), async (req, res) => {
       targetIndices = [Math.max(0, parseInt(req.body.recordIndex, 10) || 0)];
     }
 
-    const result = await enrichMarcRecords(records, targetIndices, origIndices);
+    const result = await enrichMarcRecords(records, targetIndices, origIndices, {
+      includeCoverLink: req.body.includeCoverLink === 'true',
+      doabOnly: req.body.doabOnly === 'true',
+      standardizeAuthors: req.body.standardizeAuthors === 'true',
+    });
     res.json(result);
   } catch (err) {
     console.error(err);

@@ -1,0 +1,238 @@
+import app from '../src/index.js';
+import {
+  clearApiCache,
+  getApiCacheStats,
+  getCached,
+  setCached,
+} from '../src/lib/externalApiClient.js';
+import {
+  buildMarcRecordFromBookMeta,
+  cleanIsbn,
+  isMeaningfulAbstract,
+} from '../src/lib/openBookApis.js';
+import { reconstructOpenAlexAbstract, worksToRis } from '../src/lib/openScholarlyApis.js';
+import { scopusCsvToDublinCoreCsv } from '../src/lib/scopusDublinCore.js';
+import { citationsToDublinCore } from '../src/lib/citationParser.js';
+import { buildMarcFromDelimitedMapping } from '../src/lib/delimitedToMarc.js';
+
+describe('Open & Free APIs Integration (All 15 APIs + LRU Cache)', () => {
+  let server;
+  let baseUrl;
+
+  beforeAll(async () => {
+    server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  afterAll(async () => {
+    if (server) await new Promise((r) => server.close(r));
+  });
+
+  it('LRU cache stores, hits, tracks stats, and clears cleanly', () => {
+    clearApiCache();
+    expect(getCached('k1').hit).toBe(false);
+    setCached('k1', { title: 'Cached Book' });
+    const hit = getCached('k1');
+    expect(hit.hit).toBe(true);
+    expect(hit.value.title).toBe('Cached Book');
+    const stats = getApiCacheStats();
+    expect(stats.entries).toBe(1);
+    expect(stats.hits).toBe(1);
+    expect(stats.misses).toBe(1);
+    clearApiCache();
+  });
+
+  it('reconstructs OpenAlex inverted-index abstracts and builds valid RIS output', () => {
+    const abs = reconstructOpenAlexAbstract({
+      Quantum: [0],
+      mechanics: [1],
+      explains: [2],
+      'atoms.': [3],
+    });
+    expect(abs).toBe('Quantum mechanics explains atoms.');
+
+    const ris = worksToRis([
+      {
+        title: 'Attention Is All You Need',
+        authors: ['Vaswani, Ashish', 'Shazeer, Noam'],
+        year: '2017',
+        journal: 'NeurIPS',
+        doi: '10.48550/arXiv.1706.03762',
+        abstract: abs,
+        keywords: ['Transformers', 'Deep Learning'],
+        oaPdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+      },
+    ]);
+    expect(ris).toContain('TI  - Attention Is All You Need');
+    expect(ris).toContain('AU  - Vaswani, Ashish');
+    expect(ris).toContain('DO  - 10.48550/arXiv.1706.03762');
+    expect(ris).toContain('UR  - https://arxiv.org/pdf/1706.03762.pdf');
+    expect(ris).toContain('KW  - Transformers');
+  });
+
+  it('builds complete Koha/RDA MARC21 records from multi-source book metadata (050, 082, 506, 540, 650, 856)', () => {
+    expect(cleanIsbn('978-0-19-005010-8 (ebook)')).toBe('9780190050108');
+    const rec = buildMarcRecordFromBookMeta(
+      {
+        source: 'Library of Congress + DOAB',
+        isOpenAccess: true,
+        title: 'The Oxford Handbook of Nigerian History',
+        authors: ['Falola, Toyin', 'Heaton, Matthew M.'],
+        place: 'New York',
+        publisher: 'Oxford University Press',
+        year: '2022',
+        pages: '779 pages.',
+        lcCall: 'DT515.57 .O94 2022',
+        dewey: '966.9',
+        abstract: 'Comprehensive history of Nigeria.',
+        subjects: ['Nigeria -- History'],
+        openAccessUrl: 'https://directory.doabooks.org/handle/123',
+        license: 'https://creativecommons.org/licenses/by/4.0/',
+      },
+      '9780190050108',
+    );
+    expect(rec.leader).toHaveLength(24);
+    expect(rec.fields.some((f) => f.tag === '008' && f.value.length === 40)).toBe(true);
+    expect(rec.fields.some((f) => f.tag === '050')).toBe(true);
+    expect(rec.fields.some((f) => f.tag === '082')).toBe(true);
+    expect(rec.fields.some((f) => f.tag === '336')).toBe(true);
+    expect(rec.fields.some((f) => f.tag === '506')).toBe(true);
+    expect(rec.fields.some((f) => f.tag === '540')).toBe(true);
+    expect(rec.fields.find((f) => f.tag === '245').ind2).toBe('4');
+  });
+
+  it('exposes /api/open-apis/status listing all integrated free APIs and validates bad inputs cleanly', async () => {
+    const statusRes = await fetch(`${baseUrl}/api/open-apis/status`);
+    expect(statusRes.status).toBe(200);
+    const statusJson = await statusRes.json();
+    expect(statusJson.ok).toBe(true);
+    expect(statusJson.apis.length).toBeGreaterThanOrEqual(15);
+
+    // Invalid ORCID returns HTTP 400
+    const badOrcid = await fetch(`${baseUrl}/api/open-apis/scholarly-import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'orcid', input: 'not-an-orcid' }),
+    });
+    expect(badOrcid.status).toBe(400);
+
+    // Empty ISBN copy-catalog returns HTTP 400
+    const badIsbn = await fetch(`${baseUrl}/api/open-apis/copy-catalog`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'isbn', input: 'abc' }),
+    });
+    expect(badIsbn.status).toBe(400);
+
+    // Short authority query returns empty list cleanly
+    const shortAuth = await fetch(`${baseUrl}/api/open-apis/authority?q=a&kind=subject`);
+    expect(shortAuth.status).toBe(200);
+    const shortJson = await shortAuth.json();
+    expect(shortJson.results).toEqual([]);
+
+    // Empty ISBN cover lookup returns found: false cleanly
+    const emptyCover = await fetch(`${baseUrl}/api/open-apis/cover?isbn=`);
+    expect(emptyCover.status).toBe(200);
+    const coverJson = await emptyCover.json();
+    expect(coverJson.found).toBe(false);
+  });
+
+  it('filters short junk OpenLibrary notes from 520 abstracts', () => {
+    expect(isMeaningfulAbstract('British Academy English.')).toBe(false);
+    expect(isMeaningfulAbstract('Short note.')).toBe(false);
+    expect(
+      isMeaningfulAbstract(
+        'This book examines climate tipping points, ecological resilience, and global policy strategies across modern societies.',
+      ),
+    ).toBe(true);
+  });
+
+  it('supports server-side pagination, search, optional blank collection handle, and patched enriched CSV export', async () => {
+    const csvLines = [
+      'Title,Authors,Year,DOI,ISSN,Source title,Abstract',
+      ...Array.from({ length: 12 }, (_, i) =>
+        `"Research Paper #${i + 1} on ${i % 2 === 0 ? 'Quantum' : 'Biology'}","Author ${i + 1}",${2015 + (i % 10)},10.1000/test.${i + 1},1234-5678,"Test Journal",""`,
+      ),
+    ].join('\n');
+    const buf = Buffer.from(csvLines, 'utf8');
+
+    // Paginated preview (page 2, 5 rows/page) + blank collectionHandle
+    const page2 = await scopusCsvToDublinCoreCsv(buf, {
+      filename: 'test.csv',
+      collectionHandle: '',
+      previewLimit: 5,
+      previewOffset: 5,
+    });
+    expect(page2.recordCount).toBe(12);
+    expect(page2.filteredCount).toBe(12);
+    expect(page2.rows).toHaveLength(5);
+    expect(page2.rowIndices).toEqual([5, 6, 7, 8, 9]);
+    expect(page2.rows[0][1]).toBe(''); // blank collection handle allowed
+
+    // Search filter returns only Quantum rows (6 of 12)
+    const filtered = await scopusCsvToDublinCoreCsv(buf, {
+      filename: 'test.csv',
+      collectionHandle: '',
+      previewLimit: 50,
+      previewOffset: 0,
+      searchQuery: 'quantum',
+    });
+    expect(filtered.filteredCount).toBe(6);
+    expect(filtered.rowIndices).toEqual([0, 2, 4, 6, 8, 10]);
+
+    // Excel/CSV -> MARC pagination & search
+    const marcPage = await buildMarcFromDelimitedMapping(buf, 'test.csv', {
+      mappings: [
+        { sourceColumn: 'Title', tag: '245', ind1: '0', ind2: '0', subfield: 'a', splitDelimiter: '', enabled: true },
+        { sourceColumn: 'Year', tag: '264', ind1: ' ', ind2: '1', subfield: 'c', splitDelimiter: '', enabled: true },
+      ],
+      previewLimit: 4,
+      previewOffset: 4,
+      searchQuery: 'Biology',
+    });
+    expect(marcPage.totalRecords).toBe(12);
+    expect(marcPage.filteredRecords).toBe(6);
+    expect(marcPage.records).toHaveLength(2); // 6 matched - offset 4 = 2 remaining
+
+    // Citations pagination + blank handle
+    const risText = Array.from({ length: 8 }, (_, i) => `TY  - JOUR\nTI  - Cite Paper ${i + 1}\nPY  - 2024\nER  - `).join('\n\n');
+    const citPage = citationsToDublinCore(Buffer.from(risText, 'utf8'), {
+      filename: 'c.ris',
+      collectionHandle: '',
+      previewLimit: 3,
+      previewOffset: 3,
+    });
+    expect(citPage.recordCount).toBe(8);
+    expect(citPage.rows).toHaveLength(3);
+    expect(citPage.rowIndices).toEqual([3, 4, 5]);
+
+    // Export enriched CSV endpoint merges client chunk patches onto full dataset with zero API calls
+    // AND updates the `collection` column on patched rows to the user's latest Collection Handle
+    const form = new FormData();
+    form.append('file', new Blob([csvLines], { type: 'text/csv' }), 'scopus.csv');
+    form.append('module', 'scopus');
+    form.append('collectionHandle', '123456789/99');
+    const enrichedHeader = [...page2.header, 'dc.rights.uri', 'oa_pdf_url'];
+    const patchedRow0 = new Array(enrichedHeader.length).fill('');
+    patchedRow0[0] = '+';
+    patchedRow0[1] = ''; // stale blank handle from before user typed a handle
+    patchedRow0[enrichedHeader.indexOf('dc.title')] = 'Research Paper #1 on Quantum';
+    patchedRow0[enrichedHeader.indexOf('dc.rights.uri')] = 'https://creativecommons.org/licenses/by/4.0/';
+    patchedRow0[enrichedHeader.indexOf('oa_pdf_url')] = 'https://example.org/paper1.pdf';
+    form.append('enrichedHeader', JSON.stringify(enrichedHeader));
+    form.append('patches', JSON.stringify({ 0: patchedRow0 }));
+
+    const expRes = await fetch(`${baseUrl}/api/open-apis/export-enriched-dc`, {
+      method: 'POST',
+      body: form,
+    });
+    expect(expRes.status).toBe(200);
+    expect(expRes.headers.get('X-Record-Count')).toBe('12');
+    const csvOut = await expRes.text();
+    expect(csvOut).toContain('dc.rights.uri');
+    expect(csvOut).toContain('https://example.org/paper1.pdf');
+    expect(csvOut).toContain('+,123456789/99,Research Paper #1 on Quantum');
+    expect(csvOut).toContain('Research Paper #12 on Biology');
+  });
+});

@@ -4,6 +4,20 @@ import ExcelJS from 'exceljs';
 import { computeKohaReadiness, validateRecordsDetailed } from './validate.js';
 import { listTags } from './convert.js';
 import { writeMarcMnemonic } from './marcMnemonic.js';
+import {
+  fetchDoabByIdentifier,
+  isMeaningfulAbstract,
+  lookupBookCoverUrl,
+  lookupBookMetadataWaterfall,
+  lookupViafAuthorities,
+} from './openBookApis.js';
+import {
+  fetchCrossRefByDoi,
+  fetchCrossRefByIsbn,
+  fetchDataCiteByDoi,
+  fetchEuropePmc,
+} from './openScholarlyApis.js';
+import { runBoundedPool } from './externalApiClient.js';
 
 /**
  * Generates a 4-sheet Excel (.xlsx) Cataloging & QA Audit Report suitable for
@@ -368,141 +382,147 @@ function extractDoiFromRecord(rec) {
       const cleaned = raw.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '').replace(/[.),;]+$/, '');
       if (/^10\.\d{4,}\/\S+/.test(cleaned)) return cleaned;
     }
-    if (f.tag === '856' && Array.isArray(f.subfields)) {
-      const u = f.subfields.find((s) => s.code === 'u')?.value || '';
-      const m = u.match(/doi\.org\/(10\.\d{4,}\/[^\s?#]+)/i);
-      if (m) return m[1].replace(/[.),;]+$/, '');
+    if ((f.tag === '856' || f.tag === '952') && Array.isArray(f.subfields)) {
+      for (const sf of f.subfields) {
+        if (sf.code !== 'u' || !sf.value) continue;
+        const m = String(sf.value).match(/doi\.org\/(10\.\d{4,}\/[^\s?#]+)/i);
+        if (m) return m[1].replace(/[.),;]+$/, '');
+      }
     }
   }
   return '';
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { 'User-Agent': 'MARC-Workbench/1.0 (mailto:catalog@library.local)' },
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
+async function lookupMetadata(isbn, doi, { checkDoab = true } = {}) {
+  // 1. Multi-source Book Waterfall (LoC SRU -> Harvard LibraryCloud -> OpenLibrary -> Google Books -> DOAB)
+  const bookMeta = await lookupBookMetadataWaterfall(isbn, doi, { checkDoab });
 
-function parseCrossRefMessage(msg) {
-  if (!msg) return null;
-  const year = String(
-    msg.published?.['date-parts']?.[0]?.[0] ||
-      msg['published-print']?.['date-parts']?.[0]?.[0] ||
-      msg['published-online']?.['date-parts']?.[0]?.[0] ||
-      msg.issued?.['date-parts']?.[0]?.[0] ||
-      '',
-  );
-  const rawAbs = String(msg.abstract || '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return {
-    source: 'CrossRef',
-    publisher: msg.publisher || '',
-    place: msg['publisher-location'] || '',
-    year,
-    pages: msg.page ? `${msg.page} pages.` : '',
-    abstract: rawAbs,
-    subjects: (msg.subject || []).slice(0, 5),
-    authors: (msg.author || [])
-      .map((a) => [a.family, a.given].filter(Boolean).join(', '))
-      .filter(Boolean),
-  };
-}
+  // 2. Scholarly DOI/ISBN Fallback (CrossRef -> DataCite -> Europe PMC) when DOI present or book waterfall missed fields
+  let scholarlyMeta = null;
+  const needsScholarly =
+    Boolean(doi) ||
+    !bookMeta ||
+    !bookMeta.abstract ||
+    (bookMeta.subjects?.length || 0) === 0 ||
+    !bookMeta.publisher;
 
-async function lookupMetadata(isbn, doi) {
-  let olMeta = null;
-
-  // 1. Try OpenLibrary Books API for ISBN
-  if (isbn) {
-    const olUrl = `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(isbn)}&format=json&jscmd=data`;
-    const data = await fetchJsonWithTimeout(olUrl);
-    const book = data?.[`ISBN:${isbn}`];
-    if (book) {
-      const noteText =
-        typeof book.notes === 'string'
-          ? book.notes
-          : book.notes?.value || book.excerpts?.[0]?.text || '';
-      olMeta = {
-        source: 'OpenLibrary',
-        publisher: book.publishers?.[0]?.name || '',
-        place: book.publish_places?.[0]?.name || '',
-        year: (book.publish_date || '').match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || '',
-        pages: book.number_of_pages ? `${book.number_of_pages} pages.` : '',
-        abstract: noteText,
-        subjects: (book.subjects || []).slice(0, 5).map((s) => s.name).filter(Boolean),
-        authors: (book.authors || []).map((a) => a.name).filter(Boolean),
-      };
-    }
-  }
-
-  // 2. Query CrossRef (by DOI, or by ISBN filter if OpenLibrary missed or lacks abstract/subjects)
-  let crMeta = null;
-  const needsCrossRef =
-    !olMeta ||
-    !olMeta.abstract ||
-    olMeta.subjects.length === 0 ||
-    !olMeta.publisher;
-
-  if (needsCrossRef) {
+  if (needsScholarly) {
     if (doi) {
-      const cr = await fetchJsonWithTimeout(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
-      crMeta = parseCrossRefMessage(cr?.message);
+      scholarlyMeta =
+        (await fetchCrossRefByDoi(doi)) ||
+        (await fetchDataCiteByDoi(doi)) ||
+        (await fetchEuropePmc({ doi }));
     }
-    if (!crMeta && isbn) {
-      const crSearch = await fetchJsonWithTimeout(
-        `https://api.crossref.org/works?filter=isbn:${encodeURIComponent(isbn)}&rows=1`,
-      );
-      crMeta = parseCrossRefMessage(crSearch?.message?.items?.[0]);
+    if (!scholarlyMeta && isbn) {
+      scholarlyMeta = await fetchCrossRefByIsbn(isbn);
     }
   }
 
-  if (!olMeta && !crMeta) return null;
-  if (!olMeta) return crMeta;
-  if (!crMeta) return olMeta;
+  if (!bookMeta && !scholarlyMeta) return null;
+  if (!bookMeta) {
+    return {
+      source: scholarlyMeta.source || 'CrossRef',
+      publisher: scholarlyMeta.publisher || '',
+      place: scholarlyMeta.place || '',
+      year: scholarlyMeta.year || '',
+      pages: scholarlyMeta.pages ? `${scholarlyMeta.pages} pages.` : '',
+      edition: '',
+      lcCall: '',
+      dewey: '',
+      lccn: '',
+      oclc: '',
+      toc: '',
+      abstract: isMeaningfulAbstract(scholarlyMeta.abstract) ? scholarlyMeta.abstract : '',
+      subjects: scholarlyMeta.keywords || [],
+      authors: scholarlyMeta.authors || [],
+      isOpenAccess: Boolean(scholarlyMeta.isOa),
+      openAccessUrl: scholarlyMeta.oaPdfUrl || '',
+      license: scholarlyMeta.licenseUri || scholarlyMeta.license || '',
+      coverUrl: '',
+    };
+  }
+  if (!scholarlyMeta) return bookMeta;
 
-  // Merge richest fields from both sources
+  const combinedSources = [...new Set([...(bookMeta.sources || [bookMeta.source]), scholarlyMeta.source])];
+  const mergedAbstract = isMeaningfulAbstract(bookMeta.abstract)
+    ? bookMeta.abstract
+    : isMeaningfulAbstract(scholarlyMeta.abstract)
+      ? scholarlyMeta.abstract
+      : '';
   return {
-    source: 'OpenLibrary + CrossRef',
-    publisher: olMeta.publisher || crMeta.publisher,
-    place: olMeta.place || crMeta.place,
-    year: olMeta.year || crMeta.year,
-    pages: olMeta.pages || crMeta.pages,
-    abstract: olMeta.abstract || crMeta.abstract,
-    subjects: olMeta.subjects.length > 0 ? olMeta.subjects : crMeta.subjects,
-    authors: olMeta.authors.length > 0 ? olMeta.authors : crMeta.authors,
+    ...bookMeta,
+    source: combinedSources.join(' + '),
+    publisher: bookMeta.publisher || scholarlyMeta.publisher || '',
+    place: bookMeta.place || scholarlyMeta.place || '',
+    year: bookMeta.year || scholarlyMeta.year || '',
+    pages: bookMeta.pages || (scholarlyMeta.pages ? `${scholarlyMeta.pages} pages.` : ''),
+    abstract: mergedAbstract,
+    subjects: bookMeta.subjects?.length > 0 ? bookMeta.subjects : scholarlyMeta.keywords || [],
+    authors: bookMeta.authors?.length > 0 ? bookMeta.authors : scholarlyMeta.authors || [],
+    isOpenAccess: bookMeta.isOpenAccess || Boolean(scholarlyMeta.isOa),
+    openAccessUrl: bookMeta.openAccessUrl || scholarlyMeta.oaPdfUrl || '',
+    license: bookMeta.license || scholarlyMeta.licenseUri || scholarlyMeta.license || '',
   };
+}
+
+function sortFields(fields) {
+  return fields.sort((a, b) => {
+    const na = parseInt(a.tag, 10);
+    const nb = parseInt(b.tag, 10);
+    return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
+  });
 }
 
 /**
- * Enriches selected MARC records (missing publisher/year, pages, abstract, subjects, authors)
- * via OpenLibrary ISBN API & CrossRef DOI/ISBN API with bounded concurrency (4).
+ * Enriches selected MARC records via our full 7+ Open API waterfall:
+ *   Library of Congress SRU -> Harvard LibraryCloud -> OpenLibrary (+ Covers) ->
+ *   Google Books -> DOAB (OA 506/540) -> CrossRef -> DataCite -> Europe PMC.
  * Never overwrites existing fields. Keys edits by `origIndices[idx]` when provided.
  */
-export async function enrichMarcRecords(records, targetIndices = [0], origIndices = null) {
+export async function enrichMarcRecords(
+  records,
+  targetIndices = [0],
+  origIndices = null,
+  { includeCoverLink = false, doabOnly = false, standardizeAuthors = false } = {},
+) {
   const safeIndices = [...new Set(targetIndices)]
     .filter((i) => Number.isInteger(i) && i >= 0 && i < records.length)
-    .slice(0, 20);
+    .slice(0, 50);
 
   const edits = {};
   const details = new Array(safeIndices.length);
-  let cursor = 0;
 
-  async function processOne(slotIdx) {
-    const idx = safeIndices[slotIdx];
+  await runBoundedPool(safeIndices, 4, async (idx, slotIdx) => {
     const editKey = origIndices && origIndices[idx] !== undefined ? origIndices[idx] : idx;
     const rec = records[idx];
+    const fields = (rec.fields || []).map((f) =>
+      f.value !== undefined ? { ...f } : { ...f, subfields: (f.subfields || []).map((s) => ({ ...s })) },
+    );
+
+    // Mode A: Standardize 100/700 authors via VIAF (adds authorized form & $0 VIAF URI)
+    if (standardizeAuthors) {
+      const added = [];
+      for (const f of fields) {
+        if ((f.tag !== '100' && f.tag !== '700') || !Array.isArray(f.subfields)) continue;
+        if (f.subfields.some((s) => s.code === '0' && /viaf\.org/i.test(s.value))) continue;
+        const sfA = f.subfields.find((s) => s.code === 'a');
+        if (!sfA?.value) continue;
+        const hits = await lookupViafAuthorities(sfA.value, 1);
+        if (hits.length > 0 && hits[0].uri) {
+          sfA.value = hits[0].label;
+          f.subfields.push({ code: '0', value: hits[0].uri });
+          added.push(`${f.tag}$0`);
+        }
+      }
+      if (added.length > 0) {
+        edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
+        details[slotIdx] = { recordIndex: idx, status: 'enriched', source: 'VIAF', added };
+      } else {
+        details[slotIdx] = { recordIndex: idx, status: 'complete', source: 'VIAF', reason: 'No VIAF author updates needed' };
+      }
+      return;
+    }
+
     const isbn = extractIsbnFromRecord(rec);
     const doi = extractDoiFromRecord(rec);
     if (!isbn && !doi) {
@@ -510,16 +530,78 @@ export async function enrichMarcRecords(records, targetIndices = [0], origIndice
       return;
     }
 
-    const meta = await lookupMetadata(isbn, doi);
-    if (!meta) {
-      details[slotIdx] = { recordIndex: idx, status: 'not_found', identifier: isbn || doi, reason: 'No match in OpenLibrary/CrossRef' };
+    // Mode B: DOAB Open Access Tagger only
+    if (doabOnly) {
+      const doab = await fetchDoabByIdentifier(isbn, doi);
+      if (!doab) {
+        details[slotIdx] = { recordIndex: idx, status: 'not_found', identifier: isbn || doi, reason: 'Not listed in DOAB' };
+        return;
+      }
+      const added = [];
+      if (!fields.some((f) => f.tag === '506')) {
+        fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: 'Open access (DOAB verified)' }] });
+        added.push('506');
+      }
+      if (doab.license && !fields.some((f) => f.tag === '540')) {
+        fields.push({ tag: '540', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: doab.license }] });
+        added.push('540');
+      }
+      if (doab.openAccessUrl && !fields.some((f) => f.tag === '856')) {
+        fields.push({
+          tag: '856',
+          ind1: '4',
+          ind2: '0',
+          subfields: [
+            { code: 'u', value: doab.openAccessUrl },
+            { code: 'z', value: 'Open Access eBook (DOAB)' },
+          ],
+        });
+        added.push('856');
+      }
+      if (added.length > 0) {
+        sortFields(fields);
+        edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
+        details[slotIdx] = { recordIndex: idx, status: 'enriched', source: 'DOAB', identifier: isbn || doi, added };
+      } else {
+        details[slotIdx] = { recordIndex: idx, status: 'complete', source: 'DOAB', identifier: isbn || doi, reason: 'Already tagged with 506/540/856' };
+      }
       return;
     }
 
-    const fields = (rec.fields || []).map((f) =>
-      f.value !== undefined ? { ...f } : { ...f, subfields: (f.subfields || []).map((s) => ({ ...s })) },
-    );
+    // Mode C: Full 7-API Waterfall Metadata Enrichment (LoC SRU -> Harvard -> OpenLibrary -> Google Books -> DOAB -> CrossRef -> DataCite)
+    const meta = await lookupMetadata(isbn, doi, { checkDoab: true });
+    if (!meta) {
+      details[slotIdx] = {
+        recordIndex: idx,
+        status: 'not_found',
+        identifier: isbn || doi,
+        reason: 'No match in LoC / Harvard / OpenLibrary / Google Books / CrossRef',
+      };
+      return;
+    }
+
     const added = [];
+
+    if (meta.lccn && !fields.some((f) => f.tag === '010')) {
+      fields.push({ tag: '010', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.lccn }] });
+      added.push('010');
+    }
+    if (meta.oclc && !fields.some((f) => f.tag === '035')) {
+      fields.push({ tag: '035', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: `(OCoLC)${meta.oclc}` }] });
+      added.push('035');
+    }
+    if (meta.lcCall && !fields.some((f) => f.tag === '050')) {
+      fields.push({ tag: '050', ind1: ' ', ind2: '4', subfields: [{ code: 'a', value: meta.lcCall }] });
+      added.push('050');
+    }
+    if (meta.dewey && !fields.some((f) => f.tag === '082')) {
+      fields.push({ tag: '082', ind1: '0', ind2: '4', subfields: [{ code: 'a', value: meta.dewey }] });
+      added.push('082');
+    }
+    if (meta.edition && !fields.some((f) => f.tag === '250')) {
+      fields.push({ tag: '250', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.edition }] });
+      added.push('250');
+    }
 
     if ((meta.publisher || meta.year) && !fields.some((f) => f.tag === '264' || f.tag === '260')) {
       const sfs = [];
@@ -537,19 +619,34 @@ export async function enrichMarcRecords(records, targetIndices = [0], origIndice
       added.push('300');
     }
 
-    if (meta.abstract && !fields.some((f) => f.tag === '520')) {
+    if (meta.toc && !fields.some((f) => f.tag === '505')) {
+      fields.push({ tag: '505', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: meta.toc.slice(0, 1500) }] });
+      added.push('505');
+    }
+
+    if (meta.isOpenAccess && !fields.some((f) => f.tag === '506')) {
+      fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: 'Open access (DOAB verified)' }] });
+      added.push('506');
+    }
+
+    if (isMeaningfulAbstract(meta.abstract) && !fields.some((f) => f.tag === '520')) {
       fields.push({ tag: '520', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.abstract.slice(0, 1200) }] });
       added.push('520');
     }
 
-    if (meta.subjects.length > 0 && !fields.some((f) => f.tag === '650' || f.tag === '651')) {
-      for (const subj of meta.subjects) {
-        fields.push({ tag: '650', ind1: ' ', ind2: '0', subfields: [{ code: 'a', value: subj }] });
-      }
-      added.push(`650 (×${meta.subjects.length})`);
+    if (meta.license && !fields.some((f) => f.tag === '540')) {
+      fields.push({ tag: '540', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.license }] });
+      added.push('540');
     }
 
-    if (meta.authors.length > 0 && !fields.some((f) => f.tag === '100' || f.tag === '700')) {
+    if (meta.subjects?.length > 0 && !fields.some((f) => f.tag === '650' || f.tag === '651')) {
+      for (const subj of meta.subjects.slice(0, 6)) {
+        fields.push({ tag: '650', ind1: ' ', ind2: '0', subfields: [{ code: 'a', value: subj }] });
+      }
+      added.push(`650 (×${Math.min(6, meta.subjects.length)})`);
+    }
+
+    if (meta.authors?.length > 0 && !fields.some((f) => f.tag === '100' || f.tag === '700')) {
       fields.push({ tag: '100', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: meta.authors[0] }] });
       for (const co of meta.authors.slice(1, 5)) {
         fields.push({ tag: '700', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: co }] });
@@ -557,29 +654,50 @@ export async function enrichMarcRecords(records, targetIndices = [0], origIndice
       added.push('100/700');
     }
 
-    if (added.length > 0) {
-      fields.sort((a, b) => {
-        const na = parseInt(a.tag, 10);
-        const nb = parseInt(b.tag, 10);
-        return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
+    if (meta.openAccessUrl && !fields.some((f) => f.tag === '856' && f.ind2 !== '2')) {
+      fields.push({
+        tag: '856',
+        ind1: '4',
+        ind2: '0',
+        subfields: [
+          { code: 'u', value: meta.openAccessUrl },
+          { code: 'z', value: meta.isOpenAccess ? 'Open Access eBook' : 'Electronic resource' },
+        ],
       });
+      added.push('856');
+    }
+
+    if (includeCoverLink && isbn && !fields.some((f) => f.tag === '856' && f.ind2 === '2')) {
+      const verifiedCover = await lookupBookCoverUrl(isbn);
+      const coverHref = verifiedCover?.url || '';
+      if (coverHref) {
+        fields.push({
+          tag: '856',
+          ind1: '4',
+          ind2: '2',
+          subfields: [
+            { code: '3', value: 'Cover image' },
+            { code: 'u', value: coverHref },
+          ],
+        });
+        added.push('856 (cover)');
+      }
+    }
+
+    if (added.length > 0) {
+      sortFields(fields);
       edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
       details[slotIdx] = { recordIndex: idx, status: 'enriched', source: meta.source, identifier: isbn || doi, added };
     } else {
-      details[slotIdx] = { recordIndex: idx, status: 'complete', source: meta.source, identifier: isbn || doi, reason: 'Record already has publisher/pages/abstract/subjects' };
+      details[slotIdx] = {
+        recordIndex: idx,
+        status: 'complete',
+        source: meta.source,
+        identifier: isbn || doi,
+        reason: 'Record already has all discovered metadata fields',
+      };
     }
-  }
-
-  async function worker() {
-    while (cursor < safeIndices.length) {
-      const slot = cursor;
-      cursor += 1;
-      await processOne(slot);
-    }
-  }
-
-  const concurrency = Math.min(4, Math.max(1, safeIndices.length));
-  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  });
 
   return {
     checked: safeIndices.length,

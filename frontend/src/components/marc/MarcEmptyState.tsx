@@ -1,4 +1,4 @@
-import { AlertCircle, Download, FileCode2, FolderOpen } from 'lucide-react';
+import { AlertCircle, BookPlus, Download, FileCode2, FolderOpen } from 'lucide-react';
 import {
   createSampleFile,
   downloadSampleFile,
@@ -9,6 +9,7 @@ import {
 } from '../../constants/sampleFiles';
 import { FORMATS } from '../../types';
 import type { ServerLimits } from '../../types';
+import HoverTip from '../HoverTip';
 
 export type SampleTab = 'mrk' | 'csv' | 'xml';
 
@@ -17,6 +18,7 @@ interface MarcEmptyStateProps {
   onSelectSampleTab: (tab: SampleTab) => void;
   onLoadSample: (file: File) => void;
   onOpenFilePicker: () => void;
+  onOpenCopyCatalog?: () => void;
   limits: ServerLimits;
   error: string | null;
 }
@@ -26,6 +28,7 @@ export default function MarcEmptyState({
   onSelectSampleTab,
   onLoadSample,
   onOpenFilePicker,
+  onOpenCopyCatalog,
   limits,
   error,
 }: MarcEmptyStateProps) {
@@ -56,6 +59,22 @@ export default function MarcEmptyState({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenCopyCatalog && (
+              <HoverTip
+                side="bottom"
+                heading="Copy-Catalog by ISBN / Title"
+                text="Fetch full Koha-ready MARC21 records straight from Library of Congress SRU, Harvard LibraryCloud, OpenLibrary, Google Books, and DOAB — just paste ISBNs or search a book title."
+              >
+                <button
+                  type="button"
+                  onClick={onOpenCopyCatalog}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#20242B] hover:bg-[#E8EEF5] dark:hover:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 text-xs font-medium cursor-pointer"
+                >
+                  <BookPlus className="h-3.5 w-3.5" />
+                  <span>Fetch by ISBN / LoC</span>
+                </button>
+              </HoverTip>
+            )}
             <button
               type="button"
               onClick={() => onLoadSample(createSampleFile(sampleKind))}
@@ -108,7 +127,7 @@ export default function MarcEmptyState({
               <li>· Full file-by-file inspect, verify &amp; edit in <strong>Bulk Multi-File</strong> mode</li>
               <li>· Targeted Subfield &amp; Indicator ops (<code className="font-mono text-zinc-800 dark:text-zinc-200">#1, #2+, #N, Where</code>) + Saved Presets</li>
               <li>· Koha Framework Validator, <strong>QA Audit .xlsx Report</strong> &amp; <strong>856$u Link Checker</strong></li>
-              <li>· 1-click ISBN/DOI Enrichment (OpenLibrary/CrossRef), Split &amp; Join</li>
+              <li>· <strong>Copy-Cataloging &amp; Enrichment:</strong> LoC SRU, Harvard, OpenLibrary &amp; Google Books Covers, DOAB, VIAF, OCLC FAST &amp; Wikidata</li>
             </ul>
           </div>
         </div>

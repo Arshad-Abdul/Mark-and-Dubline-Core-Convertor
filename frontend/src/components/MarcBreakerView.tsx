@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -7,14 +7,18 @@ import {
   Check,
   Copy,
   CopyPlus,
+  Image as ImageIcon,
   Loader2,
   Pencil,
   Plus,
   RotateCcw,
   Save,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { fetchBookCoverApi, searchAuthorityApi } from '../api';
+import type { AuthoritySuggestion } from '../api';
 import { copyToClipboard, generateId } from '../utils';
 import { MARC_CONTROL_TAGS, renderMarcLine } from '../utils/marcHighlight';
 import { getMarcTagLabel } from '../constants/marcTags';
@@ -205,6 +209,131 @@ export default function MarcBreakerView({
       return { occ: idx, total: totals.get(f.tag) || 1 };
     });
   }, [structured.fields]);
+
+  // Extract first ISBN from 020$a for optional OpenLibrary Book Cover thumbnail
+  const recordIsbn = useMemo(() => {
+    for (const f of structured.fields) {
+      if (f.tag !== '020' || f.isControl) continue;
+      const val = f.subfields.find((s) => s.code === 'a')?.value || '';
+      const m = val.match(/(97[89][\d-]{10,14}|\d[\d-]{8,12}[\dXx])/);
+      if (m) return m[1].replace(/[^0-9Xx]/g, '').toUpperCase();
+    }
+    return '';
+  }, [structured.fields]);
+
+  const [showCover, setShowCover] = useState(true);
+  const [coverResult, setCoverResult] = useState<{
+    isbn: string;
+    url: string;
+    source: string;
+  } | null>(null);
+  const [loadedCoverUrl, setLoadedCoverUrl] = useState('');
+
+  useEffect(() => {
+    if (!recordIsbn) return;
+    const controller = new AbortController();
+    fetchBookCoverApi(recordIsbn, controller.signal).then((res) => {
+      if (!controller.signal.aborted && res.found && res.url) {
+        setCoverResult({ isbn: recordIsbn, url: res.url, source: res.source });
+      }
+    });
+    return () => controller.abort();
+  }, [recordIsbn]);
+
+  const activeCover = coverResult && coverResult.isbn === recordIsbn ? coverResult : null;
+  const coverVisible = Boolean(activeCover && loadedCoverUrl === activeCover.url);
+
+  // Inline Authority & Linked Data Lookup (LCNAF/LCSH + VIAF + OCLC FAST + Wikidata)
+  const [authFieldId, setAuthFieldId] = useState<string | null>(null);
+  const [authKind, setAuthKind] = useState<'author' | 'subject' | 'wikidata'>('subject');
+  const [authQuery, setAuthQuery] = useState('');
+  const [authResults, setAuthResults] = useState<AuthoritySuggestion[]>([]);
+  const [authLoading, setAuthLoading] = useState(false);
+  const authAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      authAbortRef.current?.abort();
+    };
+  }, []);
+
+  const runAuthoritySearch = useCallback(
+    async (queryText: string, kind: 'author' | 'subject' | 'wikidata') => {
+      authAbortRef.current?.abort();
+      if (queryText.trim().length < 2) {
+        setAuthResults([]);
+        return;
+      }
+      const controller = new AbortController();
+      authAbortRef.current = controller;
+      setAuthLoading(true);
+      try {
+        const hits = await searchAuthorityApi(queryText.trim(), kind, controller.signal);
+        if (!controller.signal.aborted) setAuthResults(hits);
+      } catch {
+        if (!controller.signal.aborted) setAuthResults([]);
+      } finally {
+        if (!controller.signal.aborted) setAuthLoading(false);
+      }
+    },
+    [],
+  );
+
+  const openAuthorityForField = (field: EditableField) => {
+    if (authFieldId === field.id) {
+      setAuthFieldId(null);
+      return;
+    }
+    const kind: 'author' | 'subject' = field.tag === '100' || field.tag === '700' ? 'author' : 'subject';
+    const initialQ = (field.subfields.find((s) => s.code === 'a')?.value || '')
+      .replace(/[,.;:/\s]+$/, '')
+      .trim();
+    setAuthFieldId(field.id);
+    setAuthKind(kind);
+    setAuthQuery(initialQ);
+    setAuthResults([]);
+    if (initialQ.length >= 2) {
+      runAuthoritySearch(initialQ, kind);
+    }
+  };
+
+  const applyAuthoritySuggestion = (fieldId: string, hit: AuthoritySuggestion) => {
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) => {
+        if (f.id !== fieldId) return f;
+        const nextSfs = f.subfields.map((s) => ({ ...s }));
+        if (hit.scheme === 'wikidata') {
+          const idx1 = nextSfs.findIndex((s) => s.code === '1');
+          if (idx1 >= 0) nextSfs[idx1].value = hit.uri;
+          else nextSfs.push({ id: generateId(), code: '1', value: hit.uri });
+          return { ...f, subfields: nextSfs };
+        }
+        const idxA = nextSfs.findIndex((s) => s.code === 'a');
+        if (idxA >= 0) nextSfs[idxA].value = hit.label;
+        else nextSfs.unshift({ id: generateId(), code: 'a', value: hit.label });
+
+        let nextInd2 = f.ind2;
+        if (hit.scheme === 'fast' && (f.tag === '650' || f.tag === '651')) {
+          nextInd2 = '7';
+          const idx2 = nextSfs.findIndex((s) => s.code === '2');
+          if (idx2 >= 0) nextSfs[idx2].value = 'fast';
+          else nextSfs.push({ id: generateId(), code: '2', value: 'fast' });
+        } else if (hit.scheme === 'lcsh' && (f.tag === '650' || f.tag === '651')) {
+          nextInd2 = '0';
+        }
+
+        const uriVal = hit.fastCode || hit.uri;
+        if (uriVal) {
+          const idx0 = nextSfs.findIndex((s) => s.code === '0');
+          if (idx0 >= 0) nextSfs[idx0].value = uriVal;
+          else nextSfs.push({ id: generateId(), code: '0', value: uriVal });
+        }
+        return { ...f, ind2: nextInd2, subfields: nextSfs };
+      }),
+    }));
+    setAuthFieldId(null);
+  };
 
   const mutateStructured = (updater: (prev: ParsedRecord) => ParsedRecord) => {
     setStructured((prev) => updater(prev));
@@ -452,11 +581,35 @@ export default function MarcBreakerView({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {coverVisible && (
+            <HoverTip
+              side="bottom"
+              text={
+                showCover
+                  ? `Hide ${activeCover?.source || 'book'} cover preview.`
+                  : `Show ${activeCover?.source || 'book'} cover preview for this ISBN.`
+              }
+            >
+              <button
+                type="button"
+                onClick={() => setShowCover((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ${
+                  showCover
+                    ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300'
+                    : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                <ImageIcon className="h-3 w-3" />
+                <span>Cover</span>
+              </button>
+            </HoverTip>
+          )}
+
           {onEnrichRecord && (
             <HoverTip
               side="bottom"
-              heading="Enrich via ISBN / DOI"
-              text="Looks up this book's ISBN (020$a) or DOI in free OpenLibrary & CrossRef catalogs to fill in missing publisher (264), page count (300), abstract (520), and subject headings (650)."
+              heading="Enrich via Free Open APIs"
+              text="Looks up this book's ISBN or DOI across Library of Congress SRU, Harvard LibraryCloud, OpenLibrary, Google Books, DOAB, CrossRef & DataCite to fill missing 050/082 call numbers, 264 publisher, 300 pages, 505 TOC, 506/540 Open Access license, 520 abstract & 650 subjects."
             >
               <button
                 type="button"
@@ -585,6 +738,44 @@ export default function MarcBreakerView({
       {/* MODE 1: STRUCTURED FIELD & SUBFIELD EDITOR */}
       {editorMode === 'structured' ? (
         <div className="flex-1 overflow-auto divide-y divide-[#EFEFEF] dark:divide-[#22272F] text-xs">
+          {/* Hidden preload probe so cover strip NEVER shows a blank white box if image fails */}
+          {activeCover && !coverVisible && (
+            <img
+              src={activeCover.url}
+              alt=""
+              aria-hidden="true"
+              onLoad={(e) => {
+                if (e.currentTarget.naturalWidth > 1) {
+                  setLoadedCoverUrl(activeCover.url);
+                } else {
+                  setCoverResult(null);
+                }
+              }}
+              onError={() => setCoverResult(null)}
+              className="hidden"
+            />
+          )}
+
+          {/* Multi-source Book Cover Strip (OpenLibrary Covers -> Google Books Jackets) */}
+          {activeCover && coverVisible && showCover && (
+            <div className="px-3 py-2 bg-[#F8FAFC] dark:bg-[#161920] flex items-center gap-3">
+              <img
+                src={activeCover.url}
+                alt={`Cover for ISBN ${recordIsbn}`}
+                className="h-16 w-12 object-cover rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white shrink-0"
+              />
+              <div className="min-w-0 text-[11px] text-zinc-600 dark:text-zinc-400">
+                <div className="font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                  {activeCover.source} Preview
+                </div>
+                <div className="font-mono text-[10px]">ISBN: {recordIsbn}</div>
+                <div className="text-[10px] text-zinc-500">
+                  Visual edition check · click <strong>Cover</strong> above to toggle
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Leader row */}
           <div className="px-3 py-2 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center gap-3">
             <span
@@ -693,6 +884,39 @@ export default function MarcBreakerView({
 
                   {/* Per-occurrence quick actions */}
                   <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                    {!field.isControl &&
+                      (field.tag === '100' ||
+                        field.tag === '700' ||
+                        field.tag === '650' ||
+                        field.tag === '651') && (
+                        <HoverTip
+                          side="left"
+                          heading={
+                            field.tag === '100' || field.tag === '700'
+                              ? 'Verify Author Authority (LCNAF / VIAF / Wikidata)'
+                              : 'Verify Subject Authority (LCSH / OCLC FAST / Wikidata)'
+                          }
+                          text={
+                            field.tag === '100' || field.tag === '700'
+                              ? 'Look up the authorized personal/corporate name in Library of Congress (LCNAF), VIAF, or Wikidata and attach official $0 / $1 URIs in 1 click.'
+                              : 'Look up verified Library of Congress (LCSH), Koha-ready OCLC FAST ($2fast), or Wikidata headings and attach official $0 / $1 URIs in 1 click.'
+                          }
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openAuthorityForField(field)}
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded border cursor-pointer ${
+                              authFieldId === field.id
+                                ? 'border-[#0F4C81] bg-[#0F4C81] text-white'
+                                : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81]'
+                            }`}
+                          >
+                            <Search className="h-2.5 w-2.5" />
+                            <span>Auth</span>
+                          </button>
+                        </HoverTip>
+                      )}
+
                     {isDuplicate100 && (
                       <button
                         type="button"
@@ -743,6 +967,105 @@ export default function MarcBreakerView({
                     </button>
                   </div>
                 </div>
+
+                {/* Inline Authority & Linked Data Lookup Drawer (LCNAF / LCSH / VIAF / OCLC FAST / Wikidata) */}
+                {authFieldId === field.id && (
+                  <div className="mx-3 mb-2 p-2.5 rounded border border-[#0F4C81]/40 dark:border-blue-500/40 bg-[#F4F8FC] dark:bg-[#161D28] flex flex-col gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        aria-label="Authority source type"
+                        value={authKind}
+                        onChange={(e) => {
+                          const nextK = e.target.value as 'author' | 'subject' | 'wikidata';
+                          setAuthKind(nextK);
+                          // Wikidata does not use LC `--` subdivisions (e.g. "Political science--Anthropological aspects")
+                          const cleanedQuery =
+                            nextK === 'wikidata' && authQuery.includes('--')
+                              ? authQuery.split('--')[0].trim()
+                              : authQuery;
+                          if (cleanedQuery !== authQuery) setAuthQuery(cleanedQuery);
+                          runAuthoritySearch(cleanedQuery, nextK);
+                        }}
+                        className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-1 text-[11px] font-medium text-zinc-800 dark:text-zinc-200"
+                      >
+                        <option value="author">Author (LCNAF + VIAF + Wikidata)</option>
+                        <option value="subject">Subject (LCSH + OCLC FAST + Wikidata)</option>
+                        <option value="wikidata">Wikidata ($1 Linked Data URI)</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={authQuery}
+                        onChange={(e) => setAuthQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') runAuthoritySearch(authQuery, authKind);
+                        }}
+                        placeholder="Type author or subject heading…"
+                        className="flex-1 min-w-[160px] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                      />
+                      <button
+                        type="button"
+                        disabled={authLoading || authQuery.trim().length < 2}
+                        onClick={() => runAuthoritySearch(authQuery, authKind)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F4C81] dark:bg-blue-600 text-white text-[11px] font-medium disabled:opacity-45 cursor-pointer"
+                      >
+                        {authLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Search className="h-3 w-3" />}
+                        <span>Search</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAuthFieldId(null)}
+                        aria-label="Close authority lookup"
+                        className="p-1 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {authLoading ? (
+                      <div className="text-[11px] text-zinc-500 flex items-center gap-1.5 py-1">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>Querying LCNAF/LCSH, VIAF, OCLC FAST &amp; Wikidata…</span>
+                      </div>
+                    ) : authResults.length > 0 ? (
+                      <ul className="divide-y divide-[#E5E5E5] dark:divide-[#262B33] rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] max-h-44 overflow-y-auto">
+                        {authResults.map((hit, hIdx) => (
+                          <li
+                            key={`${hit.source}-${hit.uri}-${hIdx}`}
+                            className="px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-[#F7F9FB] dark:hover:bg-[#1A2029]"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[9px] font-semibold shrink-0">
+                                  {hit.source}
+                                </span>
+                                <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                                  {hit.label}
+                                </span>
+                              </div>
+                              {(hit.description || hit.uri) && (
+                                <div className="font-mono text-[10px] text-zinc-500 truncate mt-0.5">
+                                  {hit.description ? `${hit.description} · ` : ''}
+                                  {hit.fastCode || hit.uri}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => applyAuthoritySuggestion(field.id, hit)}
+                              className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white text-[10px] font-medium cursor-pointer shrink-0"
+                            >
+                              {hit.scheme === 'wikidata' ? '+ $1 URI' : 'Apply'}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="text-[11px] text-zinc-500">
+                        No authority matches for <strong>{authQuery || 'this query'}</strong> — try a single author name (e.g. <em>Last, First</em>) or shorter subject heading and click <strong>Search</strong>.
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Expanded Inline Field & Subfield Editor */}
                 {isExpanded && (

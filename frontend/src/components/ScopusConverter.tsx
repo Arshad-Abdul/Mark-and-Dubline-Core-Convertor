@@ -10,9 +10,11 @@ import {
   FolderOpen,
   Loader2,
 } from 'lucide-react';
-import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
+import { apiUrl, deleteUploadSession, exportEnrichedDublinCoreApi, readErrorMessage } from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
+import ScholarlyEnrichPanel from './ScholarlyEnrichPanel';
 import HoverTip from './HoverTip';
+import PaginationToolbar from './PaginationToolbar';
 import {
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
@@ -43,6 +45,10 @@ interface PreviewData {
   sessionId?: string;
   recordCount: number;
   originalRecordCount?: number;
+  filteredCount?: number;
+  offset?: number;
+  limit?: number;
+  rowIndices?: number[];
   duplicateCount?: number;
   duplicates?: DublinCoreDuplicate[];
   truncatedAuthorCount?: number;
@@ -108,6 +114,13 @@ export default function ScopusConverter({
   const [copiedCli, setCopiedCli] = useState(false);
 
   const [preview, setPreview] = useState<PreviewData | null>(null);
+  const [pageOffset, setPageOffset] = useState(0);
+  const [pageLimit, setPageLimit] = useState(50);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [enrichedOverlay, setEnrichedOverlay] = useState<{
+    header: string[];
+    patches: Record<number, string[]>;
+  } | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -116,7 +129,6 @@ export default function ScopusConverter({
     message: '',
     recordCount: 0,
   });
-  const [handleWarning, setHandleWarning] = useState(false);
 
   const [isDragging, setIsDragging] = useState(false);
   const dragDepthRef = useRef(0);
@@ -137,6 +149,9 @@ export default function ScopusConverter({
       targetHandle: string,
       targetDedup: boolean,
       useCachedSession = false,
+      targetOffset = 0,
+      targetLimit = 50,
+      targetQuery = '',
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -162,6 +177,9 @@ export default function ScopusConverter({
         form.append('maxAuthors', String(targetMaxAuthors));
         form.append('collectionHandle', targetHandle.trim());
         form.append('deduplicate', String(targetDedup));
+        form.append('offset', String(targetOffset));
+        form.append('limit', String(targetLimit));
+        if (targetQuery.trim()) form.append('query', targetQuery.trim());
         return fetch(apiUrl('/api/scopus-to-dc/preview'), {
           method: 'POST',
           body: form,
@@ -216,26 +234,73 @@ export default function ScopusConverter({
       setFile(next);
       setPreviewError(null);
       setDeduplicate(false);
+      setPageOffset(0);
+      setSearchQuery('');
+      setEnrichedOverlay(null);
       setState({ status: 'idle', message: '', recordCount: 0 });
       setActiveView('preview');
-      fetchPreview(next, maxAuthors, collectionHandle, false, false);
+      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '');
     },
-    [collectionHandle, fetchPreview, limits, maxAuthors],
+    [collectionHandle, fetchPreview, limits, maxAuthors, pageLimit],
   );
 
   const handleMaxAuthorsChange = (n: number) => {
     setMaxAuthors(n);
-    if (file) fetchPreview(file, n, collectionHandle, deduplicate, true);
+    setPageOffset(0);
+    setEnrichedOverlay(null);
+    if (file) fetchPreview(file, n, collectionHandle, deduplicate, true, 0, pageLimit, searchQuery);
   };
 
   const handleDeduplicateChange = (checked: boolean) => {
     setDeduplicate(checked);
-    if (file) fetchPreview(file, maxAuthors, collectionHandle, checked, true);
+    setPageOffset(0);
+    setEnrichedOverlay(null);
+    if (file) fetchPreview(file, maxAuthors, collectionHandle, checked, true, 0, pageLimit, searchQuery);
   };
+
+  const handlePageChange = useCallback(
+    (nextOffset: number, nextLimit?: number) => {
+      const resolvedLimit = nextLimit ?? pageLimit;
+      setPageOffset(nextOffset);
+      if (nextLimit !== undefined) setPageLimit(nextLimit);
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          deduplicate,
+          true,
+          nextOffset,
+          resolvedLimit,
+          searchQuery,
+        );
+      }
+    },
+    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
+  );
+
+  const handleSearchChange = useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery);
+      setPageOffset(0);
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          deduplicate,
+          true,
+          0,
+          pageLimit,
+          nextQuery,
+        );
+      }
+    },
+    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
+  );
 
   const handleHandleChange = (val: string) => {
     setCollectionHandle(val);
-    setHandleWarning(false);
     try {
       localStorage.setItem(HANDLE_STORAGE_KEY, val);
     } catch {
@@ -245,14 +310,43 @@ export default function ScopusConverter({
 
   const handleConvert = async () => {
     if (!file) return;
-    if (!collectionHandle.trim()) {
-      setHandleWarning(true);
-      return;
-    }
-    setHandleWarning(false);
     setState({ status: 'converting', message: '', recordCount: 0 });
 
     try {
+      const hasEnriched =
+        enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0;
+
+      if (hasEnriched) {
+        const res = await exportEnrichedDublinCoreApi({
+          module: 'scopus',
+          file,
+          sessionId: sessionIdRef.current,
+          collectionHandle,
+          maxAuthors,
+          deduplicate,
+          csvEncoding,
+          enrichedHeader: enrichedOverlay.header,
+          patches: enrichedOverlay.patches,
+        });
+        downloadBlob(res.blob, res.filename);
+        setState({
+          status: 'done',
+          message: `Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`,
+          recordCount: res.recordCount,
+        });
+        onRecordHistory({
+          id: generateId(),
+          tool: 'scopus',
+          filename: `${file.name} (enriched)`,
+          outputFilename: res.filename,
+          outputLabel: `Enriched DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`,
+          recordCount: res.recordCount,
+          warningsCount: 0,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
       const sendExport = (sid: string | null) => {
         const form = new FormData();
         if (sid) form.append('sessionId', sid);
@@ -475,8 +569,8 @@ export default function ScopusConverter({
                   [
                     [
                       'preview',
-                      `Data Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`,
-                      'Preview the converted DSpace Dublin Core columns (dc.title, dc.contributor.author, dc.identifier.doi, etc.) before downloading.',
+                      `Data Grid (${preview?.recordCount?.toLocaleString() ?? 0})`,
+                      'Browse and search ALL converted DSpace Dublin Core records (paginated 50/100/200 per page) before downloading.',
                     ],
                     [
                       'duplicates',
@@ -546,58 +640,95 @@ export default function ScopusConverter({
                 </div>
               )}
 
-              {activeView === 'preview' && preview && (
-                <div className="h-full overflow-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
-                      <tr>
-                        <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-10 text-center">
-                          #
-                        </th>
-                        {preview.header.map((col, idx) => (
-                          <th
-                            key={idx}
-                            className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
-                          >
-                            {col}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                      {preview.rows.map((row, rIdx) => (
-                        <tr key={rIdx} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                          <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums">
-                            {rIdx + 1}
-                          </td>
-                          {preview.header.map((col, cIdx) => {
-                            const val = col === 'collection' ? collectionHandle.trim() : (row[cIdx] ?? '');
-                            const isMono =
-                              col === 'id' ||
-                              col === 'collection' ||
-                              col.startsWith('dc.identifier') ||
-                              col === 'dc.date.issued' ||
-                              col === 'dc.language.iso';
-                            return (
-                              <td
-                                key={cIdx}
-                                title={val}
-                                className={`py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[240px] truncate ${
-                                  isMono
-                                    ? 'font-mono text-[11px] text-zinc-700 dark:text-zinc-300'
-                                    : 'text-zinc-800 dark:text-zinc-200'
-                                }`}
+              {activeView === 'preview' && preview && (() => {
+                const activeHeader = enrichedOverlay?.header || preview.header;
+                const baseColMap = activeHeader.map((col) => preview.header.indexOf(col));
+                return (
+                  <div className="h-full flex flex-col">
+                    <PaginationToolbar
+                      offset={preview.offset ?? pageOffset}
+                      limit={preview.limit ?? pageLimit}
+                      totalCount={preview.recordCount}
+                      filteredCount={preview.filteredCount ?? preview.recordCount}
+                      query={searchQuery}
+                      placeholder="Filter title, author, DOI, year…"
+                      isLoading={isPreviewLoading}
+                      onPageChange={handlePageChange}
+                      onSearch={handleSearchChange}
+                    />
+                    <div className="flex-1 overflow-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
+                          <tr>
+                            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-12 text-center">
+                              #
+                            </th>
+                            {activeHeader.map((col, idx) => (
+                              <th
+                                key={idx}
+                                className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
                               >
-                                {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
-                              </td>
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                          {preview.rows.map((row, rIdx) => {
+                            const trueRowIdx =
+                              preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx;
+                            const patchedRow = enrichedOverlay?.patches[trueRowIdx];
+                            return (
+                              <tr
+                                key={trueRowIdx}
+                                className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]"
+                              >
+                                <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums whitespace-nowrap">
+                                  {trueRowIdx + 1}
+                                  {patchedRow && (
+                                    <span
+                                      title="Enriched via Open APIs"
+                                      className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle"
+                                    />
+                                  )}
+                                </td>
+                                {activeHeader.map((col, cIdx) => {
+                                  const rawVal = patchedRow
+                                    ? (patchedRow[cIdx] ?? '')
+                                    : baseColMap[cIdx] >= 0
+                                      ? (row[baseColMap[cIdx]] ?? '')
+                                      : '';
+                                  const val =
+                                    col === 'collection' ? collectionHandle.trim() : rawVal;
+                                  const isMono =
+                                    col === 'id' ||
+                                    col === 'collection' ||
+                                    col.startsWith('dc.identifier') ||
+                                    col === 'dc.date.issued' ||
+                                    col === 'dc.language.iso';
+                                  return (
+                                    <td
+                                      key={cIdx}
+                                      title={val}
+                                      className={`py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[240px] truncate ${
+                                        isMono
+                                          ? 'font-mono text-[11px] text-zinc-700 dark:text-zinc-300'
+                                          : 'text-zinc-800 dark:text-zinc-200'
+                                      }`}
+                                    >
+                                      {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
                             );
                           })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {activeView === 'duplicates' && (
                 <div className="h-full overflow-auto">
@@ -709,37 +840,27 @@ export default function ScopusConverter({
               <HoverTip
                 side="left"
                 block
-                heading="DSpace Collection Handle"
-                text="Paste the handle ID of your target DSpace collection (found in its URL, e.g. 123456789/42). DSpace uses this column to know which collection to import each paper into."
+                heading="DSpace Collection Handle (Optional)"
+                text="Optionally paste the handle ID of your target DSpace collection (e.g. 123456789/42). Leave blank if you prefer to assign the collection later inside DSpace."
               >
                 <div className="w-full">
                   <label
                     htmlFor="scopus-collection-handle"
                     className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1"
                   >
-                    Collection Handle <span className="text-rose-600">*</span>
+                    Collection Handle <span className="text-zinc-400 font-normal">(optional)</span>
                   </label>
                   <input
                     id="scopus-collection-handle"
                     type="text"
                     value={collectionHandle}
                     onChange={(e) => handleHandleChange(e.target.value)}
-                    placeholder="e.g. 123456789/42"
-                    className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
-                      handleWarning
-                        ? 'border-rose-500'
-                        : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400'
-                    }`}
+                    placeholder="e.g. 123456789/42 (leave blank to skip)"
+                    className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400 bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                   />
-                  {handleWarning ? (
-                    <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
-                      Enter your DSpace collection handle before exporting.
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-[11px] text-zinc-500">
-                      Written to the <code className="font-mono">collection</code> column for DSpace 5–8.
-                    </p>
-                  )}
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Written to the <code className="font-mono">collection</code> column for DSpace 5–8 (blank is allowed).
+                  </p>
                 </div>
               </HoverTip>
 
@@ -825,6 +946,38 @@ export default function ScopusConverter({
                 recommendedContext="DSpace"
               />
 
+              <ScholarlyEnrichPanel
+                key={`${file.name}-${maxAuthors}-${deduplicate}`}
+                module="scopus"
+                file={file}
+                totalRows={preview?.recordCount ?? 0}
+                getSessionId={() => sessionIdRef.current}
+                collectionHandle={collectionHandle}
+                maxAuthors={maxAuthors}
+                deduplicate={deduplicate}
+                csvEncoding={csvEncoding}
+                onEnrichedPatches={(header, patches) => {
+                  setEnrichedOverlay({ header, patches });
+                }}
+                onDownloaded={(filename, recordCount) => {
+                  setState({
+                    status: 'done',
+                    message: `Saved enriched ${recordCount.toLocaleString()} records → ${filename}`,
+                    recordCount,
+                  });
+                  onRecordHistory({
+                    id: generateId(),
+                    tool: 'scopus',
+                    filename: `${file.name} (enriched)`,
+                    outputFilename: filename,
+                    outputLabel: 'Enriched DSpace CSV',
+                    recordCount,
+                    warningsCount: 0,
+                    timestamp: Date.now(),
+                  });
+                }}
+              />
+
               <button
                 type="button"
                 onClick={handleConvert}
@@ -839,7 +992,11 @@ export default function ScopusConverter({
                 ) : (
                   <>
                     <Download className="h-3.5 w-3.5" />
-                    <span>Export DSpace CSV</span>
+                    <span>
+                      {enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
+                        ? 'Export Enriched DSpace CSV'
+                        : 'Export DSpace CSV'}
+                    </span>
                   </>
                 )}
               </button>

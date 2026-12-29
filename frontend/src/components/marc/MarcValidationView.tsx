@@ -1,22 +1,44 @@
+import { useState } from 'react';
 import {
   BookOpenCheck,
   CheckCircle2,
   FileSpreadsheet,
   Loader2,
+  RotateCcw,
   ShieldCheck,
+  Square,
   Wrench,
 } from 'lucide-react';
 import type { FixableWarningKind, PreviewResult } from '../../types';
 import HoverTip from '../HoverTip';
 
+export interface MarcEnrichProgress {
+  done: number;
+  total: number;
+  enriched: number;
+  modeLabel: string;
+}
+
+export interface MarcEnrichCursor {
+  full: number;
+  doab: number;
+  viaf: number;
+}
+
 interface MarcValidationViewProps {
   preview: PreviewResult;
   kohaMode: boolean;
   isEnriching: boolean;
+  enrichProgress: MarcEnrichProgress | null;
+  enrichCursor: MarcEnrichCursor;
   isExportingQa: boolean;
   isQuickFixQueued: (fixable: FixableWarningKind) => boolean;
   onToggleKohaMode: (checked: boolean) => void;
-  onEnrichBatch: (indices: number[]) => void;
+  onEnrichBatch: (
+    indices: number[],
+    flags?: { doabOnly?: boolean; standardizeAuthors?: boolean },
+  ) => void;
+  onResetEnrichCursor: () => void;
   onCancelEnrich: () => void;
   onDownloadQaReport: () => void;
   onInspectRecord: (recordIndex: number) => void;
@@ -27,15 +49,43 @@ export default function MarcValidationView({
   preview,
   kohaMode,
   isEnriching,
+  enrichProgress,
+  enrichCursor,
   isExportingQa,
   isQuickFixQueued,
   onToggleKohaMode,
   onEnrichBatch,
+  onResetEnrichCursor,
   onCancelEnrich,
   onDownloadQaReport,
   onInspectRecord,
   onQuickFix,
 }: MarcValidationViewProps) {
+  const [batchSize, setBatchSize] = useState<'10' | '25' | '50' | '100' | 'all'>('25');
+
+  const computeRange = (cursorStart: number) => {
+    const total = preview.recordCount;
+    const start = cursorStart >= total ? 0 : cursorStart;
+    const count =
+      batchSize === 'all' ? total - start : Math.min(Number(batchSize), total - start);
+    const indices = Array.from({ length: Math.max(0, count) }, (_, i) => start + i);
+    return { start, end: start + indices.length, indices };
+  };
+
+  const fullRange = computeRange(enrichCursor.full);
+  const doabRange = computeRange(enrichCursor.doab);
+  const viafRange = computeRange(enrichCursor.viaf);
+
+  const rangeLabel = (r: { start: number; end: number; indices: number[] }, verb: string) => {
+    if (preview.recordCount === 0) return verb;
+    if (batchSize === 'all' && r.start === 0) return `${verb} All (${preview.recordCount.toLocaleString()})`;
+    if (r.start > 0) return `${verb} Next ${r.indices.length} (#${r.start + 1}–#${r.end})`;
+    return `${verb} #1–#${r.end}`;
+  };
+
+  const hasCursorProgress =
+    enrichCursor.full > 0 || enrichCursor.doab > 0 || enrichCursor.viaf > 0;
+
   return (
     <div className="h-full flex flex-col">
       <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
@@ -79,29 +129,38 @@ export default function MarcValidationView({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {isEnriching && (
-            <button
-              type="button"
-              onClick={onCancelEnrich}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 cursor-pointer"
-            >
-              Cancel
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-1.5">
           <HoverTip
             side="bottom"
-            heading="Live ISBN / DOI Metadata Enrichment"
-            text="Looks up each book's ISBN (020$a) or DOI in free OpenLibrary & CrossRef databases and fills missing publisher (264), pages (300), abstract (520), and subjects (650) without overwriting existing data."
+            heading="Resumable Batch Size"
+            text="Choose how many records to enrich per click (10, 25, 50, 100, or All). Runs automatically in 25-record chunks with live progress — click again to seamlessly continue the next batch (#26–#50, #51–#75…)."
+          >
+            <select
+              aria-label="Enrichment batch size"
+              value={batchSize}
+              disabled={isEnriching}
+              onChange={(e) =>
+                setBatchSize(e.target.value as '10' | '25' | '50' | '100' | 'all')
+              }
+              className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
+            >
+              <option value="10">10 recs</option>
+              <option value="25">25 recs</option>
+              <option value="50">50 recs</option>
+              <option value="100">100 recs</option>
+              <option value="all">All ({preview.recordCount.toLocaleString()})</option>
+            </select>
+          </HoverTip>
+
+          <HoverTip
+            side="bottom"
+            heading="7-API Book & DOI Enrichment (Resumable)"
+            text="Looks up ISBN/DOI across Library of Congress SRU, Harvard LibraryCloud, OpenLibrary, Google Books, DOAB, CrossRef & DataCite — fills missing 050/082 call numbers, 264 publisher, 300 pages, 505 TOC, 506/540 OA license, 520 abstract & 650 subjects. Automatically advances to the next batch on each click."
           >
             <button
               type="button"
-              disabled={isEnriching}
-              onClick={() =>
-                onEnrichBatch(
-                  Array.from({ length: Math.min(10, preview.recordCount) }, (_, i) => i),
-                )
-              }
+              disabled={isEnriching || preview.recordCount === 0}
+              onClick={() => onEnrichBatch(fullRange.indices)}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
             >
               {isEnriching ? (
@@ -109,9 +168,52 @@ export default function MarcValidationView({
               ) : (
                 <BookOpenCheck className="h-3 w-3 text-[#0F4C81] dark:text-blue-400" />
               )}
-              <span>Enrich First {Math.min(10, preview.recordCount)} (ISBN/DOI)</span>
+              <span>{rangeLabel(fullRange, 'Enrich')}</span>
             </button>
           </HoverTip>
+
+          <HoverTip
+            side="bottom"
+            heading="Tag Open Access Books (DOAB)"
+            text="Checks this batch against the Directory of Open Access Books (DOAB) and automatically adds 506 Open Access status, 540 Creative Commons license, and verified free 856$u links."
+          >
+            <button
+              type="button"
+              disabled={isEnriching || preview.recordCount === 0}
+              onClick={() => onEnrichBatch(doabRange.indices, { doabOnly: true })}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-emerald-600 disabled:opacity-45 cursor-pointer"
+            >
+              <span>{doabRange.start > 0 ? `DOAB #${doabRange.start + 1}–#${doabRange.end}` : 'Tag OA (DOAB)'}</span>
+            </button>
+          </HoverTip>
+
+          <HoverTip
+            side="bottom"
+            heading="Standardize Authors (VIAF)"
+            text="Looks up 100/700 authors in VIAF (Virtual International Authority File) to standardize name headings and attach official $0 VIAF authority URIs."
+          >
+            <button
+              type="button"
+              disabled={isEnriching || preview.recordCount === 0}
+              onClick={() => onEnrichBatch(viafRange.indices, { standardizeAuthors: true })}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
+            >
+              <span>{viafRange.start > 0 ? `VIAF #${viafRange.start + 1}–#${viafRange.end}` : 'Authors (VIAF)'}</span>
+            </button>
+          </HoverTip>
+
+          {hasCursorProgress && !isEnriching && (
+            <HoverTip side="bottom" text="Reset batch enrichment cursor back to Record #1.">
+              <button
+                type="button"
+                onClick={onResetEnrichCursor}
+                className="inline-flex items-center gap-0.5 px-1.5 py-1 text-[11px] rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>#1</span>
+              </button>
+            </HoverTip>
+          )}
 
           <HoverTip
             side="bottom"
@@ -134,6 +236,38 @@ export default function MarcValidationView({
           </HoverTip>
         </div>
       </div>
+
+      {/* Live Chunked Enrichment Progress Bar */}
+      {isEnriching && enrichProgress && (
+        <div className="px-4 py-2 border-b border-[#0F4C81]/30 dark:border-blue-500/30 bg-[#EEF4FA] dark:bg-[#16202C] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex-1 min-w-[200px]">
+            <div className="flex items-center justify-between gap-2 mb-1 text-[11px]">
+              <span className="font-medium text-[#0F4C81] dark:text-blue-300 inline-flex items-center gap-1.5">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Enriching {enrichProgress.done.toLocaleString()} / {enrichProgress.total.toLocaleString()} (
+                {Math.round((enrichProgress.done / Math.max(1, enrichProgress.total)) * 100)}%) ·{' '}
+                {enrichProgress.enriched.toLocaleString()} updated ({enrichProgress.modeLabel})
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-white/80 dark:bg-[#252A33] overflow-hidden">
+              <div
+                className="h-full bg-[#0F4C81] dark:bg-blue-500 transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.round((enrichProgress.done / Math.max(1, enrichProgress.total)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelEnrich}
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-white dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 hover:bg-rose-50 cursor-pointer shrink-0"
+          >
+            <Square className="h-2.5 w-2.5 fill-current" />
+            <span>Stop &amp; Keep Enriched</span>
+          </button>
+        </div>
+      )}
 
       {preview.truncatedWarnings && (
         <div className="px-4 py-1.5 border-b border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 shrink-0">

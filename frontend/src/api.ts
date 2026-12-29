@@ -373,18 +373,28 @@ export async function checkMarcLinks(
   return res.json();
 }
 
+export interface MarcEnrichFlags {
+  includeCoverLink?: boolean;
+  doabOnly?: boolean;
+  standardizeAuthors?: boolean;
+}
+
 export async function enrichMarcRecordsApi(
   file: File,
   recordIndices: number[],
   options?: ConvertOptions,
   sessionId?: string | null,
   signal?: AbortSignal,
+  flags?: MarcEnrichFlags,
 ): Promise<EnrichResponse> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
     if (useSession) form.append('sessionId', useSession);
     else form.append('file', file);
     form.append('recordIndices', JSON.stringify(recordIndices));
+    if (flags?.includeCoverLink) form.append('includeCoverLink', 'true');
+    if (flags?.doabOnly) form.append('doabOnly', 'true');
+    if (flags?.standardizeAuthors) form.append('standardizeAuthors', 'true');
     appendOptions(form, options);
     return fetch(apiUrl('/api/marc/enrich'), { method: 'POST', body: form, signal });
   };
@@ -392,4 +402,254 @@ export async function enrichMarcRecordsApi(
   if (res.status === 410 && sessionId) res = await send(null);
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Enrichment failed'));
   return res.json();
+}
+
+export interface CopyCatalogResponse {
+  mode: 'isbn' | 'title';
+  requested: number;
+  foundCount: number;
+  notFound: string[];
+  mrk: string;
+  items: {
+    index: number;
+    isbn?: string;
+    title: string;
+    source: string;
+    lcCall?: string;
+    dewey?: string;
+    isOpenAccess?: boolean;
+  }[];
+}
+
+export async function copyCatalogBooksApi(params: {
+  mode: 'isbn' | 'title';
+  input: string;
+  maxRecords?: number;
+  signal?: AbortSignal;
+}): Promise<CopyCatalogResponse> {
+  const res = await fetch(apiUrl('/api/open-apis/copy-catalog'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: params.mode,
+      input: params.input,
+      maxRecords: params.maxRecords ?? 5,
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Copy-cataloging search failed'));
+  return res.json();
+}
+
+export interface AuthoritySuggestion {
+  source: string;
+  label: string;
+  uri: string;
+  scheme?: string;
+  fastCode?: string;
+  description?: string;
+}
+
+export async function searchAuthorityApi(
+  q: string,
+  kind: 'author' | 'subject' | 'wikidata',
+  signal?: AbortSignal,
+): Promise<AuthoritySuggestion[]> {
+  const res = await fetch(
+    apiUrl(`/api/open-apis/authority?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(kind)}`),
+    { signal },
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data?.results) ? data.results : [];
+}
+
+export interface BookCoverResponse {
+  found: boolean;
+  url: string;
+  source: string;
+}
+
+export async function fetchBookCoverApi(
+  isbn: string,
+  signal?: AbortSignal,
+): Promise<BookCoverResponse> {
+  if (!isbn) return { found: false, url: '', source: '' };
+  try {
+    const res = await fetch(
+      apiUrl(`/api/open-apis/cover?isbn=${encodeURIComponent(isbn)}`),
+      { signal },
+    );
+    if (!res.ok) return { found: false, url: '', source: '' };
+    return await res.json();
+  } catch {
+    return { found: false, url: '', source: '' };
+  }
+}
+
+export interface ScholarlyImportResponse {
+  mode: 'ids' | 'orcid' | 'author' | 'institution';
+  label: string;
+  foundCount: number;
+  totalAvailable?: number;
+  nextCursor?: string;
+  hasMore?: boolean;
+  retractedCount: number;
+  notFound: string[];
+  ris: string;
+  filename: string;
+}
+
+export async function importScholarlyWorksApi(params: {
+  mode: 'ids' | 'orcid' | 'author' | 'institution';
+  input: string;
+  limit?: number;
+  yearFrom?: string;
+  yearTo?: string;
+  cursor?: string;
+  signal?: AbortSignal;
+}): Promise<ScholarlyImportResponse> {
+  const res = await fetch(apiUrl('/api/open-apis/scholarly-import'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: params.mode,
+      input: params.input,
+      limit: params.limit ?? 25,
+      yearFrom: params.yearFrom || '',
+      yearTo: params.yearTo || '',
+      cursor: params.cursor || '*',
+    }),
+    signal: params.signal,
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Scholarly import failed'));
+  return res.json();
+}
+
+export interface EnrichDcStats {
+  startRow: number;
+  endRow: number;
+  checked: number;
+  totalRows: number;
+  hasMore: boolean;
+  abstractsAdded: number;
+  keywordsAdded: number;
+  doisFound: number;
+  oaLinksFound: number;
+  doajVerified: number;
+  retractedCount: number;
+}
+
+export interface EnrichDcResponse {
+  header: string[];
+  rows: string[][];
+  startRow: number;
+  endRow: number;
+  hasMore: boolean;
+  totalRows: number;
+  stats: EnrichDcStats;
+  retractions: { rowIndex: number; doi: string; title: string }[];
+}
+
+export async function enrichDublinCoreApi(params: {
+  module: 'scopus' | 'wos' | 'citations';
+  file: File;
+  sessionId?: string | null;
+  collectionHandle: string;
+  maxAuthors: number;
+  deduplicate: boolean;
+  wosIdField?: string;
+  csvEncoding?: string;
+  enrichAbstracts: boolean;
+  enrichUnpaywall: boolean;
+  findMissingDois: boolean;
+  checkRetractions: boolean;
+  verifyDoaj: boolean;
+  startRow?: number;
+  maxRows?: number;
+  download?: boolean;
+  signal?: AbortSignal;
+}): Promise<EnrichDcResponse | { blob: Blob; filename: string; recordCount: number }> {
+  const send = async (useSession: string | null) => {
+    const form = new FormData();
+    if (useSession) form.append('sessionId', useSession);
+    else form.append('file', params.file);
+    form.append('module', params.module);
+    form.append('collectionHandle', params.collectionHandle.trim());
+    form.append('maxAuthors', String(params.maxAuthors));
+    form.append('deduplicate', String(params.deduplicate));
+    if (params.wosIdField) form.append('wosIdField', params.wosIdField);
+    if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
+    form.append('enrichAbstracts', String(params.enrichAbstracts));
+    form.append('enrichUnpaywall', String(params.enrichUnpaywall));
+    form.append('findMissingDois', String(params.findMissingDois));
+    form.append('checkRetractions', String(params.checkRetractions));
+    form.append('verifyDoaj', String(params.verifyDoaj));
+    form.append('startRow', String(params.startRow ?? 0));
+    form.append('maxRows', String(params.maxRows ?? 25));
+    if (params.download) form.append('download', 'true');
+    return fetch(apiUrl('/api/open-apis/enrich-dc'), {
+      method: 'POST',
+      body: form,
+      signal: params.signal,
+    });
+  };
+
+  let res = await send(params.sessionId || null);
+  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Scholarly enrichment failed'));
+
+  if (params.download) {
+    const fallback = `${params.file.name.replace(/\.[^.]+$/, '')}_enriched_dublin_core.csv`;
+    const filename = parseContentDispositionFilename(
+      res.headers.get('Content-Disposition'),
+      fallback,
+    );
+    const recordCount = Number(res.headers.get('X-Record-Count') || '0');
+    return { blob: await res.blob(), filename, recordCount };
+  }
+  return res.json();
+}
+
+export async function exportEnrichedDublinCoreApi(params: {
+  module: 'scopus' | 'wos' | 'citations';
+  file: File;
+  sessionId?: string | null;
+  collectionHandle: string;
+  maxAuthors: number;
+  deduplicate: boolean;
+  wosIdField?: string;
+  csvEncoding?: string;
+  enrichedHeader: string[];
+  patches: Record<number, string[]>;
+}): Promise<{ blob: Blob; filename: string; recordCount: number }> {
+  const send = async (useSession: string | null) => {
+    const form = new FormData();
+    if (useSession) form.append('sessionId', useSession);
+    else form.append('file', params.file);
+    form.append('module', params.module);
+    form.append('collectionHandle', params.collectionHandle.trim());
+    form.append('maxAuthors', String(params.maxAuthors));
+    form.append('deduplicate', String(params.deduplicate));
+    if (params.wosIdField) form.append('wosIdField', params.wosIdField);
+    if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
+    form.append('enrichedHeader', JSON.stringify(params.enrichedHeader));
+    form.append('patches', JSON.stringify(params.patches));
+    return fetch(apiUrl('/api/open-apis/export-enriched-dc'), {
+      method: 'POST',
+      body: form,
+    });
+  };
+
+  let res = await send(params.sessionId || null);
+  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Exporting enriched CSV failed'));
+
+  const fallback = `${params.file.name.replace(/\.[^.]+$/, '')}_enriched_dublin_core.csv`;
+  const filename = parseContentDispositionFilename(
+    res.headers.get('Content-Disposition'),
+    fallback,
+  );
+  const recordCount = Number(res.headers.get('X-Record-Count') || '0');
+  return { blob: await res.blob(), filename, recordCount };
 }

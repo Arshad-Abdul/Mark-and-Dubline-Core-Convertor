@@ -29,6 +29,7 @@ import {
 } from '../utils';
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
+import PaginationToolbar from './PaginationToolbar';
 
 interface DelimitedToMarcProps {
   onRecordHistory: (entry: HistoryEntry) => void;
@@ -46,6 +47,10 @@ export default function DelimitedToMarcConverter({
 }: DelimitedToMarcProps) {
   const [file, setFile] = useState<File | null>(null);
   const [recordCount, setRecordCount] = useState(0);
+  const [filteredCount, setFilteredCount] = useState(0);
+  const [previewOffset, setPreviewOffset] = useState(0);
+  const [previewLimit, setPreviewLimit] = useState(50);
+  const [previewQuery, setPreviewQuery] = useState('');
   const [mappings, setMappings] = useState<DelimitedColumnMapping[]>([]);
   const [previewMrk, setPreviewMrk] = useState('');
   const [activeView, setActiveView] = useState<MapperView>('map');
@@ -56,6 +61,9 @@ export default function DelimitedToMarcConverter({
   const [generate008, setGenerate008] = useState(true);
   const [generateRda, setGenerateRda] = useState(true);
   const [fix245Indicators, setFix245Indicators] = useState(true);
+  const [enrichByIsbn, setEnrichByIsbn] = useState(false);
+  const [includeCoverLink, setIncludeCoverLink] = useState(false);
+  const [enrichLimit, setEnrichLimit] = useState(50);
   const [kohaItemType942c, setKohaItemType942c] = useState('BK');
 
   const [isLoading, setIsLoading] = useState(false);
@@ -97,6 +105,9 @@ export default function DelimitedToMarcConverter({
         setMappings([]);
         setPreviewMrk('');
         setRecordCount(0);
+        setFilteredCount(0);
+        setPreviewOffset(0);
+        setPreviewQuery('');
         setError(null);
         setSuccess(null);
         return;
@@ -112,6 +123,8 @@ export default function DelimitedToMarcConverter({
       abortRef.current = controller;
       setFile(next);
       setIsLoading(true);
+      setPreviewOffset(0);
+      setPreviewQuery('');
       setError(null);
       setSuccess(null);
       setActiveView('map');
@@ -134,7 +147,8 @@ export default function DelimitedToMarcConverter({
         .then((data) => {
           if (controller.signal.aborted) return;
           if (data.sessionId) sessionIdRef.current = data.sessionId;
-          setRecordCount(data.recordCount || 0);
+          setRecordCount(data.recordCount || data.totalRecords || 0);
+          setFilteredCount(data.filteredRecords ?? data.recordCount ?? data.totalRecords ?? 0);
           setMappings(data.mappings || []);
           setPreviewMrk(data.previewMrk || '');
         })
@@ -157,54 +171,82 @@ export default function DelimitedToMarcConverter({
       form.append('generate008', String(generate008));
       form.append('generateRda', String(generateRda));
       form.append('fix245Indicators', String(fix245Indicators));
+      if (enrichByIsbn) form.append('enrichByIsbn', 'true');
+      if (includeCoverLink) form.append('includeCoverLink', 'true');
+      if (enrichByIsbn || includeCoverLink) form.append('enrichLimit', String(enrichLimit));
       if (kohaItemType942c.trim()) {
         form.append('kohaItemType942c', kohaItemType942c.trim());
       }
     },
-    [fix245Indicators, generate008, generateLeader, generateRda, kohaItemType942c, mappings],
+    [
+      enrichByIsbn,
+      enrichLimit,
+      fix245Indicators,
+      generate008,
+      generateLeader,
+      generateRda,
+      includeCoverLink,
+      kohaItemType942c,
+      mappings,
+    ],
   );
 
-  const refreshMarcPreview = useCallback(async () => {
-    if (!file) return;
-    previewAbortRef.current?.abort();
-    const controller = new AbortController();
-    previewAbortRef.current = controller;
-    setIsPreviewing(true);
-    setError(null);
-    try {
-      const send = async (useSession: string | null) => {
-        const form = new FormData();
-        if (useSession) form.append('sessionId', useSession);
-        else form.append('file', file);
-        appendBuildParams(form);
-        return fetch(apiUrl('/api/delimited-to-marc/preview'), {
-          method: 'POST',
-          body: form,
-          signal: controller.signal,
-        });
-      };
-      let res = await send(sessionIdRef.current);
-      if (res.status === 410 && sessionIdRef.current) res = await send(null);
-      if (controller.signal.aborted) return;
-      if (!res.ok) throw new Error(await readErrorMessage(res, 'Preview failed'));
-      const data = await res.json();
-      if (controller.signal.aborted) return;
-      if (data.sessionId) sessionIdRef.current = data.sessionId;
-      setPreviewMrk(data.previewMrk || '');
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : 'Preview failed.');
+  const refreshMarcPreview = useCallback(
+    async (
+      nextOffset = previewOffset,
+      nextLimit = previewLimit,
+      nextQuery = previewQuery,
+    ) => {
+      if (!file) return;
+      previewAbortRef.current?.abort();
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
+      setIsPreviewing(true);
+      setError(null);
+      try {
+        const send = async (useSession: string | null) => {
+          const form = new FormData();
+          if (useSession) form.append('sessionId', useSession);
+          else form.append('file', file);
+          appendBuildParams(form);
+          form.append('offset', String(nextOffset));
+          form.append('limit', String(nextLimit));
+          if (nextQuery.trim()) form.append('query', nextQuery.trim());
+          return fetch(apiUrl('/api/delimited-to-marc/preview'), {
+            method: 'POST',
+            body: form,
+            signal: controller.signal,
+          });
+        };
+        let res = await send(sessionIdRef.current);
+        if (res.status === 410 && sessionIdRef.current) {
+          sessionIdRef.current = null;
+          res = await send(null);
+        }
+        if (controller.signal.aborted) return;
+        if (!res.ok) throw new Error(await readErrorMessage(res, 'Preview failed'));
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (data.sessionId) sessionIdRef.current = data.sessionId;
+        setRecordCount((prev) => data.totalRecords ?? prev);
+        setFilteredCount((prev) => data.filteredRecords ?? data.totalRecords ?? prev);
+        setPreviewMrk(data.previewMrk || '');
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Preview failed.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setIsPreviewing(false);
       }
-    } finally {
-      if (!controller.signal.aborted) setIsPreviewing(false);
-    }
-  }, [appendBuildParams, file]);
+    },
+    [appendBuildParams, file, previewLimit, previewOffset, previewQuery],
+  );
 
-  // Auto-refresh Live .mrk Preview whenever user toggles MARC options or edits mappings while on preview tab
+  // Auto-refresh Live .mrk Preview whenever user toggles MARC options, pagination, search, or mappings
   useEffect(() => {
     if (activeView !== 'preview' || !file || mappings.length === 0) return;
     const timer = setTimeout(() => {
-      refreshMarcPreview();
+      refreshMarcPreview(previewOffset, previewLimit, previewQuery);
     }, 220);
     return () => clearTimeout(timer);
   }, [
@@ -216,6 +258,9 @@ export default function DelimitedToMarcConverter({
     generateRda,
     kohaItemType942c,
     mappings,
+    previewLimit,
+    previewOffset,
+    previewQuery,
     refreshMarcPreview,
   ]);
 
@@ -485,7 +530,7 @@ export default function DelimitedToMarcConverter({
                 <HoverTip
                   side="bottom"
                   className="h-full flex"
-                  text="Inspect the generated MARC21 .mrk output for the first 5 rows before downloading the full file."
+                  text="Browse and search ALL mapped MARC21 .mrk records (paginated 50/100/200 per page) before exporting the full file."
                 >
                   <button
                     type="button"
@@ -498,7 +543,7 @@ export default function DelimitedToMarcConverter({
                         : 'border-transparent text-zinc-600 dark:text-zinc-400'
                     }`}
                   >
-                    Live .mrk Preview (First 5)
+                    Live .mrk Preview ({recordCount.toLocaleString()})
                   </button>
                 </HoverTip>
               </div>
@@ -670,42 +715,61 @@ export default function DelimitedToMarcConverter({
                 </div>
               ) : (
                 <div className="h-full flex flex-col">
-                  <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex items-center justify-between text-xs shrink-0">
-                    <span className="text-zinc-600 dark:text-zinc-400">
-                      Previewing first {Math.min(5, recordCount)} of {recordCount.toLocaleString()} mapped MARC21 records
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!previewMrk}
-                        onClick={async () => {
-                          if (!previewMrk) return;
-                          const ok = await copyToClipboard(previewMrk);
-                          if (ok) {
-                            setCopiedPreview(true);
-                            setTimeout(() => setCopiedPreview(false), 1600);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
-                      >
-                        {copiedPreview ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                        <span>{copiedPreview ? 'Copied' : 'Copy .mrk'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={refreshMarcPreview}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>Refresh</span>
-                      </button>
-                    </div>
-                  </div>
+                  <PaginationToolbar
+                    offset={previewOffset}
+                    limit={previewLimit}
+                    totalCount={recordCount}
+                    filteredCount={filteredCount}
+                    query={previewQuery}
+                    placeholder="Filter title, author, ISBN, barcode…"
+                    isLoading={isPreviewing}
+                    itemLabel="records"
+                    onPageChange={(nextOffset, nextLimit) => {
+                      setPreviewOffset(nextOffset);
+                      if (nextLimit !== undefined) setPreviewLimit(nextLimit);
+                    }}
+                    onSearch={(q) => {
+                      setPreviewQuery(q);
+                      setPreviewOffset(0);
+                    }}
+                    rightSlot={
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={!previewMrk}
+                          onClick={async () => {
+                            if (!previewMrk) return;
+                            const ok = await copyToClipboard(previewMrk);
+                            if (ok) {
+                              setCopiedPreview(true);
+                              setTimeout(() => setCopiedPreview(false), 1600);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
+                        >
+                          {copiedPreview ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedPreview ? 'Copied' : 'Copy page'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => refreshMarcPreview(previewOffset, previewLimit, previewQuery)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Refresh</span>
+                        </button>
+                      </div>
+                    }
+                  />
                   <div className="flex-1 overflow-auto p-4">
                     {previewMrk ? (
                       <MarcSyntaxBlock text={previewMrk} />
                     ) : (
-                      <p className="text-xs text-zinc-500">No MARC records generated yet.</p>
+                      <p className="text-xs text-zinc-500">
+                        {previewQuery.trim()
+                          ? `No rows matched "${previewQuery}".`
+                          : 'No MARC records generated yet.'}
+                      </p>
                     )}
                   </div>
                 </div>
@@ -793,6 +857,44 @@ export default function DelimitedToMarcConverter({
                     <span>Auto-set 245 non-filing indicator</span>
                   </label>
                 </HoverTip>
+                <HoverTip
+                  side="left"
+                  block
+                  heading="Auto-Fill Missing Details via Free Open APIs"
+                  text="For rows that have an ISBN (020$a), automatically fills missing call numbers (050/082), publisher (264), pages (300), abstract (520), and subjects (650) from Library of Congress, Harvard, OpenLibrary, Google Books & DOAB. For 500+ books, export first and run resumable batch enrichment in MARC21 Workbench."
+                >
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={enrichByIsbn} onChange={(e) => setEnrichByIsbn(e.target.checked)} className="accent-[#0F4C81]" />
+                    <span>Auto-fill missing metadata by ISBN</span>
+                  </label>
+                </HoverTip>
+                <HoverTip
+                  side="left"
+                  block
+                  text="Adds a verified 856 42 Cover Image URL (OpenLibrary Covers with Google Books Jackets fallback) to records with an ISBN so Koha OPAC displays book jackets."
+                >
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={includeCoverLink} onChange={(e) => setIncludeCoverLink(e.target.checked)} className="accent-[#0F4C81]" />
+                    <span>Add verified cover link (856 42 · OL / Google)</span>
+                  </label>
+                </HoverTip>
+                {(enrichByIsbn || includeCoverLink) && (
+                  <div className="pl-5 flex items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-400">
+                    <span>Enrich on export:</span>
+                    <select
+                      aria-label="ISBN enrichment limit on export"
+                      value={enrichLimit}
+                      onChange={(e) => setEnrichLimit(Number(e.target.value))}
+                      className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {[25, 50, 100, 200].map((n) => (
+                        <option key={n} value={n}>
+                          First {n} rows
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <HoverTip

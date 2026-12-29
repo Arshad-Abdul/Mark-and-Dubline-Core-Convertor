@@ -14,6 +14,7 @@ import bookCatalogRouter from './routes/bookCatalog.js';
 import marcToolsRouter from './routes/marcTools.js';
 import delimitedToMarcRouter from './routes/delimitedToMarc.js';
 import citationsRouter from './routes/citations.js';
+import openApisRouter from './routes/openApis.js';
 import { getServerLimits, MAX_BATCH_FILES, MAX_FILE_SIZE_MB } from './lib/httpUtils.js';
 import { deleteSessionBuffer, initUploadCache } from './lib/uploadCache.js';
 
@@ -38,7 +39,14 @@ app.use(
             scriptSrc: ["'self'"],
             styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
             fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-            imgSrc: ["'self'", 'data:', 'blob:'],
+            imgSrc: [
+              "'self'",
+              'data:',
+              'blob:',
+              'https://covers.openlibrary.org',
+              'https://books.google.com',
+              'https://books.googleusercontent.com',
+            ],
             connectSrc: ["'self'"],
             objectSrc: ["'none'"],
             baseUri: ["'self'"],
@@ -77,7 +85,7 @@ const apiLimiter = rateLimit({
 
 const outboundLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: Math.max(5, parseInt(process.env.OUTBOUND_RATE_LIMIT_PER_MIN || '20', 10) || 20),
+  max: Math.max(20, parseInt(process.env.OUTBOUND_RATE_LIMIT_PER_MIN || '120', 10) || 120),
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -88,6 +96,9 @@ const outboundLimiter = rateLimit({
 app.use('/api', apiLimiter);
 app.use('/api/marc/check-links', outboundLimiter);
 app.use('/api/marc/enrich', outboundLimiter);
+app.use('/api/open-apis/copy-catalog', outboundLimiter);
+app.use('/api/open-apis/scholarly-import', outboundLimiter);
+app.use('/api/open-apis/enrich-dc', outboundLimiter);
 app.delete('/api/session/:id', async (req, res) => {
   await deleteSessionBuffer(req.params.id).catch(() => {});
   res.json({ ok: true });
@@ -96,6 +107,7 @@ app.use('/api/convert/batch', batchRouter);
 app.use('/api/convert', convertRouter);
 app.use('/api/preview', previewRouter);
 app.use('/api/marc', marcToolsRouter);
+app.use('/api/open-apis', openApisRouter);
 app.use('/api/delimited-to-marc', delimitedToMarcRouter);
 app.use('/api/citations', citationsRouter);
 app.use('/api/scopus-to-dc', scopusRouter);

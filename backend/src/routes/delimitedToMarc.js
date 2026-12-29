@@ -1,7 +1,8 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import { buildMarcFromDelimitedMapping, inspectDelimitedForMarc } from '../lib/delimitedToMarc.js';
-import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
+import { parseMarcMnemonic, writeMarcMnemonic } from '../lib/marcMnemonic.js';
+import { enrichMarcRecords } from '../lib/marcAudit.js';
 import { writeOutput } from '../lib/convert.js';
 import { validateRecords } from '../lib/validate.js';
 import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
@@ -61,17 +62,23 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
   try {
     const { buffer, originalname, sessionId } = await resolveSpreadsheet(req);
     const info = await inspectDelimitedForMarc(buffer, originalname);
-    const { records } = await buildMarcFromDelimitedMapping(buffer, originalname, {
+    const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings: info.mappings,
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
-      previewLimit: 5,
+      previewLimit: 50,
+      previewOffset: 0,
     });
 
     res.json({
       sessionId,
       ...info,
-      previewMrk: writeMarcMnemonic(records).trimEnd(),
-      warnings: validateRecords(records),
+      totalRecords: built.totalRecords,
+      filteredRecords: built.filteredRecords,
+      offset: built.offset,
+      limit: built.limit,
+      previewCount: built.records.length,
+      previewMrk: writeMarcMnemonic(built.records).trimEnd(),
+      warnings: validateRecords(built.records),
     });
   } catch (err) {
     console.error(err);
@@ -82,23 +89,60 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
   }
 });
 
+async function applyOptionalIsbnEnrichment(
+  records,
+  { enrichByIsbn = false, includeCoverLink = false, enrichLimit = 25 } = {},
+) {
+  if (!enrichByIsbn && !includeCoverLink) return records;
+  const maxToEnrich = Math.min(200, Math.max(1, parseInt(String(enrichLimit || 25), 10) || 25));
+  const targetTotal = Math.min(maxToEnrich, records.length);
+  const out = [...records];
+  for (let start = 0; start < targetTotal; start += 25) {
+    const end = Math.min(targetTotal, start + 25);
+    const indices = Array.from({ length: end - start }, (_, i) => start + i);
+    const res = await enrichMarcRecords(out, indices, null, { includeCoverLink });
+    if (res.enrichedCount > 0) {
+      for (const idx of indices) {
+        const editedMrk = res.edits[idx];
+        if (!editedMrk) continue;
+        const parsed = parseMarcMnemonic(editedMrk);
+        if (parsed[0]) out[idx] = parsed[0];
+      }
+    }
+  }
+  return out;
+}
+
 router.post('/preview', upload.single('file'), async (req, res) => {
   try {
     const { buffer, originalname, sessionId } = await resolveSpreadsheet(req);
     const mappings = parseJsonSafe(req.body.mappings, []);
-    const { records, totalRecords } = await buildMarcFromDelimitedMapping(buffer, originalname, {
+    const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
+    const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
+    const query = String(req.body.query || '').trim();
+    const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings,
       generateLeader: req.body.generateLeader !== 'false',
       generate008: req.body.generate008 !== 'false',
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
-      previewLimit: 5,
+      previewLimit: limit,
+      previewOffset: offset,
+      searchQuery: query,
+    });
+    const records = await applyOptionalIsbnEnrichment(built.records, {
+      enrichByIsbn: req.body.enrichByIsbn === 'true',
+      includeCoverLink: req.body.includeCoverLink === 'true',
+      enrichLimit: Math.min(25, built.records.length),
     });
 
     res.json({
       sessionId,
-      totalRecords,
+      totalRecords: built.totalRecords,
+      filteredRecords: built.filteredRecords,
+      offset: built.offset,
+      limit: built.limit,
       previewCount: records.length,
       previewMrk: writeMarcMnemonic(records).trimEnd(),
       warnings: validateRecords(records),
@@ -121,13 +165,19 @@ router.post('/convert', upload.single('file'), async (req, res) => {
 
     const { buffer, originalname } = await resolveSpreadsheet(req);
     const mappings = parseJsonSafe(req.body.mappings, []);
-    const { records } = await buildMarcFromDelimitedMapping(buffer, originalname, {
+    const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings,
       generateLeader: req.body.generateLeader !== 'false',
       generate008: req.body.generate008 !== 'false',
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+    });
+    const enrichLimit = parseInt(req.body.enrichLimit || '50', 10) || 50;
+    const records = await applyOptionalIsbnEnrichment(built.records, {
+      enrichByIsbn: req.body.enrichByIsbn === 'true',
+      includeCoverLink: req.body.includeCoverLink === 'true',
+      enrichLimit,
     });
 
     const warnings = validateRecords(records);

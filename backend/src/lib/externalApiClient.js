@@ -1,0 +1,147 @@
+/**
+ * Shared VPS-friendly external API client for all 15 open/free bibliographic APIs.
+ * - Bounded in-memory LRU cache (default 1,000 entries, 1-hour TTL) so repeat ISBN/DOI/ISSN
+ *   and authority lookups respond in 0ms without wasting outbound calls or RAM.
+ * - Polite User-Agent + optional POLITE_EMAIL env var for CrossRef / OpenAlex / Unpaywall fast pools.
+ * - Strict AbortController timeout per request & bounded parallel worker pool (default concurrency 4).
+ */
+
+const MAX_CACHE_ENTRIES = Math.max(
+  100,
+  parseInt(process.env.API_CACHE_MAX_ENTRIES || '1000', 10) || 1000,
+);
+const CACHE_TTL_MS = Math.max(
+  60_000,
+  parseInt(process.env.API_CACHE_TTL_MS || String(60 * 60 * 1000), 10) || 60 * 60 * 1000,
+);
+
+export function getPoliteEmail() {
+  return String(process.env.POLITE_EMAIL || 'catalog@marcworkbench.org').trim();
+}
+
+export function getPoliteHeaders(extra = {}) {
+  return {
+    'User-Agent': `MARC-Workbench/2.0 (mailto:${getPoliteEmail()})`,
+    ...extra,
+  };
+}
+
+// Simple Map-based LRU cache (Map preserves insertion order in JS)
+const cache = new Map(); // key -> { value, expiresAt }
+let cacheHits = 0;
+let cacheMisses = 0;
+
+export function getCached(key) {
+  const entry = cache.get(key);
+  if (!entry) {
+    cacheMisses += 1;
+    return { hit: false, value: undefined };
+  }
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    cacheMisses += 1;
+    return { hit: false, value: undefined };
+  }
+  // Refresh LRU recency
+  cache.delete(key);
+  cache.set(key, entry);
+  cacheHits += 1;
+  return { hit: true, value: entry.value };
+}
+
+export function setCached(key, value, ttlMs = CACHE_TTL_MS) {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    cache.delete(oldestKey);
+  }
+}
+
+export function clearApiCache() {
+  cache.clear();
+  cacheHits = 0;
+  cacheMisses = 0;
+}
+
+export function getApiCacheStats() {
+  return {
+    entries: cache.size,
+    maxEntries: MAX_CACHE_ENTRIES,
+    ttlMinutes: Math.round(CACHE_TTL_MS / 60_000),
+    hits: cacheHits,
+    misses: cacheMisses,
+    politeEmailConfigured: Boolean(process.env.POLITE_EMAIL),
+  };
+}
+
+export async function cachedFetchJson(cacheKey, url, { timeoutMs = 5500, headers = {}, ttlMs } = {}) {
+  const existing = getCached(cacheKey);
+  if (existing.hit) return existing.value;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: getPoliteHeaders({ Accept: 'application/json', ...headers }),
+    });
+    if (!res.ok) {
+      // Cache definitive 404 misses briefly (5 min) so repeated lookups don't re-hit upstream
+      if (res.status === 404) setCached(cacheKey, null, 5 * 60 * 1000);
+      return null;
+    }
+    const data = await res.json();
+    setCached(cacheKey, data, ttlMs);
+    return data;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function cachedFetchText(cacheKey, url, { timeoutMs = 6000, headers = {}, ttlMs } = {}) {
+  const existing = getCached(cacheKey);
+  if (existing.hit) return existing.value;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: getPoliteHeaders(headers),
+    });
+    if (!res.ok) {
+      if (res.status === 404) setCached(cacheKey, null, 5 * 60 * 1000);
+      return null;
+    }
+    const text = await res.text();
+    setCached(cacheKey, text, ttlMs);
+    return text;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Runs an async worker function over an array with bounded concurrency (default 4).
+ */
+export async function runBoundedPool(items, concurrency, workerFn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < items.length) {
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await workerFn(items[idx], idx);
+    }
+  }
+
+  const limit = Math.min(Math.max(1, concurrency), Math.max(1, items.length));
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
+}

@@ -8,10 +8,18 @@ import {
   Copy,
   Download,
   FolderOpen,
+  Globe,
   Loader2,
 } from 'lucide-react';
-import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
+import {
+  apiUrl,
+  deleteUploadSession,
+  exportEnrichedDublinCoreApi,
+  importScholarlyWorksApi,
+  readErrorMessage,
+} from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
+import ScholarlyEnrichPanel from './ScholarlyEnrichPanel';
 import {
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
@@ -34,18 +42,38 @@ import {
 } from '../utils';
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
+import PaginationToolbar from './PaginationToolbar';
 
 interface CitationPreview {
   sessionId?: string;
   detectedFormat: 'bibtex' | 'ris';
   recordCount: number;
   originalRecordCount: number;
+  filteredCount?: number;
+  offset?: number;
+  limit?: number;
+  rowIndices?: number[];
   duplicateCount: number;
   duplicates: DublinCoreDuplicate[];
   header: string[];
   rows: string[][];
   previewCount: number;
   previewMrk: string;
+  marcPreviewCount?: number;
+}
+
+interface LiveFetchMeta {
+  mode: 'ids' | 'orcid' | 'author' | 'institution';
+  input: string;
+  label: string;
+  yearFrom: string;
+  yearTo: string;
+  loadedCount: number;
+  totalAvailable: number;
+  nextCursor: string;
+  hasMore: boolean;
+  risText: string;
+  filename: string;
 }
 
 interface CitationConverterProps {
@@ -77,17 +105,32 @@ export default function CitationConverter({
   const [csvEncoding, setCsvEncoding] = useState<CsvEncoding>('utf8');
   const [deduplicate, setDeduplicate] = useState(false);
   const [activeView, setActiveView] = useState<CitationView>('dc');
-  const [handleWarning, setHandleWarning] = useState(false);
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedMrk, setCopiedMrk] = useState(false);
 
   const [preview, setPreview] = useState<CitationPreview | null>(null);
+  const [pageOffset, setPageOffset] = useState(0);
+  const [pageLimit, setPageLimit] = useState(50);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [enrichedOverlay, setEnrichedOverlay] = useState<{
+    header: string[];
+    patches: Record<number, string[]>;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
+  const [liveImportMode, setLiveImportMode] = useState<'ids' | 'orcid' | 'author' | 'institution'>('ids');
+  const [liveImportInput, setLiveImportInput] = useState('');
+  const [liveImportLimit, setLiveImportLimit] = useState<number>(100);
+  const [liveYearFrom, setLiveYearFrom] = useState('');
+  const [liveYearTo, setLiveYearTo] = useState('');
+  const [liveFetchMeta, setLiveFetchMeta] = useState<LiveFetchMeta | null>(null);
+  const [isImportingLive, setIsImportingLive] = useState(false);
+  const [isLoadingMoreLive, setIsLoadingMoreLive] = useState(false);
+  const liveAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -96,6 +139,7 @@ export default function CitationConverter({
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      liveAbortRef.current?.abort();
     };
   }, []);
 
@@ -106,6 +150,9 @@ export default function CitationConverter({
       targetHandle: string,
       targetDedup: boolean,
       useCachedSession = false,
+      targetOffset = 0,
+      targetLimit = 50,
+      targetQuery = '',
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -130,6 +177,9 @@ export default function CitationConverter({
         form.append('maxAuthors', String(targetMaxAuthors));
         form.append('collectionHandle', targetHandle.trim());
         form.append('deduplicate', String(targetDedup));
+        form.append('offset', String(targetOffset));
+        form.append('limit', String(targetLimit));
+        if (targetQuery.trim()) form.append('query', targetQuery.trim());
         return fetch(apiUrl('/api/citations/preview'), {
           method: 'POST',
           body: form,
@@ -169,7 +219,7 @@ export default function CitationConverter({
   );
 
   const handleSelectFile = useCallback(
-    (next: File | null) => {
+    (next: File | null, preserveLiveMeta = false) => {
       if (next) {
         const limitErr = validateFilesAgainstLimits([next], limits);
         if (limitErr) {
@@ -183,17 +233,61 @@ export default function CitationConverter({
       }
       setFile(next);
       setDeduplicate(false);
+      setPageOffset(0);
+      setSearchQuery('');
+      setEnrichedOverlay(null);
+      if (!preserveLiveMeta) setLiveFetchMeta(null);
       setSuccess(null);
       setError(null);
       setActiveView('dc');
-      fetchPreview(next, maxAuthors, collectionHandle, false, false);
+      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '');
     },
-    [collectionHandle, fetchPreview, limits, maxAuthors],
+    [collectionHandle, fetchPreview, limits, maxAuthors, pageLimit],
+  );
+
+  const handlePageChange = useCallback(
+    (nextOffset: number, nextLimit?: number) => {
+      const resolvedLimit = nextLimit ?? pageLimit;
+      setPageOffset(nextOffset);
+      if (nextLimit !== undefined) setPageLimit(nextLimit);
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          deduplicate,
+          true,
+          nextOffset,
+          resolvedLimit,
+          searchQuery,
+        );
+      }
+    },
+    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
+  );
+
+  const handleSearchChange = useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery);
+      setPageOffset(0);
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          deduplicate,
+          true,
+          0,
+          pageLimit,
+          nextQuery,
+        );
+      }
+    },
+    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
   );
 
   const handleHandleChange = (val: string) => {
     setCollectionHandle(val);
-    setHandleWarning(false);
     try {
       localStorage.setItem(HANDLE_STORAGE_KEY, val);
     } catch {
@@ -203,16 +297,42 @@ export default function CitationConverter({
 
   const handleExport = async () => {
     if (!file) return;
-    if (target === 'dspace-csv' && !collectionHandle.trim()) {
-      setHandleWarning(true);
-      return;
-    }
-    setHandleWarning(false);
     setIsExporting(true);
     setError(null);
     setSuccess(null);
 
     try {
+      if (
+        target === 'dspace-csv' &&
+        enrichedOverlay &&
+        Object.keys(enrichedOverlay.patches).length > 0
+      ) {
+        const res = await exportEnrichedDublinCoreApi({
+          module: 'citations',
+          file,
+          sessionId: sessionIdRef.current,
+          collectionHandle,
+          maxAuthors,
+          deduplicate,
+          csvEncoding,
+          enrichedHeader: enrichedOverlay.header,
+          patches: enrichedOverlay.patches,
+        });
+        downloadBlob(res.blob, res.filename);
+        setSuccess(`Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`);
+        onRecordHistory({
+          id: generateId(),
+          tool: 'citations',
+          filename: `${file.name} (enriched)`,
+          outputFilename: res.filename,
+          outputLabel: `Enriched DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`,
+          recordCount: res.recordCount,
+          warningsCount: 0,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
       const sendExport = (sid: string | null) => {
         const form = new FormData();
         if (sid) form.append('sessionId', sid);
@@ -256,6 +376,115 @@ export default function CitationConverter({
       setError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleLiveScholarlyImport = async () => {
+    if (!liveImportInput.trim()) return;
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    setIsImportingLive(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const res = await importScholarlyWorksApi({
+        mode: liveImportMode,
+        input: liveImportInput.trim(),
+        limit: liveImportMode === 'ids' ? 50 : liveImportLimit,
+        yearFrom: liveImportMode === 'ids' ? '' : liveYearFrom.trim(),
+        yearTo: liveImportMode === 'ids' ? '' : liveYearTo.trim(),
+        cursor: '*',
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (res.foundCount === 0 || !res.ris.trim()) {
+        setError(
+          liveImportMode === 'orcid'
+            ? 'No public works found for this ORCID iD (profile may be private/empty). Try the Faculty Name tab instead!'
+            : 'No matching publications found. Check your DOIs/URLs, ORCID iD, faculty name, or institution name.',
+        );
+        return;
+      }
+      const virtualFile = new File([res.ris], res.filename, {
+        type: 'application/x-research-info-systems',
+      });
+      setLiveFetchMeta({
+        mode: liveImportMode,
+        input: liveImportInput.trim(),
+        label: res.label,
+        yearFrom: liveYearFrom.trim(),
+        yearTo: liveYearTo.trim(),
+        loadedCount: res.foundCount,
+        totalAvailable: res.totalAvailable ?? res.foundCount,
+        nextCursor: res.nextCursor || '',
+        hasMore: Boolean(res.hasMore && res.nextCursor),
+        risText: res.ris,
+        filename: res.filename,
+      });
+      handleSelectFile(virtualFile, true);
+      const totalSuffix =
+        res.totalAvailable && res.totalAvailable > res.foundCount
+          ? ` of ${res.totalAvailable.toLocaleString()} available`
+          : '';
+      setSuccess(
+        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} publication(s) (${res.label})${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}`,
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Live scholarly import failed.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setIsImportingLive(false);
+    }
+  };
+
+  const handleLoadMoreLive = async () => {
+    if (!liveFetchMeta || !liveFetchMeta.hasMore || !liveFetchMeta.nextCursor) return;
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    setIsLoadingMoreLive(true);
+    setError(null);
+    try {
+      const res = await importScholarlyWorksApi({
+        mode: liveFetchMeta.mode,
+        input: liveFetchMeta.input,
+        limit: 200,
+        yearFrom: liveFetchMeta.yearFrom,
+        yearTo: liveFetchMeta.yearTo,
+        cursor: liveFetchMeta.nextCursor,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (res.foundCount === 0 || !res.ris.trim()) {
+        setLiveFetchMeta((prev) => (prev ? { ...prev, hasMore: false } : prev));
+        return;
+      }
+      const combinedRis = `${liveFetchMeta.risText}\n\n${res.ris}`;
+      const nextLoaded = liveFetchMeta.loadedCount + res.foundCount;
+      const nextFile = new File([combinedRis], liveFetchMeta.filename, {
+        type: 'application/x-research-info-systems',
+      });
+      setLiveFetchMeta({
+        ...liveFetchMeta,
+        loadedCount: nextLoaded,
+        totalAvailable: res.totalAvailable ?? liveFetchMeta.totalAvailable,
+        nextCursor: res.nextCursor || '',
+        hasMore: Boolean(res.hasMore && res.nextCursor),
+        risText: combinedRis,
+      });
+      handleSelectFile(nextFile, true);
+      setSuccess(
+        `Loaded +${res.foundCount.toLocaleString()} more → ${nextLoaded.toLocaleString()} of ${(res.totalAvailable ?? liveFetchMeta.totalAvailable).toLocaleString()} works (${liveFetchMeta.label})`,
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Failed to load next batch.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setIsLoadingMoreLive(false);
     }
   };
 
@@ -354,7 +583,158 @@ export default function CitationConverter({
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Live Open APIs Scholarly Import: DOIs/URLs/PMIDs/arXiv | Faculty ORCID | Faculty Name | Institution */}
+            <div className="mt-5 p-3.5 rounded border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#161D28] flex flex-col gap-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F4C81] dark:text-blue-300">
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>Or Fetch Live Without a File (Free Open APIs)</span>
+                </span>
+                <div className="inline-flex flex-wrap rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] p-0.5 text-[11px]">
+                  {(
+                    [
+                      ['ids', 'DOIs / URLs / PMIDs / arXiv', 'Paste up to 50 DOIs, publisher landing URLs (e.g. academic.oup.com/book/...), PubMed PMIDs, or arXiv IDs.'],
+                      ['orcid', 'Faculty ORCID', 'Enter a researcher ORCID iD (e.g. 0000-0002-1825-0097) — pulls up to 500 works via ORCID + OpenAlex batch hydration with automatic OpenAlex fallback.'],
+                      ['author', 'Faculty Name', 'Search any professor or researcher by name in OpenAlex — ideal when their ORCID profile is private or empty.'],
+                      ['institution', 'Institution', 'Search any university or institute in OpenAlex (up to 1,000 works/fetch + year filter + Load Next +200 for NAAC/NIRF).'],
+                    ] as const
+                  ).map(([m, label, tip]) => (
+                    <HoverTip key={m} side="top" text={tip}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLiveImportMode(m);
+                          setLiveImportInput('');
+                          setError(null);
+                        }}
+                        className={`px-2 py-0.5 rounded font-medium cursor-pointer ${
+                          liveImportMode === m
+                            ? 'bg-[#0F4C81] dark:bg-blue-600 text-white'
+                            : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    </HoverTip>
+                  ))}
+                </div>
+              </div>
+
+              {liveImportMode === 'ids' ? (
+                <textarea
+                  rows={2}
+                  value={liveImportInput}
+                  onChange={(e) => setLiveImportInput(e.target.value)}
+                  placeholder="Paste DOIs, URLs, PMIDs, or arXiv IDs (e.g. 10.1038/s41586-020-2649-2, https://academic.oup.com/book/14287, arXiv:1706.03762, PMID:32807955)"
+                  className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                />
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <input
+                    type="text"
+                    value={liveImportInput}
+                    onChange={(e) => setLiveImportInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleLiveScholarlyImport();
+                    }}
+                    placeholder={
+                      liveImportMode === 'orcid'
+                        ? 'Enter ORCID iD (e.g. 0000-0002-1825-0097)'
+                        : liveImportMode === 'author'
+                          ? 'Enter faculty name (e.g. C. N. R. Rao or Toyin Falola)'
+                          : 'Enter university / institute name (e.g. Indian Institute of Technology Hyderabad)'
+                    }
+                    className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                  />
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400">
+                    <HoverTip
+                      side="top"
+                      text="How many works to pull in this initial fetch (OpenAlex fetches 200/request in ~1s). You can click Load Next +200 afterwards to pull even more."
+                    >
+                      <label className="inline-flex items-center gap-1.5">
+                        <span>Fetch count:</span>
+                        <select
+                          aria-label="Number of works to fetch"
+                          value={liveImportLimit}
+                          onChange={(e) => setLiveImportLimit(Number(e.target.value))}
+                          className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        >
+                          {(liveImportMode === 'institution'
+                            ? [25, 50, 100, 200, 500, 1000]
+                            : [25, 50, 100, 200, 500]
+                          ).map((n) => (
+                            <option key={n} value={n}>
+                              {n.toLocaleString()} works
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </HoverTip>
+
+                    <span className="text-zinc-300 dark:text-zinc-600">|</span>
+
+                    <HoverTip
+                      side="top"
+                      text="Filter publications by year range (e.g. 2024–2026 for NAAC / NIRF / Annual Reports). Leave blank for all years."
+                    >
+                      <label className="inline-flex items-center gap-1">
+                        <span>Years (optional):</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={liveYearFrom}
+                          onChange={(e) => setLiveYearFrom(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="From (e.g. 2024)"
+                          className="w-24 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        />
+                        <span>–</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={liveYearTo}
+                          onChange={(e) => setLiveYearTo(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="To (e.g. 2026)"
+                          className="w-24 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        />
+                      </label>
+                    </HoverTip>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                  Sources: ORCID · OpenAlex · CrossRef · DataCite · Europe PMC · arXiv · Unpaywall → export to DSpace CSV or MARC21
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isImportingLive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        liveAbortRef.current?.abort();
+                        setIsImportingLive(false);
+                      }}
+                      className="px-2.5 py-1 rounded border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isImportingLive || !liveImportInput.trim()}
+                    onClick={handleLiveScholarlyImport}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-[11px] cursor-pointer"
+                  >
+                    {isImportingLive ? <Loader2 className="h-3 w-3 animate-spin" /> : <Globe className="h-3 w-3" />}
+                    <span>{isImportingLive ? 'Fetching…' : 'Fetch & Open'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-3 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#181B20]">
                 <div className="flex items-center justify-between mb-1.5 text-[11px]">
                   <span className="font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400">
@@ -415,13 +795,13 @@ export default function CitationConverter({
                   [
                     [
                       'dc',
-                      `DSpace Grid (${preview?.previewCount ?? 0} of ${preview?.recordCount?.toLocaleString() ?? 0})`,
-                      'Preview how your BibTeX/RIS entries map into DSpace Dublin Core columns (dc.title, dc.contributor.author, dc.identifier.doi).',
+                      `DSpace Grid (${preview?.recordCount?.toLocaleString() ?? 0})`,
+                      'Browse and search ALL converted DSpace Dublin Core records (paginated 50/100/200 per page).',
                     ],
                     [
                       'marc',
-                      'MARC21 Preview (.mrk)',
-                      'Preview the first 5 references converted directly into MARC21 (.mrk) catalog records.',
+                      `MARC21 Preview (${preview?.recordCount?.toLocaleString() ?? 0})`,
+                      'Browse and search ALL references converted directly into MARC21 (.mrk) catalog records.',
                     ],
                     [
                       'duplicates',
@@ -466,6 +846,43 @@ export default function CitationConverter({
               </div>
             </div>
 
+            {liveFetchMeta && (
+              <div className="px-3 py-1.5 border-b border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#EEF4FA] dark:bg-[#16202C] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+                <span className="text-[#0F4C81] dark:text-blue-200 font-medium">
+                  Loaded <strong>{liveFetchMeta.loadedCount.toLocaleString()}</strong>
+                  {liveFetchMeta.totalAvailable > liveFetchMeta.loadedCount && (
+                    <> of <strong>{liveFetchMeta.totalAvailable.toLocaleString()}</strong></>
+                  )}{' '}
+                  works for <strong>{liveFetchMeta.label}</strong>
+                  {(liveFetchMeta.yearFrom || liveFetchMeta.yearTo) && (
+                    <span className="font-mono ml-1 text-[10px]">
+                      ({liveFetchMeta.yearFrom || '…'}–{liveFetchMeta.yearTo || '…'})
+                    </span>
+                  )}
+                </span>
+                {liveFetchMeta.hasMore && (
+                  <HoverTip
+                    side="bottom"
+                    text="Fetches the next 200 publications from the server cursor and appends them to your active dataset."
+                  >
+                    <button
+                      type="button"
+                      disabled={isLoadingMoreLive}
+                      onClick={handleLoadMoreLive}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium cursor-pointer"
+                    >
+                      {isLoadingMoreLive ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Globe className="h-3 w-3" />
+                      )}
+                      <span>{isLoadingMoreLive ? 'Loading next 200…' : 'Load Next +200'}</span>
+                    </button>
+                  </HoverTip>
+                )}
+              </div>
+            )}
+
             <div className="flex-1 min-h-0 overflow-hidden relative">
               {isLoading && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-[#141619]/75 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
@@ -474,73 +891,118 @@ export default function CitationConverter({
                 </div>
               )}
 
-              {activeView === 'dc' && preview && (
-                <div className="h-full overflow-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
-                      <tr>
-                        <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-10 text-center">
-                          #
-                        </th>
-                        {preview.header.map((col, idx) => (
-                          <th
-                            key={idx}
-                            className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
-                          >
-                            {col}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                      {preview.rows.map((row, rIdx) => (
-                        <tr key={rIdx} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                          <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums">
-                            {rIdx + 1}
-                          </td>
-                          {preview.header.map((col, cIdx) => {
-                            const val = col === 'collection' ? collectionHandle.trim() : (row[cIdx] ?? '');
-                            return (
-                              <td
-                                key={cIdx}
-                                title={val}
-                                className="py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[230px] truncate text-zinc-800 dark:text-zinc-200"
+              {activeView === 'dc' && preview && (() => {
+                const activeHeader = enrichedOverlay?.header || preview.header;
+                const baseColMap = activeHeader.map((col) => preview.header.indexOf(col));
+                return (
+                  <div className="h-full flex flex-col">
+                    <PaginationToolbar
+                      offset={preview.offset ?? pageOffset}
+                      limit={preview.limit ?? pageLimit}
+                      totalCount={preview.recordCount}
+                      filteredCount={preview.filteredCount ?? preview.recordCount}
+                      query={searchQuery}
+                      placeholder="Filter title, author, DOI, journal, year…"
+                      isLoading={isLoading}
+                      onPageChange={handlePageChange}
+                      onSearch={handleSearchChange}
+                    />
+                    <div className="flex-1 overflow-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
+                          <tr>
+                            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-12 text-center">
+                              #
+                            </th>
+                            {activeHeader.map((col, idx) => (
+                              <th
+                                key={idx}
+                                className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
                               >
-                                {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
-                              </td>
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+                          {preview.rows.map((row, rIdx) => {
+                            const trueRowIdx =
+                              preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx;
+                            const patchedRow = enrichedOverlay?.patches[trueRowIdx];
+                            return (
+                              <tr
+                                key={trueRowIdx}
+                                className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]"
+                              >
+                                <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums whitespace-nowrap">
+                                  {trueRowIdx + 1}
+                                  {patchedRow && (
+                                    <span
+                                      title="Enriched via Open APIs"
+                                      className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle"
+                                    />
+                                  )}
+                                </td>
+                                {activeHeader.map((col, cIdx) => {
+                                  const rawVal = patchedRow
+                                    ? (patchedRow[cIdx] ?? '')
+                                    : baseColMap[cIdx] >= 0
+                                      ? (row[baseColMap[cIdx]] ?? '')
+                                      : '';
+                                  const val =
+                                    col === 'collection' ? collectionHandle.trim() : rawVal;
+                                  return (
+                                    <td
+                                      key={cIdx}
+                                      title={val}
+                                      className="py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[230px] truncate text-zinc-800 dark:text-zinc-200"
+                                    >
+                                      {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
                             );
                           })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {activeView === 'marc' && preview && (
                 <div className="h-full flex flex-col">
-                  <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex items-center justify-between text-xs shrink-0">
-                    <span className="text-zinc-600 dark:text-zinc-400">
-                      Previewing first {Math.min(5, preview.recordCount)} of{' '}
-                      {preview.recordCount.toLocaleString()} MARC21 records
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!preview.previewMrk}
-                      onClick={async () => {
-                        if (!preview.previewMrk) return;
-                        const ok = await copyToClipboard(preview.previewMrk);
-                        if (ok) {
-                          setCopiedMrk(true);
-                          setTimeout(() => setCopiedMrk(false), 1600);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
-                    >
-                      {copiedMrk ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedMrk ? 'Copied' : 'Copy .mrk'}</span>
-                    </button>
-                  </div>
+                  <PaginationToolbar
+                    offset={preview.offset ?? pageOffset}
+                    limit={Math.min(50, preview.limit ?? pageLimit)}
+                    pageSizes={[25, 50]}
+                    totalCount={preview.recordCount}
+                    filteredCount={preview.filteredCount ?? preview.recordCount}
+                    query={searchQuery}
+                    placeholder="Filter MARC preview by title, author, DOI…"
+                    isLoading={isLoading}
+                    onPageChange={handlePageChange}
+                    onSearch={handleSearchChange}
+                    rightSlot={
+                      <button
+                        type="button"
+                        disabled={!preview.previewMrk}
+                        onClick={async () => {
+                          if (!preview.previewMrk) return;
+                          const ok = await copyToClipboard(preview.previewMrk);
+                          if (ok) {
+                            setCopiedMrk(true);
+                            setTimeout(() => setCopiedMrk(false), 1600);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
+                      >
+                        {copiedMrk ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedMrk ? 'Copied' : 'Copy page'}</span>
+                      </button>
+                    }
+                  />
                   <div className="flex-1 overflow-auto p-4">
                     <MarcSyntaxBlock text={preview.previewMrk} />
                   </div>
@@ -661,7 +1123,20 @@ export default function CitationConverter({
                         checked={deduplicate}
                         onChange={(e) => {
                           setDeduplicate(e.target.checked);
-                          if (file) fetchPreview(file, maxAuthors, collectionHandle, e.target.checked, true);
+                          setPageOffset(0);
+                          setEnrichedOverlay(null);
+                          if (file) {
+                            fetchPreview(
+                              file,
+                              maxAuthors,
+                              collectionHandle,
+                              e.target.checked,
+                              true,
+                              0,
+                              pageLimit,
+                              searchQuery,
+                            );
+                          }
                         }}
                         className="accent-[#0F4C81]"
                       />
@@ -676,28 +1151,21 @@ export default function CitationConverter({
                   <HoverTip
                     side="left"
                     block
-                    heading="DSpace Collection Handle"
-                    text="Paste your DSpace target collection handle (e.g. 123456789/42). Required so DSpace knows which collection to place imported citations in."
+                    heading="DSpace Collection Handle (Optional)"
+                    text="Optionally paste your DSpace target collection handle (e.g. 123456789/42). Leave blank if you prefer to assign the collection later inside DSpace."
                   >
                     <div className="w-full">
                       <label htmlFor="cit-handle" className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
-                        DSpace Collection Handle <span className="text-rose-600">*</span>
+                        DSpace Collection Handle <span className="text-zinc-400 font-normal">(optional)</span>
                       </label>
                       <input
                         id="cit-handle"
                         type="text"
                         value={collectionHandle}
                         onChange={(e) => handleHandleChange(e.target.value)}
-                        placeholder="e.g. 123456789/42"
-                        className={`w-full rounded border bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none ${
-                          handleWarning ? 'border-rose-500' : 'border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81]'
-                        }`}
+                        placeholder="e.g. 123456789/42 (leave blank to skip)"
+                        className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                       />
-                      {handleWarning && (
-                        <p className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">
-                          Enter your DSpace collection handle before exporting CSV.
-                        </p>
-                      )}
                     </div>
                   </HoverTip>
 
@@ -716,7 +1184,20 @@ export default function CitationConverter({
                             type="button"
                             onClick={() => {
                               setMaxAuthors(n);
-                              if (file) fetchPreview(file, n, collectionHandle, deduplicate, true);
+                              setPageOffset(0);
+                              setEnrichedOverlay(null);
+                              if (file) {
+                                fetchPreview(
+                                  file,
+                                  n,
+                                  collectionHandle,
+                                  deduplicate,
+                                  true,
+                                  0,
+                                  pageLimit,
+                                  searchQuery,
+                                );
+                              }
                             }}
                             className={`rounded py-1 text-xs font-mono cursor-pointer ${
                               maxAuthors === n
@@ -738,6 +1219,34 @@ export default function CitationConverter({
                     recommendedId="utf8"
                     recommendedContext="DSpace"
                   />
+
+                  <ScholarlyEnrichPanel
+                    key={`${file.name}-${file.size}-${maxAuthors}-${deduplicate}`}
+                    module="citations"
+                    file={file}
+                    totalRows={preview?.recordCount ?? 0}
+                    getSessionId={() => sessionIdRef.current}
+                    collectionHandle={collectionHandle}
+                    maxAuthors={maxAuthors}
+                    deduplicate={deduplicate}
+                    csvEncoding={csvEncoding}
+                    onEnrichedPatches={(header, patches) => {
+                      setEnrichedOverlay({ header, patches });
+                    }}
+                    onDownloaded={(filename, recordCount) => {
+                      setSuccess(`Saved enriched ${recordCount.toLocaleString()} records → ${filename}`);
+                      onRecordHistory({
+                        id: generateId(),
+                        tool: 'citations',
+                        filename: `${file.name} (enriched)`,
+                        outputFilename: filename,
+                        outputLabel: 'Enriched DSpace CSV',
+                        recordCount,
+                        warningsCount: 0,
+                        timestamp: Date.now(),
+                      });
+                    }}
+                  />
                 </>
               )}
 
@@ -757,7 +1266,9 @@ export default function CitationConverter({
                     <Download className="h-3.5 w-3.5" />
                     <span>
                       {target === 'dspace-csv'
-                        ? 'Export DSpace CSV'
+                        ? enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
+                          ? 'Export Enriched DSpace CSV'
+                          : 'Export DSpace CSV'
                         : `Export MARC ${target.toUpperCase()}`}
                     </span>
                   </>

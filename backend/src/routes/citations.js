@@ -54,18 +54,25 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
+    const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
+    const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
+    const query = String(req.body.query || '').trim();
 
     const dc = citationsToDublinCore(buffer, {
       filename: originalname,
       collectionHandle,
       maxAuthors,
       deduplicate,
-      previewLimit: 10,
+      previewLimit: limit,
+      previewOffset: offset,
+      searchQuery: query,
     });
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
       deduplicate,
-      previewLimit: 5,
+      previewLimit: Math.min(limit, 50),
+      previewOffset: offset,
+      searchQuery: query,
     });
 
     res.json({
@@ -73,12 +80,17 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       detectedFormat: dc.detectedFormat,
       recordCount: dc.recordCount,
       originalRecordCount: dc.originalRecordCount,
+      filteredCount: dc.filteredCount,
+      offset: dc.offset,
+      limit: dc.limit,
+      rowIndices: dc.rowIndices,
       duplicateCount: dc.duplicateCount,
       duplicates: dc.duplicates,
       header: dc.header,
       rows: dc.rows,
       previewCount: dc.rows.length,
       previewMrk: writeMarcMnemonic(marc.records).trimEnd(),
+      marcPreviewCount: marc.records.length,
     });
   } catch (err) {
     console.error(err);
