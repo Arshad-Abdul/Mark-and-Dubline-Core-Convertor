@@ -459,7 +459,7 @@ export default function MarcConverter({
   );
 
   const syncFiles = useCallback(
-    (nextFiles: File[], preserveOps = false) => {
+    (nextFiles: File[], preserveOps = false, focusFileIndex = 0) => {
       if (nextFiles.length === 0 && !confirmDiscardUnsaved('close the workspace')) {
         return;
       }
@@ -482,10 +482,14 @@ export default function MarcConverter({
         }
       }
 
+      const clampedFileIdx =
+        nextFiles.length > 0
+          ? Math.max(0, Math.min(nextFiles.length - 1, focusFileIndex))
+          : 0;
       breakerDirtyRef.current = false;
       allRecordsDirtyRef.current = false;
       setFiles(nextFiles);
-      setActiveFileIndex(0);
+      setActiveFileIndex(clampedFileIdx);
       setError(null);
       setSuccess(null);
       setLinkAudit(null);
@@ -531,9 +535,10 @@ export default function MarcConverter({
           }
         }
         setCenterView('breaker');
-        const targetEdits = preserveOps ? perFileEdits[nextFiles[0].name] || {} : {};
+        const focusedFile = nextFiles[clampedFileIdx];
+        const targetEdits = preserveOps ? perFileEdits[focusedFile.name] || {} : {};
         runPreview(
-          nextFiles[0],
+          focusedFile,
           0,
           preserveOps ? operations : [],
           targetEdits,
@@ -548,9 +553,9 @@ export default function MarcConverter({
   );
 
   const handleAddFiles = useCallback(
-    (incoming: File[], replace = false) => {
+    (incoming: File[], replace = false, focusNew = false) => {
       if (replace) {
-        syncFiles(incoming, false);
+        syncFiles(incoming, false, 0);
         return;
       }
       const merged = [...files, ...incoming];
@@ -562,9 +567,58 @@ export default function MarcConverter({
         seenNames.add(key);
         return true;
       });
-      syncFiles(unique, files.length > 0);
+      const focusIdx = focusNew && unique.length > files.length ? unique.length - 1 : 0;
+      syncFiles(unique, files.length > 0, focusIdx);
     },
     [files, syncFiles],
+  );
+
+  const handleAppendFetchedMrk = useCallback(
+    async (newMrkText: string, addedCount: number) => {
+      if (!activeFile || !newMrkText.trim()) return;
+      if (!confirmDiscardUnsaved('append records')) return;
+      try {
+        const existingText = await activeFile.text();
+        const combined = existingText.trimEnd()
+          ? `${existingText.trimEnd()}\n\n${newMrkText.trim()}`
+          : newMrkText.trim();
+        const updatedFile = new File([combined], activeFile.name, {
+          type: 'text/plain;charset=utf-8',
+        });
+
+        // Clear old server session for the previous version of this file
+        const prevKey = `${activeFile.name}-${activeFile.size}`;
+        if (sessionByFileRef.current[prevKey]) {
+          deleteUploadSession(sessionByFileRef.current[prevKey]);
+          delete sessionByFileRef.current[prevKey];
+        }
+
+        const nextFiles = files.map((f, i) => (i === safeFileIndex ? updatedFile : f));
+        const targetRecordIdx = preview?.recordCount ?? 0;
+        const targetEdits = perFileEdits[updatedFile.name] || {};
+        setFiles(nextFiles);
+        setActiveIndex(targetRecordIdx);
+        setAllRecordsOffset(0);
+        setError(null);
+        setSuccess(
+          `Added ${addedCount} record${addedCount === 1 ? '' : 's'} to ${updatedFile.name} (now #${targetRecordIdx + 1}).`,
+        );
+        runPreview(updatedFile, targetRecordIdx, operations, targetEdits, false, kohaMode);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to append fetched MARC record.');
+      }
+    },
+    [
+      activeFile,
+      confirmDiscardUnsaved,
+      files,
+      kohaMode,
+      operations,
+      perFileEdits,
+      preview,
+      runPreview,
+      safeFileIndex,
+    ],
   );
 
   const handleMoveBatchFile = (fileIdx: number, direction: -1 | 1) => {
@@ -2559,7 +2613,10 @@ export default function MarcConverter({
       <MarcCopyCatalogModal
         open={copyCatalogOpen}
         onClose={() => setCopyCatalogOpen(false)}
-        onLoadFile={(fetchedFile) => handleAddFiles([fetchedFile], files.length === 0)}
+        onLoadFile={(fetchedFile) => handleAddFiles([fetchedFile], files.length === 0, true)}
+        canAppendToOpen={Boolean(activeFile && inputFormat === 'mrk')}
+        openFileName={activeFile?.name || ''}
+        onAppendMrk={handleAppendFetchedMrk}
       />
 
       {/* IDE-STYLE BOTTOM STATUS BAR */}

@@ -8,12 +8,18 @@ interface MarcCopyCatalogModalProps {
   open: boolean;
   onClose: () => void;
   onLoadFile: (file: File) => void;
+  canAppendToOpen?: boolean;
+  openFileName?: string;
+  onAppendMrk?: (mrkText: string, addedCount: number) => void;
 }
 
 export default function MarcCopyCatalogModal({
   open,
   onClose,
   onLoadFile,
+  canAppendToOpen = false,
+  openFileName = '',
+  onAppendMrk,
 }: MarcCopyCatalogModalProps) {
   const [mode, setMode] = useState<'isbn' | 'title'>('isbn');
   const [input, setInput] = useState('');
@@ -70,14 +76,38 @@ export default function MarcCopyCatalogModal({
     setIsLoading(false);
   };
 
-  const handleOpenInWorkbench = () => {
+  const buildUniqueFilename = () => {
+    const count = result?.foundCount ?? 1;
+    const firstIsbn = result?.items?.[0]?.isbn?.replace(/[^0-9Xx]/g, '') || '';
+    const suffix = String(Date.now()).slice(-4);
+    if (mode === 'isbn' && count === 1 && firstIsbn) {
+      return `copy_catalog_${firstIsbn}_${suffix}.mrk`;
+    }
+    return mode === 'isbn'
+      ? `copy_catalog_${count}books_${suffix}.mrk`
+      : `title_search_${count}books_${suffix}.mrk`;
+  };
+
+  const handleOpenAsNewFile = () => {
     if (!result?.mrk) return;
-    const filename =
-      mode === 'isbn'
-        ? `copy_catalog_${result.foundCount}_books.mrk`
-        : `loc_search_${result.foundCount}_books.mrk`;
-    const file = new File([result.mrk], filename, { type: 'text/plain;charset=utf-8' });
+    const file = new File([result.mrk], buildUniqueFilename(), {
+      type: 'text/plain;charset=utf-8',
+    });
+    setResult(null);
+    setError(null);
+    setInput('');
     onLoadFile(file);
+    onClose();
+  };
+
+  const handleAppendToCurrent = () => {
+    if (!result?.mrk || !onAppendMrk) return;
+    const mrk = result.mrk;
+    const count = result.foundCount;
+    setResult(null);
+    setError(null);
+    setInput('');
+    onAppendMrk(mrk, count);
     onClose();
   };
 
@@ -290,13 +320,33 @@ export default function MarcCopyCatalogModal({
                 ))}
               </ul>
 
-              <button
-                type="button"
-                onClick={handleOpenInWorkbench}
-                className="w-full py-2 px-3 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-medium cursor-pointer"
-              >
-                Open {result.foundCount} Record{result.foundCount === 1 ? '' : 's'} in MARC21 Workbench
-              </button>
+              {canAppendToOpen && onAppendMrk ? (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAppendToCurrent}
+                    className="flex-1 py-2 px-3 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-medium cursor-pointer"
+                  >
+                    Add {result.foundCount} Record{result.foundCount === 1 ? '' : 's'} to{' '}
+                    {openFileName ? `"${openFileName}"` : 'Open Catalog'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenAsNewFile}
+                    className="py-2 px-3 rounded border border-emerald-700/50 dark:border-emerald-700 bg-white dark:bg-[#141619] text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-medium cursor-pointer shrink-0"
+                  >
+                    Add as Separate File
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOpenAsNewFile}
+                  className="w-full py-2 px-3 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-medium cursor-pointer"
+                >
+                  Open {result.foundCount} Record{result.foundCount === 1 ? '' : 's'} in MARC21 Workbench
+                </button>
+              )}
             </div>
           )}
         </div>
