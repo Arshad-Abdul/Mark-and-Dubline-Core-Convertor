@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Filter,
@@ -11,11 +13,13 @@ import {
 import type {
   FieldOccurrenceMode,
   FieldTargetFilters,
+  LibraryDefaults,
   MarcOperation,
   OperationStats,
   WhereOperator,
 } from '../types';
 import { generateId } from '../utils';
+import { loadLibraryDefaults } from '../constants/marcPresets';
 import MarcPresetsSection from './marc/MarcPresetsSection';
 import MarcQuickFixesSection from './marc/MarcQuickFixesSection';
 import MarcDeleteRecordsSection from './marc/MarcDeleteRecordsSection';
@@ -31,6 +35,7 @@ interface MarcBatchToolsPanelProps {
   onAddOperation: (op: MarcOperation) => void;
   onApplyPreset: (ops: MarcOperation[], mode: 'replace' | 'append') => void;
   onToggleOperation: (id: string) => void;
+  onMoveOperation?: (index: number, direction: -1 | 1) => void;
   onRemoveOperation: (id: string) => void;
   onClearOperations: () => void;
   onJumpToDiff: () => void;
@@ -153,11 +158,13 @@ export default function MarcBatchToolsPanel({
   onAddOperation,
   onApplyPreset,
   onToggleOperation,
+  onMoveOperation,
   onRemoveOperation,
   onClearOperations,
   onJumpToDiff,
 }: MarcBatchToolsPanelProps) {
-  const [openSection, setOpenSection] = useState<ToolSection | null>('subfields');
+  const [openSection, setOpenSection] = useState<ToolSection | null>('presets');
+  const [libraryDefaults, setLibraryDefaults] = useState<LibraryDefaults>(loadLibraryDefaults);
 
   // Targeted Subfield & Indicator Ops form
   const [sfMode, setSfMode] = useState<SubfieldOpMode>('add');
@@ -210,7 +217,9 @@ export default function MarcBatchToolsPanel({
   const [deleteInd2Filter, setDeleteInd2Filter] = useState('');
 
   // Proxy URL builder
-  const [proxyPrefix, setProxyPrefix] = useState('https://ezproxy.example.edu/login?url=');
+  const [proxyPrefix, setProxyPrefix] = useState(
+    () => libraryDefaults.proxyPrefix || 'https://ezproxy.example.edu/login?url=',
+  );
   const [proxyNote, setProxyNote] = useState('');
   const [proxyInd2Filter, setProxyInd2Filter] = useState('');
 
@@ -223,15 +232,26 @@ export default function MarcBatchToolsPanel({
   const [swapOcc, setSwapOcc] = useState<FieldOccurrenceMode>('afterFirst');
   const [swapOccNum, setSwapOccNum] = useState('2');
 
-  // Koha 952 builder
-  const [kohaHome, setKohaHome] = useState('MAIN');
-  const [kohaHold, setKohaHold] = useState('MAIN');
-  const [kohaLoc, setKohaLoc] = useState('GEN');
-  const [kohaType, setKohaType] = useState('BK');
+  // Koha 952 builder (synced with Library Defaults)
+  const [kohaHome, setKohaHome] = useState(() => libraryDefaults.homeBranch);
+  const [kohaHold, setKohaHold] = useState(() => libraryDefaults.homeBranch);
+  const [kohaLoc, setKohaLoc] = useState(() => libraryDefaults.location);
+  const [kohaType, setKohaType] = useState(() => libraryDefaults.printItemType);
   const [kohaCallSrc, setKohaCallSrc] = useState<'auto' | '050' | '082' | 'none'>('auto');
   const [kohaBarcodePrefix, setKohaBarcodePrefix] = useState('');
   const [kohaBarcodeStart, setKohaBarcodeStart] = useState('1');
   const [kohaOnlyMissing, setKohaOnlyMissing] = useState(true);
+
+  const handleChangeLibraryDefaults = (next: LibraryDefaults) => {
+    setLibraryDefaults(next);
+    setKohaHome(next.homeBranch);
+    setKohaHold(next.homeBranch);
+    setKohaLoc(next.location);
+    setKohaType(next.printItemType);
+    if (next.proxyPrefix.trim()) {
+      setProxyPrefix(next.proxyPrefix.trim());
+    }
+  };
 
   const toggleSection = (key: ToolSection) => {
     setOpenSection((prev) => (prev === key ? null : key));
@@ -561,10 +581,10 @@ export default function MarcBatchToolsPanel({
         ) : (
           <>
             <ul className="flex flex-col gap-1 mt-1.5">
-              {operations.map((op) => (
+              {operations.map((op, opIdx) => (
                 <li
                   key={op.id}
-                  className="flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619]"
+                  className="flex items-center justify-between gap-1 px-2 py-1 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619]"
                 >
                   <label className="flex items-center gap-1.5 min-w-0 cursor-pointer flex-1">
                     <input
@@ -584,14 +604,40 @@ export default function MarcBatchToolsPanel({
                       {op.label}
                     </span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => onRemoveOperation(op.id)}
-                    aria-label={`Remove ${op.label}`}
-                    className="text-zinc-400 hover:text-rose-600 cursor-pointer shrink-0 p-0.5"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onMoveOperation && operations.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={opIdx === 0}
+                          onClick={() => onMoveOperation(opIdx, -1)}
+                          aria-label={`Move ${op.label} up`}
+                          title="Move rule earlier"
+                          className="text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-25 cursor-pointer disabled:cursor-default p-0.5"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={opIdx === operations.length - 1}
+                          onClick={() => onMoveOperation(opIdx, 1)}
+                          aria-label={`Move ${op.label} down`}
+                          title="Move rule later"
+                          className="text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-25 cursor-pointer disabled:cursor-default p-0.5"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRemoveOperation(op.id)}
+                      aria-label={`Remove ${op.label}`}
+                      className="text-zinc-400 hover:text-rose-600 cursor-pointer p-0.5"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -628,6 +674,8 @@ export default function MarcBatchToolsPanel({
         isOpen={openSection === 'presets'}
         onToggle={() => toggleSection('presets')}
         operations={operations}
+        libraryDefaults={libraryDefaults}
+        onChangeLibraryDefaults={handleChangeLibraryDefaults}
         onApplyPreset={onApplyPreset}
       />
 

@@ -199,6 +199,15 @@ export type MarcOperation =
       caseSensitive?: boolean;
     };
 
+export interface LibraryDefaults {
+  homeBranch: string;
+  location: string;
+  printItemType: string;
+  ebookItemType: string;
+  oaItemType: string;
+  proxyPrefix: string;
+}
+
 export interface TaskPreset {
   id: string;
   name: string;

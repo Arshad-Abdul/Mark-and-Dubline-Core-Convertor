@@ -5,6 +5,7 @@ import MarcAllRecordsView from '../components/MarcAllRecordsView';
 import CsvEncodingPicker from '../components/CsvEncodingPicker';
 import MarcDeleteRecordsSection from '../components/marc/MarcDeleteRecordsSection';
 import MarcPresetsSection from '../components/marc/MarcPresetsSection';
+import { DEFAULT_LIBRARY_DEFAULTS } from '../constants/marcPresets';
 import MarcCopyCatalogModal from '../components/marc/MarcCopyCatalogModal';
 import PaginationToolbar from '../components/PaginationToolbar';
 
@@ -181,25 +182,57 @@ describe('MARC21 Workbench Core UI Components', () => {
     });
   });
 
-  it('MarcPresetsSection reveals full plain-English HoverTip steps on mouse hover', async () => {
+  it('MarcPresetsSection supports Library Defaults, step preview, Run/Add modes, and editing custom presets', async () => {
+    const onApplyPreset = vi.fn();
+    const customDefaults = {
+      ...DEFAULT_LIBRARY_DEFAULTS,
+      homeBranch: 'IITHLIB',
+      location: 'REF',
+      printItemType: 'BK',
+      ebookItemType: 'EBK',
+    };
+
     render(
       <MarcPresetsSection
         isOpen={true}
         onToggle={vi.fn()}
-        operations={[]}
-        onApplyPreset={vi.fn()}
+        operations={[
+          { id: 'op1', enabled: true, type: 'normalizeLeader', label: 'Normalize Leader (UTF-8 / 24 chars)' },
+        ]}
+        libraryDefaults={customDefaults}
+        onChangeLibraryDefaults={vi.fn()}
+        onApplyPreset={onApplyPreset}
       />,
     );
 
+    // Built-in presets dynamically reflect Library Defaults (IITHLIB / REF, not hardcoded MAIN)
+    expect(screen.getByText(/IITHLIB \/ REF \/ BK/i)).toBeInTheDocument();
+
+    // HoverTip still works on built-in preset
     const presetTitle = screen.getByText('eBook Full Cleanup & RDA');
     fireEvent.mouseEnter(presetTitle);
-
     const tooltip = await screen.findByRole('tooltip');
     expect(tooltip).toHaveTextContent(/Normalize Leader to 24 chars/i);
-    expect(tooltip).toHaveTextContent(/Convert 10-digit ISBNs/i);
-
     fireEvent.mouseLeave(presetTitle);
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+    // Expand step-by-step preview inline
+    fireEvent.click(screen.getByRole('button', { name: /Preview steps for Print Book Cataloging/i }));
+    expect(screen.getByText(/Add Koha 952 \(IITHLIB \/ BK\)/i)).toBeInTheDocument();
+
+    // Test + Add (append) mode vs Run (replace) mode
+    const addButtons = screen.getAllByRole('button', { name: /^Add$/i });
+    fireEvent.click(addButtons[0]);
+    expect(onApplyPreset).toHaveBeenCalledWith(expect.any(Array), 'append');
+
+    // Save a custom preset, then enter Edit mode and Update it
+    fireEvent.change(screen.getByPlaceholderText(/Preset name/i), {
+      target: { value: 'My IITH Recipe' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    expect(screen.getByText('My IITH Recipe')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit preset My IITH Recipe/i }));
+    expect(screen.getByRole('button', { name: /Update/i })).toBeInTheDocument();
   });
 
   it('MarcCopyCatalogModal renders Batch ISBN & Title Search tabs cleanly', () => {

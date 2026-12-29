@@ -739,6 +739,15 @@ export default function MarcConverter({
     commitOperations(operations.filter((op) => op.id !== id));
   };
 
+  const handleMoveOperation = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= operations.length) return;
+    const next = [...operations];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    commitOperations(next);
+  };
+
   const handleClearOperations = () => {
     if (operations.length === 0) return;
     commitOperations([]);
@@ -2212,6 +2221,7 @@ export default function MarcConverter({
                   onAddOperation={handleAddOperation}
                   onApplyPreset={handleApplyPreset}
                   onToggleOperation={handleToggleOperation}
+                  onMoveOperation={handleMoveOperation}
                   onRemoveOperation={handleRemoveOperation}
                   onClearOperations={handleClearOperations}
                   onJumpToDiff={() => setCenterView('diff')}
