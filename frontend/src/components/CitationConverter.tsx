@@ -10,6 +10,8 @@ import {
   FolderOpen,
   Globe,
   Loader2,
+  Search,
+  UserCheck,
 } from 'lucide-react';
 import {
   apiUrl,
@@ -17,7 +19,9 @@ import {
   exportEnrichedDublinCoreApi,
   importScholarlyWorksApi,
   readErrorMessage,
+  searchOpenAlexAuthorsApi,
 } from '../api';
+import type { OpenAlexAuthorCandidate } from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
 import ScholarlyEnrichPanel from './ScholarlyEnrichPanel';
 import {
@@ -124,6 +128,16 @@ export default function CitationConverter({
   const [isDragging, setIsDragging] = useState(false);
   const [liveImportMode, setLiveImportMode] = useState<'ids' | 'orcid' | 'author' | 'institution'>('ids');
   const [liveImportInput, setLiveImportInput] = useState('');
+  const [liveAuthorInst, setLiveAuthorInst] = useState('');
+  const [authorCandidates, setAuthorCandidates] = useState<OpenAlexAuthorCandidate[]>([]);
+  const [authorSearchMeta, setAuthorSearchMeta] = useState<{
+    searched: boolean;
+    provider: string;
+    institutionMatched: string;
+    institutionFilterApplied: boolean;
+  }>({ searched: false, provider: '', institutionMatched: '', institutionFilterApplied: false });
+  const [isSearchingAuthors, setIsSearchingAuthors] = useState(false);
+  const [fetchingAuthorId, setFetchingAuthorId] = useState<string | null>(null);
   const [liveImportLimit, setLiveImportLimit] = useState<number>(100);
   const [liveYearFrom, setLiveYearFrom] = useState('');
   const [liveYearTo, setLiveYearTo] = useState('');
@@ -379,7 +393,111 @@ export default function CitationConverter({
     }
   };
 
+  const handleSearchFacultyCandidates = async () => {
+    if (liveImportInput.trim().length < 2) return;
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    setIsSearchingAuthors(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await searchOpenAlexAuthorsApi({
+        q: liveImportInput.trim(),
+        institution: liveAuthorInst.trim(),
+        limit: 8,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setAuthorCandidates(res.authors);
+      setAuthorSearchMeta({
+        searched: true,
+        provider: res.provider || 'OpenAlex',
+        institutionMatched: res.institutionMatched,
+        institutionFilterApplied: res.institutionFilterApplied,
+      });
+      if (res.authors.length === 0) {
+        setError('No matching faculty profiles found in OpenAlex or ORCID. Check spelling or clear the institution filter.');
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Faculty search failed.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setIsSearchingAuthors(false);
+    }
+  };
+
+  const handleFetchVerifiedAuthor = async (candidate: OpenAlexAuthorCandidate) => {
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    setFetchingAuthorId(candidate.id);
+    setIsImportingLive(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const res = await importScholarlyWorksApi({
+        mode: 'author',
+        input: candidate.id,
+        authorLabel: candidate.name,
+        limit: liveImportLimit,
+        yearFrom: liveYearFrom.trim(),
+        yearTo: liveYearTo.trim(),
+        cursor: '*',
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (res.foundCount === 0 || !res.ris.trim()) {
+        setError(
+          `No publications found for ${candidate.name}${liveYearFrom || liveYearTo ? ` in years ${liveYearFrom || '…'}–${liveYearTo || '…'}` : ''}. Try widening the year range.`,
+        );
+        return;
+      }
+      const virtualFile = new File([res.ris], res.filename, {
+        type: 'application/x-research-info-systems',
+      });
+      setLiveFetchMeta({
+        mode: 'author',
+        input: candidate.id,
+        label: candidate.institution
+          ? `${candidate.name} (${candidate.institution})`
+          : candidate.name,
+        yearFrom: liveYearFrom.trim(),
+        yearTo: liveYearTo.trim(),
+        loadedCount: res.foundCount,
+        totalAvailable: res.totalAvailable ?? res.foundCount,
+        nextCursor: res.nextCursor || '',
+        hasMore: Boolean(res.hasMore && res.nextCursor),
+        risText: res.ris,
+        filename: res.filename,
+      });
+      handleSelectFile(virtualFile, true);
+      const totalSuffix =
+        res.totalAvailable && res.totalAvailable > res.foundCount
+          ? ` of ${res.totalAvailable.toLocaleString()} available`
+          : '';
+      setSuccess(
+        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} publication(s) for ${candidate.name}${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}`,
+      );
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Failed to fetch faculty papers.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsImportingLive(false);
+        setFetchingAuthorId(null);
+      }
+    }
+  };
+
   const handleLiveScholarlyImport = async () => {
+    if (liveImportMode === 'author') {
+      await handleSearchFacultyCandidates();
+      return;
+    }
     if (!liveImportInput.trim()) return;
     liveAbortRef.current?.abort();
     const controller = new AbortController();
@@ -402,8 +520,8 @@ export default function CitationConverter({
       if (res.foundCount === 0 || !res.ris.trim()) {
         setError(
           liveImportMode === 'orcid'
-            ? 'No public works found for this ORCID iD (profile may be private/empty). Try the Faculty Name tab instead!'
-            : 'No matching publications found. Check your DOIs/URLs, ORCID iD, faculty name, or institution name.',
+            ? 'No public works found for this ORCID iD (profile may be private/empty). Try the Faculty Name + Institution picker instead!'
+            : 'No matching publications found. Check your DOIs/URLs, ORCID iD, or institution name.',
         );
         return;
       }
@@ -451,6 +569,7 @@ export default function CitationConverter({
       const res = await importScholarlyWorksApi({
         mode: liveFetchMeta.mode,
         input: liveFetchMeta.input,
+        authorLabel: liveFetchMeta.mode === 'author' ? liveFetchMeta.label : undefined,
         limit: 200,
         yearFrom: liveFetchMeta.yearFrom,
         yearTo: liveFetchMeta.yearTo,
@@ -595,7 +714,7 @@ export default function CitationConverter({
                     [
                       ['ids', 'DOIs / URLs / PMIDs / arXiv', 'Paste up to 50 DOIs, publisher landing URLs (e.g. academic.oup.com/book/...), PubMed PMIDs, or arXiv IDs.'],
                       ['orcid', 'Faculty ORCID', 'Enter a researcher ORCID iD (e.g. 0000-0002-1825-0097) — pulls up to 500 works via ORCID + OpenAlex batch hydration with automatic OpenAlex fallback.'],
-                      ['author', 'Faculty Name', 'Search any professor or researcher by name in OpenAlex — ideal when their ORCID profile is private or empty.'],
+                      ['author', 'Faculty Name', '2-step verified researcher picker: search by Faculty Name + optional Institution, confirm the exact professor (affiliation, works count & ORCID), then fetch only their papers.'],
                       ['institution', 'Institution', 'Search any university or institute in OpenAlex (up to 1,000 works/fetch + year filter + Load Next +200 for NAAC/NIRF).'],
                     ] as const
                   ).map(([m, label, tip]) => (
@@ -605,6 +724,13 @@ export default function CitationConverter({
                         onClick={() => {
                           setLiveImportMode(m);
                           setLiveImportInput('');
+                          setAuthorCandidates([]);
+                          setAuthorSearchMeta({
+                            searched: false,
+                            provider: '',
+                            institutionMatched: '',
+                            institutionFilterApplied: false,
+                          });
                           setError(null);
                         }}
                         className={`px-2 py-0.5 rounded font-medium cursor-pointer ${
@@ -630,22 +756,57 @@ export default function CitationConverter({
                 />
               ) : (
                 <div className="flex flex-col gap-2">
-                  <input
-                    type="text"
-                    value={liveImportInput}
-                    onChange={(e) => setLiveImportInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleLiveScholarlyImport();
-                    }}
-                    placeholder={
-                      liveImportMode === 'orcid'
-                        ? 'Enter ORCID iD (e.g. 0000-0002-1825-0097)'
-                        : liveImportMode === 'author'
-                          ? 'Enter faculty name (e.g. C. N. R. Rao or Toyin Falola)'
+                  {liveImportMode === 'author' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="live-author-name" className="block text-[10px] text-zinc-500 mb-0.5">
+                          Faculty Name
+                        </label>
+                        <input
+                          id="live-author-name"
+                          type="text"
+                          value={liveImportInput}
+                          onChange={(e) => setLiveImportInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSearchFacultyCandidates();
+                          }}
+                          placeholder="e.g. Amit Kumar or Toyin Falola"
+                          className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="live-author-inst" className="block text-[10px] text-zinc-500 mb-0.5">
+                          University / Institute (recommended for common names)
+                        </label>
+                        <input
+                          id="live-author-inst"
+                          type="text"
+                          value={liveAuthorInst}
+                          onChange={(e) => setLiveAuthorInst(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleSearchFacultyCandidates();
+                          }}
+                          placeholder="e.g. IIT Hyderabad (optional)"
+                          className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={liveImportInput}
+                      onChange={(e) => setLiveImportInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleLiveScholarlyImport();
+                      }}
+                      placeholder={
+                        liveImportMode === 'orcid'
+                          ? 'Enter ORCID iD (e.g. 0000-0002-1825-0097)'
                           : 'Enter university / institute name (e.g. Indian Institute of Technology Hyderabad)'
-                    }
-                    className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
-                  />
+                      }
+                      className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                    />
+                  )}
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400">
                     <HoverTip
                       side="top"
@@ -706,15 +867,19 @@ export default function CitationConverter({
 
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                  Sources: ORCID · OpenAlex · CrossRef · DataCite · Europe PMC · arXiv · Unpaywall → export to DSpace CSV or MARC21
+                  {liveImportMode === 'author'
+                    ? 'Step 1: Find matching researchers → Step 2: Confirm institution & click Fetch Papers (prevents same-name mix-ups)'
+                    : 'Sources: ORCID · OpenAlex · CrossRef · DataCite · Europe PMC · arXiv · Unpaywall → export to DSpace CSV or MARC21'}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {isImportingLive && (
+                  {(isImportingLive || isSearchingAuthors) && (
                     <button
                       type="button"
                       onClick={() => {
                         liveAbortRef.current?.abort();
                         setIsImportingLive(false);
+                        setIsSearchingAuthors(false);
+                        setFetchingAuthorId(null);
                       }}
                       className="px-2.5 py-1 rounded border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] cursor-pointer"
                     >
@@ -723,15 +888,104 @@ export default function CitationConverter({
                   )}
                   <button
                     type="button"
-                    disabled={isImportingLive || !liveImportInput.trim()}
+                    disabled={isImportingLive || isSearchingAuthors || !liveImportInput.trim()}
                     onClick={handleLiveScholarlyImport}
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-[11px] cursor-pointer"
                   >
-                    {isImportingLive ? <Loader2 className="h-3 w-3 animate-spin" /> : <Globe className="h-3 w-3" />}
-                    <span>{isImportingLive ? 'Fetching…' : 'Fetch & Open'}</span>
+                    {isImportingLive || isSearchingAuthors ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : liveImportMode === 'author' ? (
+                      <Search className="h-3 w-3" />
+                    ) : (
+                      <Globe className="h-3 w-3" />
+                    )}
+                    <span>
+                      {isSearchingAuthors
+                        ? 'Searching…'
+                        : isImportingLive
+                          ? 'Fetching…'
+                          : liveImportMode === 'author'
+                            ? 'Find Faculty'
+                            : 'Fetch & Open'}
+                    </span>
                   </button>
                 </div>
               </div>
+
+              {/* Step 2: Verified Faculty Disambiguation Picker */}
+              {liveImportMode === 'author' && authorCandidates.length > 0 && (
+                <div className="pt-2 border-t border-[#0F4C81]/20 dark:border-blue-500/25 flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1 font-semibold text-zinc-800 dark:text-zinc-200">
+                      <UserCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                      <span>
+                        Verify &amp; select faculty ({authorCandidates.length} profile
+                        {authorCandidates.length === 1 ? '' : 's'}
+                        {authorSearchMeta.provider ? ` · via ${authorSearchMeta.provider}` : ''})
+                      </span>
+                    </span>
+                    {authorSearchMeta.institutionMatched && (
+                      <span
+                        className={`font-mono text-[10px] ${
+                          authorSearchMeta.institutionFilterApplied
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {authorSearchMeta.institutionFilterApplied
+                          ? `Filtered by: ${authorSearchMeta.institutionMatched}`
+                          : `No match at ${authorSearchMeta.institutionMatched} — showing global matches`}
+                      </span>
+                    )}
+                  </div>
+
+                  <ul className="divide-y divide-[#E5E5E5] dark:divide-[#262B33] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] max-h-60 overflow-y-auto">
+                    {authorCandidates.map((cand) => {
+                      const isThisFetching = fetchingAuthorId === cand.id;
+                      return (
+                        <li
+                          key={cand.id}
+                          className="px-2.5 py-2 flex items-center justify-between gap-3 hover:bg-[#F7F9FB] dark:hover:bg-[#1A2029]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                                {cand.name}
+                              </span>
+                              {cand.orcid && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 font-mono text-[9.5px] text-emerald-800 dark:text-emerald-300">
+                                  ORCID {cand.orcid}
+                                </span>
+                              )}
+                              <span className="font-mono text-[10px] text-zinc-500">
+                                {cand.source === 'ORCID'
+                                  ? `${cand.worksCount.toLocaleString()} public ORCID work${cand.worksCount === 1 ? '' : 's'}`
+                                  : `${cand.worksCount.toLocaleString()} works · ${cand.citedByCount.toLocaleString()} citations`}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-600 dark:text-zinc-400 truncate mt-0.5">
+                              {cand.institution
+                                ? `${cand.institution}${cand.country ? ` (${cand.country})` : ''}`
+                                : 'Institution not listed'}
+                              {cand.researchArea ? ` · ${cand.researchArea}` : ''}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isImportingLive || isSearchingAuthors}
+                            onClick={() => handleFetchVerifiedAuthor(cand)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 text-white text-[11px] font-medium cursor-pointer shrink-0"
+                          >
+                            {isThisFetching && <Loader2 className="h-3 w-3 animate-spin" />}
+                            <span>{isThisFetching ? 'Fetching…' : 'Fetch Papers'}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </div>
 
             <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -19,6 +19,26 @@ export function getPoliteEmail() {
   return String(process.env.POLITE_EMAIL || 'catalog@marcworkbench.org').trim();
 }
 
+export function getOpenAlexApiKey() {
+  return String(process.env.OPENALEX_API_KEY || '').trim();
+}
+
+/**
+ * Appends polite mailto and optional free OPENALEX_API_KEY (prevents shared-IP 429 limits).
+ */
+export function withOpenAlexParams(url) {
+  const sep = url.includes('?') ? '&' : '?';
+  const parts = [];
+  if (!/[?&]mailto=/i.test(url)) {
+    parts.push(`mailto=${encodeURIComponent(getPoliteEmail())}`);
+  }
+  const key = getOpenAlexApiKey();
+  if (key && !/[?&]api_key=/i.test(url)) {
+    parts.push(`api_key=${encodeURIComponent(key)}`);
+  }
+  return parts.length > 0 ? `${url}${sep}${parts.join('&')}` : url;
+}
+
 export function getPoliteHeaders(extra = {}) {
   return {
     'User-Agent': `MARC-Workbench/2.0 (mailto:${getPoliteEmail()})`,
@@ -72,6 +92,7 @@ export function getApiCacheStats() {
     hits: cacheHits,
     misses: cacheMisses,
     politeEmailConfigured: Boolean(process.env.POLITE_EMAIL),
+    openAlexApiKeyConfigured: Boolean(process.env.OPENALEX_API_KEY),
   };
 }
 

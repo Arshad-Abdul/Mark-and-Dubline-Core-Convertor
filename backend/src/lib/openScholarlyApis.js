@@ -16,6 +16,7 @@ import {
   cachedFetchText,
   getPoliteEmail,
   runBoundedPool,
+  withOpenAlexParams,
 } from './externalApiClient.js';
 
 function cleanDoi(raw) {
@@ -122,7 +123,6 @@ function buildYearFilter(yearFrom, yearTo) {
  * Fetches up to 1,000 works in <= 5 fast calls (~3-5 seconds total!).
  */
 async function fetchOpenAlexWorksPaged(filterStr, { limit = 25, cursor = '*', cachePrefix = 'oa-paged' } = {}) {
-  const email = encodeURIComponent(getPoliteEmail());
   const target = Math.min(1000, Math.max(1, parseInt(String(limit), 10) || 25));
   let currentCursor = cursor && String(cursor).trim() ? String(cursor).trim() : '*';
   let totalAvailable = 0;
@@ -133,7 +133,9 @@ async function fetchOpenAlexWorksPaged(filterStr, { limit = 25, cursor = '*', ca
   while (works.length < target && currentCursor && pagesFetched < maxPages) {
     const remaining = target - works.length;
     const perPage = Math.min(200, Math.max(1, remaining));
-    const url = `https://api.openalex.org/works?filter=${encodeURIComponent(filterStr)}&sort=publication_year:desc&per-page=${perPage}&cursor=${encodeURIComponent(currentCursor)}&mailto=${email}`;
+    const url = withOpenAlexParams(
+      `https://api.openalex.org/works?filter=${encodeURIComponent(filterStr)}&sort=publication_year:desc&per-page=${perPage}&cursor=${encodeURIComponent(currentCursor)}`,
+    );
     const cacheKey = `${cachePrefix}:${filterStr}:${perPage}:${currentCursor}`;
     const data = await cachedFetchJson(cacheKey, url, { timeoutMs: 9000 });
     if (!data || !Array.isArray(data.results)) break;
@@ -161,7 +163,6 @@ async function fetchOpenAlexWorksPaged(filterStr, { limit = 25, cursor = '*', ca
  * Batch-hydrates up to 500 DOIs using OpenAlex pipe-delimited DOI filter (50 DOIs per 1 request!).
  */
 async function batchHydrateDoisViaOpenAlex(dois) {
-  const email = encodeURIComponent(getPoliteEmail());
   const cleanList = [...new Set((dois || []).map(cleanDoi).filter(Boolean))];
   const map = new Map();
   if (cleanList.length === 0) return map;
@@ -173,7 +174,9 @@ async function batchHydrateDoisViaOpenAlex(dois) {
 
   await runBoundedPool(chunks, 3, async (chunk) => {
     const filterVal = chunk.map((d) => `https://doi.org/${d}`).join('|');
-    const url = `https://api.openalex.org/works?filter=doi:${encodeURIComponent(filterVal)}&per-page=50&mailto=${email}`;
+    const url = withOpenAlexParams(
+      `https://api.openalex.org/works?filter=doi:${encodeURIComponent(filterVal)}&per-page=50`,
+    );
     const chunkHash = crypto.createHash('sha1').update(chunk.join('|')).digest('hex').slice(0, 16);
     const data = await cachedFetchJson(`oa-batch-doi:${chunkHash}`, url, {
       timeoutMs: 8500,
@@ -193,10 +196,11 @@ async function batchHydrateDoisViaOpenAlex(dois) {
  * API #8A: OpenAlex lookup by DOI, Landing Page URL, or Title
  */
 export async function fetchOpenAlexWork({ doi = '', title = '', url: landingUrl = '' } = {}) {
-  const email = encodeURIComponent(getPoliteEmail());
   const d = cleanDoi(doi);
   if (d) {
-    const url = `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(d)}?mailto=${email}`;
+    const url = withOpenAlexParams(
+      `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(d)}`,
+    );
     const data = await cachedFetchJson(`oa-doi:${d.toLowerCase()}`, url, { timeoutMs: 5500 });
     if (data?.id) return normalizeOpenAlexWork(data);
   }
@@ -204,13 +208,17 @@ export async function fetchOpenAlexWork({ doi = '', title = '', url: landingUrl 
   if (/^https?:\/\//i.test(cleanUrl)) {
     const candidates = [cleanUrl, cleanUrl.replace(/\/+$/, '')];
     for (const candidate of [...new Set(candidates)]) {
-      const apiUrl = `https://api.openalex.org/works?filter=primary_location.landing_page_url:${encodeURIComponent(candidate)}&per-page=1&mailto=${email}`;
+      const apiUrl = withOpenAlexParams(
+        `https://api.openalex.org/works?filter=primary_location.landing_page_url:${encodeURIComponent(candidate)}&per-page=1`,
+      );
       const data = await cachedFetchJson(`oa-url:${candidate.toLowerCase()}`, apiUrl, {
         timeoutMs: 6000,
       });
       if (data?.results?.[0]) return normalizeOpenAlexWork(data.results[0]);
     }
-    const locUrl = `https://api.openalex.org/works?filter=locations.landing_page_url:${encodeURIComponent(cleanUrl)}&per-page=1&mailto=${email}`;
+    const locUrl = withOpenAlexParams(
+      `https://api.openalex.org/works?filter=locations.landing_page_url:${encodeURIComponent(cleanUrl)}&per-page=1`,
+    );
     const locData = await cachedFetchJson(`oa-locurl:${cleanUrl.toLowerCase()}`, locUrl, {
       timeoutMs: 6000,
     });
@@ -218,7 +226,9 @@ export async function fetchOpenAlexWork({ doi = '', title = '', url: landingUrl 
   }
   const cleanTitle = String(title || '').trim();
   if (cleanTitle.length >= 6) {
-    const url = `https://api.openalex.org/works?search=${encodeURIComponent(cleanTitle)}&per-page=1&mailto=${email}`;
+    const url = withOpenAlexParams(
+      `https://api.openalex.org/works?search=${encodeURIComponent(cleanTitle)}&per-page=1`,
+    );
     const data = await cachedFetchJson(`oa-title:${cleanTitle.toLowerCase().slice(0, 80)}`, url, {
       timeoutMs: 5500,
     });
@@ -239,10 +249,11 @@ export async function fetchOpenAlexByInstitution(query, optsOrLimit = 25) {
     typeof optsOrLimit === 'object' && optsOrLimit !== null
       ? optsOrLimit
       : { limit: optsOrLimit };
-  const email = encodeURIComponent(getPoliteEmail());
   const cap = Math.min(1000, Math.max(1, parseInt(String(opts.limit || 25), 10) || 25));
 
-  const instUrl = `https://api.openalex.org/institutions?search=${encodeURIComponent(clean)}&per-page=1&mailto=${email}`;
+  const instUrl = withOpenAlexParams(
+    `https://api.openalex.org/institutions?search=${encodeURIComponent(clean)}&per-page=1`,
+  );
   const instData = await cachedFetchJson(`oa-inst:${clean.toLowerCase()}`, instUrl, {
     timeoutMs: 5500,
   });
@@ -269,8 +280,246 @@ export async function fetchOpenAlexByInstitution(query, optsOrLimit = 25) {
   };
 }
 
+function escapeLuceneTerm(raw) {
+  return String(raw || '')
+    .replace(/["\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
- * API #8C: OpenAlex Faculty / Author Name Search (ideal when faculty ORCID works are private or empty)
+ * Resolves an institution abbreviation/name (e.g. "IIT Hyderabad") to its canonical name via free ROR v2 API.
+ */
+async function resolveInstitutionViaRor(query) {
+  const clean = String(query || '').trim();
+  if (clean.length < 2) return null;
+  const url = `https://api.ror.org/v2/organizations?query=${encodeURIComponent(clean)}`;
+  const data = await cachedFetchJson(`ror-org:${clean.toLowerCase()}`, url, { timeoutMs: 5500 });
+  const top = data?.items?.[0];
+  if (!top) return null;
+  const displayName =
+    top.names?.find((n) => Array.isArray(n.types) && n.types.includes('ror_display'))?.value ||
+    top.names?.[0]?.value ||
+    clean;
+  const country = top.locations?.[0]?.geonames_details?.country_code || '';
+  return { name: String(displayName).trim(), country: String(country).trim() };
+}
+
+/**
+ * Fallback Faculty Disambiguation via free ROR v2 + ORCID Expanded Search (no API key, no IP budget!).
+ * Enriches candidate cards with live public works counts so active faculty appear at the top.
+ */
+async function searchOrcidExpandedAuthors(cleanName, cleanInst, cap) {
+  let rorInst = null;
+  if (cleanInst.length >= 2) {
+    rorInst = await resolveInstitutionViaRor(cleanInst);
+  }
+  const institutionMatched = rorInst?.name || cleanInst || '';
+
+  const strippedName = cleanName
+    .replace(/^(?:dr|prof|professor|mr|ms|mrs)\.?\s+/i, '')
+    .replace(/,/g, ' ')
+    .trim();
+  const tokens = strippedName.split(/\s+/).filter(Boolean);
+  let nameClause = '';
+  if (tokens.length >= 2) {
+    const first = escapeLuceneTerm(tokens[0]);
+    const last = escapeLuceneTerm(tokens[tokens.length - 1]);
+    nameClause = `given-names:"${first}" AND family-name:"${last}"`;
+  } else {
+    const only = escapeLuceneTerm(strippedName);
+    nameClause = `(family-name:"${only}" OR given-names:"${only}")`;
+  }
+
+  let rows = [];
+  let institutionFilterApplied = false;
+  const fetchRows = Math.min(14, Math.max(cap + 4, 10));
+
+  if (cleanInst.length >= 2) {
+    const orgTerms = [...new Set([rorInst?.name, cleanInst].map(escapeLuceneTerm).filter(Boolean))];
+    const orgClause =
+      orgTerms.length === 1
+        ? `affiliation-org-name:"${orgTerms[0]}"`
+        : `(${orgTerms.map((t) => `affiliation-org-name:"${t}"`).join(' OR ')})`;
+    const q = `${nameClause} AND ${orgClause}`;
+    const url = `https://pub.orcid.org/v3.0/expanded-search/?q=${encodeURIComponent(q)}&rows=${fetchRows}`;
+    const data = await cachedFetchJson(`orcid-exp:${q.toLowerCase()}:${fetchRows}`, url, {
+      timeoutMs: 6500,
+      headers: { Accept: 'application/json' },
+    });
+    if (Array.isArray(data?.['expanded-result']) && data['expanded-result'].length > 0) {
+      rows = data['expanded-result'];
+      institutionFilterApplied = true;
+    }
+  }
+
+  if (rows.length === 0) {
+    const url = `https://pub.orcid.org/v3.0/expanded-search/?q=${encodeURIComponent(nameClause)}&rows=${fetchRows}`;
+    const data = await cachedFetchJson(`orcid-exp:${nameClause.toLowerCase()}:${fetchRows}`, url, {
+      timeoutMs: 6500,
+      headers: { Accept: 'application/json' },
+    });
+    rows = Array.isArray(data?.['expanded-result']) ? data['expanded-result'] : [];
+  }
+
+  if (rows.length === 0) {
+    return {
+      provider: 'ORCID',
+      institutionMatched,
+      institutionFilterApplied: false,
+      authors: [],
+    };
+  }
+
+  const instNeedle = (rorInst?.name || cleanInst || '').toLowerCase();
+  const enriched = await runBoundedPool(rows.slice(0, fetchRows), 4, async (row) => {
+    const orcidId = String(row['orcid-id'] || '').trim().toUpperCase();
+    if (!orcidId) return null;
+    const given = String(row['given-names'] || '').trim();
+    const family = String(row['family-names'] || '').trim();
+    const fullName = [given, family].filter(Boolean).join(' ').trim() || orcidId;
+    const instList = Array.isArray(row['institution-name'])
+      ? row['institution-name'].map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+    const matchedInst =
+      (instNeedle && instList.find((i) => i.toLowerCase().includes(instNeedle))) ||
+      instList[0] ||
+      '';
+
+    // Pull lightweight public works summary (also warms orcid:<id> cache for instant Step 2 Fetch!)
+    const worksData = await cachedFetchJson(
+      `orcid:${orcidId}`,
+      `https://pub.orcid.org/v3.0/${encodeURIComponent(orcidId)}/works`,
+      { timeoutMs: 5000, headers: { Accept: 'application/orcid+json' } },
+    );
+    const worksCount = Array.isArray(worksData?.group) ? worksData.group.length : 0;
+
+    return {
+      id: `orcid:${orcidId}`,
+      name: fullName,
+      orcid: orcidId,
+      worksCount,
+      citedByCount: 0,
+      institution: matchedInst,
+      country: institutionFilterApplied && rorInst?.country ? rorInst.country : '',
+      researchArea: instList.length > 1 ? `Also affiliated: ${instList.filter((i) => i !== matchedInst).slice(0, 2).join(', ')}` : '',
+      source: 'ORCID',
+    };
+  });
+
+  const sorted = enriched
+    .filter(Boolean)
+    .sort((a, b) => b.worksCount - a.worksCount)
+    .slice(0, cap);
+
+  return {
+    provider: 'ORCID',
+    institutionMatched,
+    institutionFilterApplied,
+    authors: sorted,
+  };
+}
+
+/**
+ * API #8C: OpenAlex (+ automatic ROR/ORCID fallback) Faculty Disambiguation Search
+ * Returns top 8 matching researcher profiles with Institution, Works Count, Citations, ORCID,
+ * and Research Area so librarians verify the exact faculty member before pulling papers.
+ */
+export async function searchOpenAlexAuthors(nameQuery, institutionQuery = '', limit = 8) {
+  const cleanName = String(nameQuery || '').trim();
+  if (cleanName.length < 2) {
+    return { provider: 'OpenAlex', institutionMatched: '', institutionFilterApplied: false, authors: [] };
+  }
+  const cap = Math.min(12, Math.max(1, parseInt(String(limit), 10) || 8));
+  const cleanInst = String(institutionQuery || '').trim();
+
+  let instId = '';
+  let institutionMatched = '';
+  if (cleanInst.length >= 2) {
+    const instUrl = withOpenAlexParams(
+      `https://api.openalex.org/institutions?search=${encodeURIComponent(cleanInst)}&per-page=1`,
+    );
+    const instData = await cachedFetchJson(`oa-inst:${cleanInst.toLowerCase()}`, instUrl, {
+      timeoutMs: 5500,
+    });
+    const inst = instData?.results?.[0];
+    if (inst?.id) {
+      instId = inst.id.split('/').pop();
+      institutionMatched = inst.display_name || cleanInst;
+    }
+  }
+
+  const mapAuthor = (a) => {
+    const id = String(a.id || '').split('/').pop() || '';
+    const lastInst = a.last_known_institutions?.[0] || a.affiliations?.[0]?.institution || null;
+    const topics = (a.topics || [])
+      .slice(0, 2)
+      .map((t) => t?.display_name)
+      .filter(Boolean)
+      .join(' · ');
+    return {
+      id,
+      name: String(a.display_name || '').trim(),
+      orcid: String(a.orcid || '')
+        .replace(/^https?:\/\/orcid\.org\//i, '')
+        .trim(),
+      worksCount: Number(a.works_count || 0),
+      citedByCount: Number(a.cited_by_count || 0),
+      institution: String(lastInst?.display_name || '').trim(),
+      country: String(lastInst?.country_code || '').trim(),
+      researchArea: topics,
+      source: 'OpenAlex',
+    };
+  };
+
+  let results = [];
+  let institutionFilterApplied = false;
+
+  if (instId) {
+    const filteredUrl = withOpenAlexParams(
+      `https://api.openalex.org/authors?search=${encodeURIComponent(cleanName)}&filter=affiliations.institution.id:${encodeURIComponent(instId)}&sort=works_count:desc&per-page=${cap}`,
+    );
+    const filteredData = await cachedFetchJson(
+      `oa-author-search:${cleanName.toLowerCase()}:inst:${instId}:${cap}`,
+      filteredUrl,
+      { timeoutMs: 6500 },
+    );
+    if (Array.isArray(filteredData?.results) && filteredData.results.length > 0) {
+      results = filteredData.results;
+      institutionFilterApplied = true;
+    }
+  }
+
+  if (results.length === 0) {
+    const broadUrl = withOpenAlexParams(
+      `https://api.openalex.org/authors?search=${encodeURIComponent(cleanName)}&sort=works_count:desc&per-page=${cap}`,
+    );
+    const broadData = await cachedFetchJson(
+      `oa-author-search:${cleanName.toLowerCase()}:all:${cap}`,
+      broadUrl,
+      { timeoutMs: 6500 },
+    );
+    results = Array.isArray(broadData?.results) ? broadData.results : [];
+  }
+
+  const openAlexAuthors = results.map(mapAuthor).filter((a) => a.id && a.name);
+  if (openAlexAuthors.length > 0) {
+    return {
+      provider: 'OpenAlex',
+      institutionMatched,
+      institutionFilterApplied,
+      authors: openAlexAuthors,
+    };
+  }
+
+  // Automatic Fallback: free ROR v2 + ORCID Expanded Search (works even if OpenAlex hits shared-IP 429)
+  return searchOrcidExpandedAuthors(cleanName, cleanInst, cap);
+}
+
+/**
+ * API #8D: OpenAlex (+ verified ORCID ID) Faculty Works Fetch
+ * Supports exact OpenAlex Author ID ("A50..."), verified ORCID picker ID ("orcid:0000-..."),
+ * and direct name search fallback.
  */
 export async function fetchOpenAlexByAuthor(query, optsOrLimit = 100) {
   const clean = String(query || '').trim();
@@ -280,19 +529,60 @@ export async function fetchOpenAlexByAuthor(query, optsOrLimit = 100) {
     typeof optsOrLimit === 'object' && optsOrLimit !== null
       ? optsOrLimit
       : { limit: optsOrLimit };
-  const email = encodeURIComponent(getPoliteEmail());
   const cap = Math.min(500, Math.max(1, parseInt(String(opts.limit || 100), 10) || 100));
 
-  const authorUrl = `https://api.openalex.org/authors?search=${encodeURIComponent(clean)}&per-page=1&mailto=${email}`;
-  const authorData = await cachedFetchJson(`oa-author:${clean.toLowerCase()}`, authorUrl, {
-    timeoutMs: 6000,
-  });
-  const author = authorData?.results?.[0];
-  if (!author?.id) {
-    return { authorName: '', totalAvailable: 0, nextCursor: '', hasMore: false, works: [] };
+  // Verified ORCID candidate from ROR + ORCID fallback picker
+  const orcidPick = clean.match(/^orcid:(\d{4}-\d{4}-\d{4}-\d{3}[\dX])$/i);
+  if (orcidPick) {
+    const orcidId = orcidPick[1].toUpperCase();
+    const orcidRes = await fetchOrcidWorks(orcidId, {
+      limit: cap,
+      yearFrom: opts.yearFrom,
+      yearTo: opts.yearTo,
+      cursor: opts.cursor,
+    });
+    return {
+      authorName: String(opts.authorLabel || '').trim() || `ORCID ${orcidId}`,
+      authorId: `orcid:${orcidId}`,
+      orcid: orcidId,
+      totalAvailable: orcidRes.totalAvailable,
+      nextCursor: orcidRes.nextCursor,
+      hasMore: orcidRes.hasMore,
+      works: orcidRes.works,
+    };
   }
 
-  const authorId = author.id.split('/').pop();
+  let authorId = '';
+  let authorName = String(opts.authorLabel || '').trim();
+  let orcid = '';
+
+  const exactIdMatch = clean.match(/^(?:https?:\/\/openalex\.org\/)?(A\d+)$/i);
+  if (exactIdMatch) {
+    authorId = exactIdMatch[1].toUpperCase();
+    if (!authorName) {
+      const profileUrl = withOpenAlexParams(
+        `https://api.openalex.org/authors/${encodeURIComponent(authorId)}`,
+      );
+      const profile = await cachedFetchJson(`oa-author-id:${authorId}`, profileUrl, { timeoutMs: 5500 });
+      authorName = profile?.display_name || authorId;
+      orcid = profile?.orcid || '';
+    }
+  } else {
+    const authorUrl = withOpenAlexParams(
+      `https://api.openalex.org/authors?search=${encodeURIComponent(clean)}&per-page=1`,
+    );
+    const authorData = await cachedFetchJson(`oa-author:${clean.toLowerCase()}`, authorUrl, {
+      timeoutMs: 6000,
+    });
+    const author = authorData?.results?.[0];
+    if (!author?.id) {
+      return { authorName: '', totalAvailable: 0, nextCursor: '', hasMore: false, works: [] };
+    }
+    authorId = author.id.split('/').pop();
+    authorName = author.display_name || clean;
+    orcid = author.orcid || '';
+  }
+
   const yearFilter = buildYearFilter(opts.yearFrom, opts.yearTo);
   const filterStr = [`authorships.author.id:${authorId}`, yearFilter].filter(Boolean).join(',');
   const paged = await fetchOpenAlexWorksPaged(filterStr, {
@@ -302,9 +592,9 @@ export async function fetchOpenAlexByAuthor(query, optsOrLimit = 100) {
   });
 
   return {
-    authorName: author.display_name || clean,
+    authorName: authorName || clean,
     authorId,
-    orcid: author.orcid || '',
+    orcid,
     totalAvailable: paged.totalAvailable,
     nextCursor: paged.nextCursor,
     hasMore: paged.hasMore,
@@ -867,6 +1157,7 @@ export function worksToRis(works) {
 export async function importScholarlyWorks({
   mode = 'ids',
   input = '',
+  authorLabel = '',
   limit = 25,
   yearFrom = '',
   yearTo = '',
@@ -900,18 +1191,25 @@ export async function importScholarlyWorks({
 
   if (mode === 'author') {
     const cap = Math.min(500, Math.max(1, parseInt(String(limit), 10) || 100));
-    const res = await fetchOpenAlexByAuthor(clean, { limit: cap, yearFrom, yearTo, cursor });
+    const res = await fetchOpenAlexByAuthor(clean, {
+      limit: cap,
+      yearFrom,
+      yearTo,
+      cursor,
+      authorLabel,
+    });
+    const displayLabel = res.authorName || authorLabel || clean;
     return {
       mode: 'author',
-      label: res.authorName || clean,
+      label: displayLabel,
       foundCount: res.works.length,
       totalAvailable: res.totalAvailable ?? res.works.length,
       nextCursor: res.nextCursor || '',
       hasMore: Boolean(res.hasMore),
       retractedCount: res.works.filter((w) => w.retracted).length,
-      notFound: res.works.length === 0 ? [clean] : [],
+      notFound: res.works.length === 0 ? [displayLabel] : [],
       ris: worksToRis(res.works),
-      filename: `${(res.authorName || clean).replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40)}_author.ris`,
+      filename: `${displayLabel.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40)}_author.ris`,
     };
   }
 

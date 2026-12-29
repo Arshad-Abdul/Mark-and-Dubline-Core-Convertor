@@ -4,6 +4,7 @@ import {
   getApiCacheStats,
   getCached,
   setCached,
+  withOpenAlexParams,
 } from '../src/lib/externalApiClient.js';
 import {
   buildMarcRecordFromBookMeta,
@@ -136,6 +137,30 @@ describe('Open & Free APIs Integration (All 15 APIs + LRU Cache)', () => {
     expect(emptyCover.status).toBe(200);
     const coverJson = await emptyCover.json();
     expect(coverJson.found).toBe(false);
+
+    // Short author search returns empty candidate list cleanly
+    const shortAuthor = await fetch(`${baseUrl}/api/open-apis/search-authors?q=a`);
+    expect(shortAuthor.status).toBe(200);
+    const authorJson = await shortAuthor.json();
+    expect(authorJson.authors).toEqual([]);
+  });
+
+  it('appends polite mailto and optional OPENALEX_API_KEY to OpenAlex URLs', () => {
+    const prevKey = process.env.OPENALEX_API_KEY;
+    try {
+      delete process.env.OPENALEX_API_KEY;
+      const u1 = withOpenAlexParams('https://api.openalex.org/authors?search=Amit');
+      expect(u1).toContain('mailto=');
+      expect(u1).not.toContain('api_key=');
+
+      process.env.OPENALEX_API_KEY = 'oa_test_key_123';
+      const u2 = withOpenAlexParams('https://api.openalex.org/authors?search=Amit');
+      expect(u2).toContain('mailto=');
+      expect(u2).toContain('api_key=oa_test_key_123');
+    } finally {
+      if (prevKey === undefined) delete process.env.OPENALEX_API_KEY;
+      else process.env.OPENALEX_API_KEY = prevKey;
+    }
   });
 
   it('filters short junk OpenLibrary notes from 520 abstracts', () => {

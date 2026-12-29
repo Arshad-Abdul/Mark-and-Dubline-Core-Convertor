@@ -487,6 +487,46 @@ export async function fetchBookCoverApi(
   }
 }
 
+export interface OpenAlexAuthorCandidate {
+  id: string;
+  name: string;
+  orcid: string;
+  worksCount: number;
+  citedByCount: number;
+  institution: string;
+  country: string;
+  researchArea: string;
+  source?: string;
+}
+
+export interface AuthorSearchResponse {
+  query: string;
+  provider?: string;
+  institutionMatched: string;
+  institutionFilterApplied: boolean;
+  authors: OpenAlexAuthorCandidate[];
+}
+
+export async function searchOpenAlexAuthorsApi(params: {
+  q: string;
+  institution?: string;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<AuthorSearchResponse> {
+  const qs = new URLSearchParams({
+    q: params.q.trim(),
+    limit: String(params.limit ?? 8),
+  });
+  if (params.institution?.trim()) {
+    qs.set('institution', params.institution.trim());
+  }
+  const res = await fetch(apiUrl(`/api/open-apis/search-authors?${qs.toString()}`), {
+    signal: params.signal,
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Faculty search failed'));
+  return res.json();
+}
+
 export interface ScholarlyImportResponse {
   mode: 'ids' | 'orcid' | 'author' | 'institution';
   label: string;
@@ -503,6 +543,7 @@ export interface ScholarlyImportResponse {
 export async function importScholarlyWorksApi(params: {
   mode: 'ids' | 'orcid' | 'author' | 'institution';
   input: string;
+  authorLabel?: string;
   limit?: number;
   yearFrom?: string;
   yearTo?: string;
@@ -515,6 +556,7 @@ export async function importScholarlyWorksApi(params: {
     body: JSON.stringify({
       mode: params.mode,
       input: params.input,
+      authorLabel: params.authorLabel || '',
       limit: params.limit ?? 25,
       yearFrom: params.yearFrom || '',
       yearTo: params.yearTo || '',

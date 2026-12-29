@@ -7,7 +7,11 @@ import {
   lookupBookCoverUrl,
   searchAuthoritiesUnified,
 } from '../lib/openBookApis.js';
-import { enrichDublinCoreGrid, importScholarlyWorks } from '../lib/openScholarlyApis.js';
+import {
+  enrichDublinCoreGrid,
+  importScholarlyWorks,
+  searchOpenAlexAuthors,
+} from '../lib/openScholarlyApis.js';
 import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
 import { wosToDublinCoreCsv } from '../lib/wosDublinCore.js';
 import { citationsToDublinCore } from '../lib/citationParser.js';
@@ -101,8 +105,28 @@ router.get('/cover', async (req, res) => {
 });
 
 /**
+ * GET /api/open-apis/search-authors?q=...&institution=...
+ * 2-step Faculty Disambiguation Search via OpenAlex (Name + optional Institution filter).
+ */
+router.get('/search-authors', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const institution = String(req.query.institution || '').trim();
+    const limit = Math.min(12, Math.max(1, parseInt(String(req.query.limit || '8'), 10) || 8));
+    if (q.length < 2) {
+      return res.json({ query: q, institutionMatched: '', institutionFilterApplied: false, authors: [] });
+    }
+    const result = await searchOpenAlexAuthors(q, institution, limit);
+    res.json({ query: q, ...result });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: err.message || 'Faculty lookup failed.' });
+  }
+});
+
+/**
  * POST /api/open-apis/scholarly-import
- * Body: { mode: 'ids' | 'orcid' | 'author' | 'institution', input: string, limit?: number, yearFrom?: string, yearTo?: string, cursor?: string }
+ * Body: { mode: 'ids' | 'orcid' | 'author' | 'institution', input: string, authorLabel?: string, limit?: number, yearFrom?: string, yearTo?: string, cursor?: string }
  * Fetches works from ORCID / OpenAlex / CrossRef / DataCite / Europe PMC / arXiv / Unpaywall
  * and returns a ready RIS document for BibTeX/RIS -> DSpace CSV or MARC21.
  */
@@ -112,11 +136,20 @@ router.post('/scholarly-import', express.json({ limit: '256kb' }), async (req, r
       ? String(req.body.mode)
       : 'ids';
     const input = String(req.body?.input || '').trim();
+    const authorLabel = String(req.body?.authorLabel || '').trim();
     const limit = parseInt(String(req.body?.limit || '25'), 10) || 25;
     const yearFrom = String(req.body?.yearFrom || '').trim();
     const yearTo = String(req.body?.yearTo || '').trim();
     const cursor = String(req.body?.cursor || '*').trim();
-    const result = await importScholarlyWorks({ mode, input, limit, yearFrom, yearTo, cursor });
+    const result = await importScholarlyWorks({
+      mode,
+      input,
+      authorLabel,
+      limit,
+      yearFrom,
+      yearTo,
+      cursor,
+    });
     res.json(result);
   } catch (err) {
     console.error(err);
