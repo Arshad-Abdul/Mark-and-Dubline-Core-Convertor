@@ -664,6 +664,7 @@ export async function exportEnrichedDublinCoreApi(params: {
   csvEncoding?: string;
   enrichedHeader: string[];
   patches: Record<number, string[]>;
+  deletedIndices?: number[];
 }): Promise<{ blob: Blob; filename: string; recordCount: number }> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -677,6 +678,9 @@ export async function exportEnrichedDublinCoreApi(params: {
     if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
     form.append('enrichedHeader', JSON.stringify(params.enrichedHeader));
     form.append('patches', JSON.stringify(params.patches));
+    if (params.deletedIndices && params.deletedIndices.length > 0) {
+      form.append('deletedIndices', JSON.stringify(params.deletedIndices));
+    }
     return fetch(apiUrl('/api/open-apis/export-enriched-dc'), {
       method: 'POST',
       body: form,
@@ -688,6 +692,59 @@ export async function exportEnrichedDublinCoreApi(params: {
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Exporting enriched CSV failed'));
 
   const fallback = `${params.file.name.replace(/\.[^.]+$/, '')}_enriched_dublin_core.csv`;
+  const filename = parseContentDispositionFilename(
+    res.headers.get('Content-Disposition'),
+    fallback,
+  );
+  const recordCount = Number(res.headers.get('X-Record-Count') || '0');
+  return { blob: await res.blob(), filename, recordCount };
+}
+
+export async function exportDcAsMarcApi(params: {
+  module: 'scopus' | 'wos' | 'citations';
+  file: File;
+  sessionId?: string | null;
+  collectionHandle: string;
+  maxAuthors: number;
+  deduplicate: boolean;
+  wosIdField?: string;
+  enrichedHeader?: string[];
+  patches?: Record<number, string[]>;
+  deletedIndices?: number[];
+  outputFormat?: 'mrk' | 'mrc' | 'marcxml';
+}): Promise<{ blob: Blob; filename: string; recordCount: number }> {
+  const outputFormat = params.outputFormat || 'mrk';
+  const send = async (useSession: string | null) => {
+    const form = new FormData();
+    if (useSession) form.append('sessionId', useSession);
+    else form.append('file', params.file);
+    form.append('module', params.module);
+    form.append('collectionHandle', params.collectionHandle.trim());
+    form.append('maxAuthors', String(params.maxAuthors));
+    form.append('deduplicate', String(params.deduplicate));
+    form.append('outputFormat', outputFormat);
+    if (params.wosIdField) form.append('wosIdField', params.wosIdField);
+    if (params.enrichedHeader && params.enrichedHeader.length > 0) {
+      form.append('enrichedHeader', JSON.stringify(params.enrichedHeader));
+    }
+    if (params.patches && Object.keys(params.patches).length > 0) {
+      form.append('patches', JSON.stringify(params.patches));
+    }
+    if (params.deletedIndices && params.deletedIndices.length > 0) {
+      form.append('deletedIndices', JSON.stringify(params.deletedIndices));
+    }
+    return fetch(apiUrl('/api/open-apis/export-dc-as-marc'), {
+      method: 'POST',
+      body: form,
+    });
+  };
+
+  let res = await send(params.sessionId || null);
+  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Converting to MARC21 failed'));
+
+  const ext = outputFormat === 'marcxml' ? 'xml' : outputFormat;
+  const fallback = `${params.file.name.replace(/\.[^.]+$/, '')}_marc.${ext}`;
   const filename = parseContentDispositionFilename(
     res.headers.get('Content-Disposition'),
     fallback,

@@ -8,6 +8,7 @@ import MarcPresetsSection from '../components/marc/MarcPresetsSection';
 import { DEFAULT_LIBRARY_DEFAULTS } from '../constants/marcPresets';
 import MarcCopyCatalogModal from '../components/marc/MarcCopyCatalogModal';
 import PaginationToolbar from '../components/PaginationToolbar';
+import RowSelectionBar from '../components/RowSelectionBar';
 
 describe('MARC21 Workbench Core UI Components', () => {
   it('MarcBreakerView displays occurrence badges (#1/#2), MARC tag tooltip, and converts duplicate 100 -> 700', () => {
@@ -269,5 +270,34 @@ describe('MARC21 Workbench Core UI Components', () => {
     fireEvent.change(jumpInput, { target: { value: '125' } });
     fireEvent.keyDown(jumpInput, { key: 'Enter' });
     expect(onPageChange).toHaveBeenCalledWith(100);
+  });
+
+  it('RowSelectionBar triggers bulk Delete Selected, Clear selection, and Restore All', () => {
+    const onDeleteSelected = vi.fn();
+    const onClearSelection = vi.fn();
+    const onRestoreAll = vi.fn();
+    render(
+      <RowSelectionBar
+        selectedCount={3}
+        deletedCount={2}
+        totalCount={50}
+        onDeleteSelected={onDeleteSelected}
+        onClearSelection={onClearSelection}
+        onRestoreAll={onRestoreAll}
+      />,
+    );
+
+    expect(screen.getByText(/3 selected/i)).toBeInTheDocument();
+    expect(screen.getByText(/2 deleted/i)).toBeInTheDocument();
+    expect(screen.getByText('48')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete Selected/i }));
+    expect(onDeleteSelected).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear selection/i }));
+    expect(onClearSelection).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Restore All/i }));
+    expect(onRestoreAll).toHaveBeenCalledTimes(1);
   });
 });

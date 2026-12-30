@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
@@ -10,6 +11,9 @@ import {
   FolderOpen,
   Loader2,
   RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
 import { DEFAULT_SERVER_LIMITS, validateFilesAgainstLimits } from '../constants/csvEncoding';
@@ -30,10 +34,19 @@ import {
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
+import RowSelectionBar from './RowSelectionBar';
+
+interface DelimitedPreviewRecord {
+  index: number;
+  title: string;
+  identifier: string;
+  mrk: string;
+}
 
 interface DelimitedToMarcProps {
   onRecordHistory: (entry: HistoryEntry) => void;
   limits?: ServerLimits;
+  onOpenInMarcWorkbench?: (file: File, sourceLabel: string) => void;
 }
 
 type MapperView = 'map' | 'preview';
@@ -44,6 +57,7 @@ const CONTROL_TAGS = new Set(['001', '002', '003', '004', '005', '006', '007', '
 export default function DelimitedToMarcConverter({
   onRecordHistory,
   limits = DEFAULT_SERVER_LIMITS,
+  onOpenInMarcWorkbench,
 }: DelimitedToMarcProps) {
   const [file, setFile] = useState<File | null>(null);
   const [recordCount, setRecordCount] = useState(0);
@@ -53,6 +67,10 @@ export default function DelimitedToMarcConverter({
   const [previewQuery, setPreviewQuery] = useState('');
   const [mappings, setMappings] = useState<DelimitedColumnMapping[]>([]);
   const [previewMrk, setPreviewMrk] = useState('');
+  const [previewRecords, setPreviewRecords] = useState<DelimitedPreviewRecord[]>([]);
+  const [deletedIndices, setDeletedIndices] = useState<Set<number>>(new Set());
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [activeView, setActiveView] = useState<MapperView>('map');
 
   // Output & enrichment options
@@ -94,6 +112,11 @@ export default function DelimitedToMarcConverter({
 
   const inspectFile = useCallback(
     (next: File | null) => {
+      if (!next && file && deletedIndices.size > 0) {
+        if (!window.confirm('Clear loaded spreadsheet and your deleted row selections?')) {
+          return;
+        }
+      }
       abortRef.current?.abort();
       previewAbortRef.current?.abort();
       if (sessionIdRef.current) {
@@ -104,6 +127,9 @@ export default function DelimitedToMarcConverter({
         setFile(null);
         setMappings([]);
         setPreviewMrk('');
+        setPreviewRecords([]);
+        setDeletedIndices(new Set());
+        setSelectedIndices(new Set());
         setRecordCount(0);
         setFilteredCount(0);
         setPreviewOffset(0);
@@ -122,6 +148,8 @@ export default function DelimitedToMarcConverter({
       const controller = new AbortController();
       abortRef.current = controller;
       setFile(next);
+      setDeletedIndices(new Set());
+      setSelectedIndices(new Set());
       setIsLoading(true);
       setPreviewOffset(0);
       setPreviewQuery('');
@@ -151,6 +179,7 @@ export default function DelimitedToMarcConverter({
           setFilteredCount(data.filteredRecords ?? data.recordCount ?? data.totalRecords ?? 0);
           setMappings(data.mappings || []);
           setPreviewMrk(data.previewMrk || '');
+          setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
         })
         .catch((err) => {
           if (!controller.signal.aborted) {
@@ -161,7 +190,7 @@ export default function DelimitedToMarcConverter({
           if (!controller.signal.aborted) setIsLoading(false);
         });
     },
-    [limits],
+    [deletedIndices.size, file, limits],
   );
 
   const appendBuildParams = useCallback(
@@ -231,6 +260,7 @@ export default function DelimitedToMarcConverter({
         setRecordCount((prev) => data.totalRecords ?? prev);
         setFilteredCount((prev) => data.filteredRecords ?? data.totalRecords ?? prev);
         setPreviewMrk(data.previewMrk || '');
+        setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
       } catch (err) {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Preview failed.');
@@ -264,6 +294,72 @@ export default function DelimitedToMarcConverter({
     refreshMarcPreview,
   ]);
 
+  const toggleSelectRow = (idx: number) => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const toggleDeleteRow = (idx: number) => {
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+    setSelectedIndices((prev) => {
+      if (!prev.has(idx)) return prev;
+      const next = new Set(prev);
+      next.delete(idx);
+      return next;
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedIndices.size === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of selectedIndices) next.add(idx);
+      return next;
+    });
+    setSelectedIndices(new Set());
+  };
+
+  const handleOpenInWorkbench = async () => {
+    if (!file || !onOpenInMarcWorkbench) return;
+    setIsOpeningWorkbench(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const deletedArr = Array.from(deletedIndices);
+      const send = async (useSession: string | null) => {
+        const form = new FormData();
+        if (useSession) form.append('sessionId', useSession);
+        else form.append('file', file);
+        form.append('outputFormat', 'mrk');
+        appendBuildParams(form);
+        if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        return fetch(apiUrl('/api/delimited-to-marc/convert'), { method: 'POST', body: form });
+      };
+      let res = await send(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not build MARC21 records'));
+      const blob = await res.blob();
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'mapped_records';
+      const mrkFile = new File([blob], `${baseName}_mapped.mrk`, {
+        type: 'text/plain;charset=utf-8',
+      });
+      onOpenInMarcWorkbench(mrkFile, 'Excel/CSV → MARC');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open in MARC21 Workbench.');
+    } finally {
+      setIsOpeningWorkbench(false);
+    }
+  };
+
   const handleExport = async () => {
     if (!file) return;
     setIsExporting(true);
@@ -271,12 +367,14 @@ export default function DelimitedToMarcConverter({
     setSuccess(null);
 
     try {
+      const deletedArr = Array.from(deletedIndices);
       const send = async (useSession: string | null) => {
         const form = new FormData();
         if (useSession) form.append('sessionId', useSession);
         else form.append('file', file);
         form.append('outputFormat', outputFormat);
         appendBuildParams(form);
+        if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
         return fetch(apiUrl('/api/delimited-to-marc/convert'), { method: 'POST', body: form });
       };
       let res = await send(sessionIdRef.current);
@@ -556,13 +654,19 @@ export default function DelimitedToMarcConverter({
                 >
                   Replace…
                 </button>
-                <button
-                  type="button"
-                  onClick={() => inspectFile(null)}
-                  className="px-2 py-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                <HoverTip
+                  side="bottom"
+                  text="Clear loaded spreadsheet, mappings, and deleted rows to start fresh."
                 >
-                  Close
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => inspectFile(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-[#20242B] text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Clear</span>
+                  </button>
+                </HoverTip>
               </div>
             </div>
 
@@ -761,8 +865,92 @@ export default function DelimitedToMarcConverter({
                       </div>
                     }
                   />
-                  <div className="flex-1 overflow-auto p-4">
-                    {previewMrk ? (
+                  <RowSelectionBar
+                    selectedCount={selectedIndices.size}
+                    deletedCount={deletedIndices.size}
+                    totalCount={recordCount}
+                    onDeleteSelected={handleDeleteSelected}
+                    onClearSelection={() => setSelectedIndices(new Set())}
+                    onRestoreAll={() => setDeletedIndices(new Set())}
+                  />
+                  <div className="flex-1 overflow-auto p-3 flex flex-col gap-3">
+                    {previewRecords.length > 0 ? (
+                      previewRecords.map((rec) => {
+                        const isDeleted = deletedIndices.has(rec.index);
+                        const isSelected = selectedIndices.has(rec.index);
+                        return (
+                          <div
+                            key={rec.index}
+                            className={`rounded border ${
+                              isDeleted
+                                ? 'border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20 opacity-65'
+                                : isSelected
+                                  ? 'border-[#0F4C81] dark:border-blue-500 bg-[#F7FAFE] dark:bg-[#161F2C]'
+                                  : 'border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619]'
+                            }`}
+                          >
+                            <div className="px-2.5 py-1.5 border-b border-[#EAEAEA] dark:border-[#242932] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  disabled={isDeleted}
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectRow(rec.index)}
+                                  aria-label={`Select row #${rec.index + 1}`}
+                                  className="accent-[#0F4C81] cursor-pointer disabled:opacity-30 shrink-0"
+                                />
+                                <span className="font-mono font-semibold text-zinc-500 shrink-0">
+                                  #{rec.index + 1}
+                                </span>
+                                <span
+                                  className={`font-medium truncate ${
+                                    isDeleted
+                                      ? 'line-through text-rose-700 dark:text-rose-400'
+                                      : 'text-zinc-800 dark:text-zinc-200'
+                                  }`}
+                                >
+                                  {rec.title}
+                                </span>
+                                {rec.identifier && (
+                                  <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                                    {rec.identifier}
+                                  </span>
+                                )}
+                                {isDeleted && (
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[9.5px] text-rose-700 dark:text-rose-300 shrink-0">
+                                    Deleted
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => toggleDeleteRow(rec.index)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer shrink-0 ${
+                                  isDeleted
+                                    ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                                    : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                }`}
+                              >
+                                {isDeleted ? (
+                                  <>
+                                    <RotateCcw className="h-3 w-3" />
+                                    <span>Restore</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Trash2 className="h-3 w-3" />
+                                    <span>Delete</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <div className="p-2.5 overflow-x-auto">
+                              <MarcSyntaxBlock text={rec.mrk} />
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : previewMrk ? (
                       <MarcSyntaxBlock text={previewMrk} />
                     ) : (
                       <p className="text-xs text-zinc-500">
@@ -921,7 +1109,7 @@ export default function DelimitedToMarcConverter({
               <button
                 type="button"
                 onClick={handleExport}
-                disabled={isExporting || mappedCount === 0}
+                disabled={isExporting || mappedCount === 0 || (recordCount > 0 && deletedIndices.size >= recordCount)}
                 className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
               >
                 {isExporting ? (
@@ -932,10 +1120,41 @@ export default function DelimitedToMarcConverter({
                 ) : (
                   <>
                     <Download className="h-3.5 w-3.5" />
-                    <span>Export {outputFormat.toUpperCase()} ({recordCount.toLocaleString()} rec)</span>
+                    <span>
+                      Export {outputFormat.toUpperCase()} ({Math.max(0, recordCount - deletedIndices.size).toLocaleString()} rec)
+                    </span>
                   </>
                 )}
               </button>
+
+              {onOpenInMarcWorkbench && (
+                <HoverTip
+                  side="left"
+                  block
+                  heading="Advanced MARC21 Editing"
+                  text="Converts your mapped spreadsheet rows (with Koha 952/942, RDA, optional ISBN enrichment & deletions applied) into .mrk and opens them straight inside MARC21 Workbench for Breaker editing, batch presets, authority lookup, and QA."
+                >
+                  <button
+                    type="button"
+                    onClick={handleOpenInWorkbench}
+                    disabled={
+                      isOpeningWorkbench ||
+                      mappedCount === 0 ||
+                      (recordCount > 0 && deletedIndices.size >= recordCount)
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] disabled:opacity-45 text-[#0F4C81] dark:text-blue-300 font-medium text-xs cursor-pointer"
+                  >
+                    {isOpeningWorkbench ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {isOpeningWorkbench ? 'Opening Workbench…' : 'Open in MARC21 Workbench'}
+                    </span>
+                  </button>
+                </HoverTip>
+              )}
 
               {error && (
                 <div role="alert" className="p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 flex items-start gap-1.5">

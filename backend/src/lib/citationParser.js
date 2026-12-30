@@ -9,6 +9,7 @@ import {
   toIso,
 } from './dublinCoreUtils.js';
 import { applyMarcOperations } from './marcOperations.js';
+import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 export const CITATION_DC_ELEMENTS = [
@@ -386,6 +387,7 @@ export function citationsToDublinCore(
     collectionHandle = '',
     maxAuthors = 0,
     deduplicate = false,
+    deletedIndices = null,
     previewLimit = 0,
     previewOffset = 0,
     searchQuery = '',
@@ -429,7 +431,21 @@ export function citationsToDublinCore(
     };
   }
 
-  const rows = activeMapped.map((mapped) => [
+  const deletedSet = parseDeletedIndices(deletedIndices);
+  const exportMapped =
+    deletedSet.size > 0
+      ? activeMapped.filter((_, idx) => !deletedSet.has(idx))
+      : activeMapped;
+
+  if (exportMapped.length === 0) {
+    const err = new Error(
+      'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const rows = exportMapped.map((mapped) => [
     '+',
     collectionHandle,
     ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
@@ -442,38 +458,138 @@ export function citationsToDublinCore(
     csv,
     header: HEADER,
     rows,
-    recordCount: activeMapped.length,
+    recordCount: exportMapped.length,
     originalRecordCount: entries.length,
     duplicateCount: duplicates.length,
     duplicates: duplicates.slice(0, 100),
   };
 }
 
+/**
+ * Merges enriched Dublin Core patches (abstracts, subjects, DOIs, ISSNs, publishers,
+ * Open Access PDF URLs, OA rights & CC license URIs) onto native parsed BibTeX/RIS entries
+ * so MARC21 preview and MARC exports reflect 100% of scholarly enrichment!
+ */
+export function applyDcPatchesToCitations(entries, enrichedHeader = [], patches = {}) {
+  if (!Array.isArray(enrichedHeader) || enrichedHeader.length === 0) return entries;
+  if (!patches || typeof patches !== 'object' || Object.keys(patches).length === 0) return entries;
+
+  const colIdx = (name) => enrichedHeader.indexOf(name);
+  const idxAbstract = colIdx('dc.description.abstract');
+  const idxSubject = colIdx('dc.subject');
+  const idxDoi = colIdx('dc.identifier.doi');
+  const idxIssn = colIdx('dc.identifier.issn');
+  const idxPublisher = colIdx('dc.publisher');
+  const idxRights = colIdx('dc.rights');
+  const idxRightsUri = colIdx('dc.rights.uri');
+  const idxOaPdf = colIdx('oa_pdf_url');
+
+  return entries.map((entry, idx) => {
+    const patch = patches[String(idx)];
+    if (!Array.isArray(patch)) return entry;
+    const pick = (i) => (i >= 0 ? String(patch[i] ?? '').trim() : '');
+
+    const next = { ...entry, keywords: [...(entry.keywords || [])] };
+    const patchedAbstract = pick(idxAbstract);
+    if (!next.abstract && patchedAbstract) next.abstract = patchedAbstract;
+
+    const patchedSubjects = pick(idxSubject);
+    if (next.keywords.length === 0 && patchedSubjects) {
+      next.keywords = patchedSubjects
+        .split('||')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+
+    const patchedDoi = pick(idxDoi);
+    if (!next.doi && patchedDoi) next.doi = normalizeDoi(patchedDoi);
+
+    const patchedIssn = pick(idxIssn);
+    if (!next.issn && patchedIssn) next.issn = patchedIssn;
+
+    const patchedPublisher = pick(idxPublisher);
+    if (!next.publisher && patchedPublisher) next.publisher = patchedPublisher;
+
+    const patchedRights = pick(idxRights);
+    if (patchedRights) next.rights = patchedRights;
+
+    const patchedRightsUri = pick(idxRightsUri);
+    if (patchedRightsUri) next.rightsUri = patchedRightsUri;
+
+    const patchedOaPdf = pick(idxOaPdf);
+    if (patchedOaPdf) next.oaPdfUrl = patchedOaPdf;
+
+    return next;
+  });
+}
+
 export function citationsToMarcRecords(
   buffer,
-  { filename = '', deduplicate = false, previewLimit = 0, previewOffset = 0, searchQuery = '' } = {},
+  {
+    filename = '',
+    deduplicate = false,
+    enrichedHeader = [],
+    patches = {},
+    deletedIndices = null,
+    previewLimit = 0,
+    previewOffset = 0,
+    searchQuery = '',
+  } = {},
 ) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
   const mappedForDedup = entries.map((e) => citationToDcMap(e));
   const { uniqueIndices } = detectDublinCoreDuplicates(mappedForDedup);
-  const activeAll = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
+  const baseActive = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
+  const activeAll = applyDcPatchesToCitations(baseActive, enrichedHeader, patches);
 
-  let active = activeAll;
+  let activeSlice;
+  let rowIndices;
   if (previewLimit > 0) {
     const q = String(searchQuery || '').trim().toLowerCase();
+    const indexed = activeAll.map((entry, idx) => ({ entry, idx }));
     const filtered = q
-      ? activeAll.filter((e) =>
-          [e.title, ...(e.authors || []), e.journal, e.year, e.doi, e.isbn, e.issn, ...(e.keywords || [])]
+      ? indexed.filter(({ entry: e }) =>
+          [
+            e.title,
+            ...(e.authors || []),
+            e.journal,
+            e.year,
+            e.doi,
+            e.isbn,
+            e.issn,
+            e.abstract,
+            ...(e.keywords || []),
+          ]
             .join(' ')
             .toLowerCase()
             .includes(q),
         )
-      : activeAll;
+      : indexed;
     const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
-    active = filtered.slice(safeOffset, safeOffset + previewLimit);
+    const sliced = filtered.slice(safeOffset, safeOffset + previewLimit);
+    activeSlice = sliced.map((s) => s.entry);
+    rowIndices = sliced.map((s) => s.idx);
+  } else {
+    const deletedSet = parseDeletedIndices(deletedIndices);
+    const kept = [];
+    const keptIdx = [];
+    for (let i = 0; i < activeAll.length; i += 1) {
+      if (deletedSet.has(i)) continue;
+      kept.push(activeAll[i]);
+      keptIdx.push(i);
+    }
+    if (kept.length === 0) {
+      const err = new Error(
+        'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+      );
+      err.status = 400;
+      throw err;
+    }
+    activeSlice = kept;
+    rowIndices = keptIdx;
   }
 
-  const rawRecords = active.map((entry) => {
+  const rawRecords = activeSlice.map((entry) => {
     const fields = [];
     if (entry.id) fields.push({ tag: '001', value: entry.id });
     if (entry.isbn) fields.push({ tag: '020', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.isbn }] });
@@ -530,8 +646,14 @@ export function citationsToMarcRecords(
           : `${cleanPages} pages.`;
       fields.push({ tag: '300', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: pageLabel }] });
     }
+    if (entry.rights) {
+      fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: entry.rights }] });
+    }
     if (entry.abstract) {
       fields.push({ tag: '520', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.abstract }] });
+    }
+    if (entry.rightsUri) {
+      fields.push({ tag: '540', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.rightsUri }] });
     }
     for (const kw of entry.keywords) {
       fields.push({ tag: '650', ind1: ' ', ind2: '0', subfields: [{ code: 'a', value: kw }] });
@@ -549,10 +671,18 @@ export function citationsToMarcRecords(
       if (g) sfs.push({ code: 'g', value: g });
       fields.push({ tag: '773', ind1: '0', ind2: ' ', subfields: sfs });
     }
+    const seenUrls = new Set();
+    const pushUrl = (url, note = '') => {
+      const clean = String(url || '').trim();
+      if (!clean || seenUrls.has(clean)) return;
+      seenUrls.add(clean);
+      const sfs = [{ code: 'u', value: clean }];
+      if (note) sfs.push({ code: 'z', value: note });
+      fields.push({ tag: '856', ind1: '4', ind2: '0', subfields: sfs });
+    };
+    if (entry.oaPdfUrl) pushUrl(entry.oaPdfUrl, 'Open Access PDF');
     const targetUrl = entry.url || (entry.doi ? `https://doi.org/${entry.doi}` : '');
-    if (targetUrl) {
-      fields.push({ tag: '856', ind1: '4', ind2: '0', subfields: [{ code: 'u', value: targetUrl }] });
-    }
+    if (targetUrl) pushUrl(targetUrl);
 
     fields.sort((a, b) => {
       const na = parseInt(a.tag, 10);
@@ -569,5 +699,5 @@ export function citationsToMarcRecords(
     { type: 'generateRda' },
   ]);
 
-  return { detectedFormat, records };
+  return { detectedFormat, records, rowIndices };
 }

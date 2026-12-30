@@ -2,6 +2,7 @@ import { loadTabularRecords } from './tabularLoader.js';
 import { isControlTag } from './fieldFormat.js';
 import { applyMarcOperations } from './marcOperations.js';
 import { expectedNonFilingIndicator } from './validate.js';
+import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 const AUTO_MAP_RULES = [
@@ -155,6 +156,7 @@ export async function buildMarcFromDelimitedMapping(
     generateRda = true,
     fix245Indicators = true,
     kohaItemType942c = '',
+    deletedIndices = null,
     previewLimit = 0,
     previewOffset = 0,
     searchQuery = '',
@@ -227,15 +229,33 @@ export async function buildMarcFromDelimitedMapping(
   }
 
   const q = String(searchQuery || '').trim().toLowerCase();
-  const filteredRows =
-    previewLimit > 0 && q
-      ? rows.filter((row) =>
+  const indexedRows = rows.map((row, idx) => ({ row, idx }));
+  let filteredIndexed;
+  if (previewLimit > 0) {
+    filteredIndexed = q
+      ? indexedRows.filter(({ row }) =>
           Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q)),
         )
-      : rows;
-  const safeOffset = previewLimit > 0 ? Math.max(0, Math.min(filteredRows.length, previewOffset || 0)) : 0;
-  const slice = previewLimit > 0 ? filteredRows.slice(safeOffset, safeOffset + previewLimit) : filteredRows;
-  const builtRecords = slice.map((row) => {
+      : indexedRows;
+  } else {
+    const deletedSet = parseDeletedIndices(deletedIndices);
+    filteredIndexed =
+      deletedSet.size > 0
+        ? indexedRows.filter(({ idx }) => !deletedSet.has(idx))
+        : indexedRows;
+    if (filteredIndexed.length === 0) {
+      const err = new Error(
+        'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+      );
+      err.status = 400;
+      throw err;
+    }
+  }
+  const safeOffset = previewLimit > 0 ? Math.max(0, Math.min(filteredIndexed.length, previewOffset || 0)) : 0;
+  const sliceIndexed =
+    previewLimit > 0 ? filteredIndexed.slice(safeOffset, safeOffset + previewLimit) : filteredIndexed;
+  const rowIndices = sliceIndexed.map((s) => s.idx);
+  const builtRecords = sliceIndexed.map(({ row }) => {
     const fields = [];
 
     // 1. Control fields (001-009)
@@ -389,8 +409,9 @@ export async function buildMarcFromDelimitedMapping(
   const finalRecords = postOps.length > 0 ? applyMarcOperations(builtRecords, postOps, {}).records : builtRecords;
   return {
     records: finalRecords,
+    rowIndices,
     totalRecords: rows.length,
-    filteredRecords: filteredRows.length,
+    filteredRecords: filteredIndexed.length,
     offset: safeOffset,
     limit: previewLimit || rows.length,
   };

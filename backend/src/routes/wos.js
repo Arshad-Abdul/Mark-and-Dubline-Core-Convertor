@@ -138,6 +138,7 @@ router.post('/', upload.single('file'), async (req, res) => {
       collectionHandle,
       wosIdField,
       deduplicate,
+      deletedIndices: req.body.deletedIndices,
     });
     assertRecordLimit(originalRecordCount);
     const baseName = originalname.replace(/\.[^.]+$/, '') || 'wos';

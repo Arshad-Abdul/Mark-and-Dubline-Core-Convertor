@@ -1,6 +1,7 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import { buildMarcFromDelimitedMapping, inspectDelimitedForMarc } from '../lib/delimitedToMarc.js';
+import { summarizeMarcRecordsForPreview } from '../lib/dublinCoreToMarc.js';
 import { parseMarcMnemonic, writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { enrichMarcRecords } from '../lib/marcAudit.js';
 import { writeOutput } from '../lib/convert.js';
@@ -78,6 +79,7 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
       limit: built.limit,
       previewCount: built.records.length,
       previewMrk: writeMarcMnemonic(built.records).trimEnd(),
+      previewRecords: summarizeMarcRecordsForPreview(built.records, built.rowIndices),
       warnings: validateRecords(built.records),
     });
   } catch (err) {
@@ -145,6 +147,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       limit: built.limit,
       previewCount: records.length,
       previewMrk: writeMarcMnemonic(records).trimEnd(),
+      previewRecords: summarizeMarcRecordsForPreview(records, built.rowIndices),
       warnings: validateRecords(records),
     });
   } catch (err) {
@@ -172,6 +175,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      deletedIndices: req.body.deletedIndices,
     });
     const enrichLimit = parseInt(req.body.enrichLimit || '50', 10) || 50;
     const records = await applyOptionalIsbnEnrichment(built.records, {

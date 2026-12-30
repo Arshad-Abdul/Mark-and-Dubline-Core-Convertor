@@ -1,6 +1,10 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import { citationsToDublinCore, citationsToMarcRecords } from '../lib/citationParser.js';
+import {
+  parseEnrichedOverlay,
+  summarizeMarcRecordsForPreview,
+} from '../lib/dublinCoreToMarc.js';
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
 import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { writeOutput } from '../lib/convert.js';
@@ -58,6 +62,11 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
     const query = String(req.body.query || '').trim();
 
+    const { enrichedHeader, patches } = parseEnrichedOverlay(
+      req.body.enrichedHeader,
+      req.body.patches,
+    );
+
     const dc = citationsToDublinCore(buffer, {
       filename: originalname,
       collectionHandle,
@@ -70,6 +79,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
       deduplicate,
+      enrichedHeader,
+      patches,
       previewLimit: Math.min(limit, 50),
       previewOffset: offset,
       searchQuery: query,
@@ -90,6 +101,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       rows: dc.rows,
       previewCount: dc.rows.length,
       previewMrk: writeMarcMnemonic(marc.records).trimEnd(),
+      marcRecords: summarizeMarcRecordsForPreview(marc.records, marc.rowIndices),
       marcPreviewCount: marc.records.length,
     });
   } catch (err) {
@@ -112,6 +124,10 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
+    const { enrichedHeader, patches } = parseEnrichedOverlay(
+      req.body.enrichedHeader,
+      req.body.patches,
+    );
     const baseName = originalname.replace(/\.[^.]+$/, '') || 'citations';
 
     if (target === 'dspace-csv') {
@@ -121,6 +137,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
         collectionHandle,
         maxAuthors,
         deduplicate,
+        deletedIndices: req.body.deletedIndices,
       });
       setDownloadHeaders(res, `${baseName}_dublin_core.csv`, getCsvContentType(csvEncoding));
       res.setHeader('X-Record-Count', String(dc.recordCount));
@@ -130,9 +147,13 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
       deduplicate,
+      enrichedHeader,
+      patches,
+      deletedIndices: req.body.deletedIndices,
     });
     const output = await writeOutput(marc.records, target, {});
-    setDownloadHeaders(res, `${baseName}.${EXTENSIONS[target]}`, MIME_TYPES[target]);
+    const enrichedSuffix = Object.keys(patches).length > 0 ? '_enriched' : '';
+    setDownloadHeaders(res, `${baseName}${enrichedSuffix}.${EXTENSIONS[target]}`, MIME_TYPES[target]);
     res.setHeader('X-Record-Count', String(marc.records.length));
     return res.send(output);
   } catch (err) {

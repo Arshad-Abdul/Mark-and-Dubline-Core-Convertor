@@ -15,9 +15,16 @@ import {
 import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
 import { wosToDublinCoreCsv } from '../lib/wosDublinCore.js';
 import { citationsToDublinCore } from '../lib/citationParser.js';
+import {
+  applyEnrichedPatchesToGrid,
+  dublinCoreGridToMarcRecords,
+  parseEnrichedOverlay,
+} from '../lib/dublinCoreToMarc.js';
+import { writeOutput } from '../lib/convert.js';
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
 import { getSessionBuffer } from '../lib/uploadCache.js';
 import { createUpload, setDownloadHeaders } from '../lib/httpUtils.js';
+import { EXTENSIONS, MIME_TYPES } from './convert.js';
 
 const router = express.Router();
 const upload = createUpload({ maxFiles: 1 });
@@ -275,66 +282,74 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
 /**
  * POST /api/open-apis/export-enriched-dc
  * Applies accumulated chunked enrichment patches (from #1-#25, #26-#50, ..., up to all 3,000+ rows)
- * onto the full base dataset and streams the complete DSpace CSV instantly with ZERO extra API calls!
+ * plus optional deletedIndices onto the full base dataset and streams the complete DSpace CSV instantly.
  */
 router.post('/export-enriched-dc', upload.single('file'), async (req, res) => {
   try {
     const { sourceModule, originalname, baseGrid } = await loadBaseDublinCoreGrid(req);
-    let enrichedHeader = [...baseGrid.header];
-    if (req.body.enrichedHeader) {
-      try {
-        const parsedHeader = JSON.parse(req.body.enrichedHeader);
-        if (Array.isArray(parsedHeader) && parsedHeader.length >= baseGrid.header.length) {
-          enrichedHeader = parsedHeader.map((h) => String(h));
-        }
-      } catch {
-        // fallback to base header
-      }
-    }
-
-    let patches = {};
-    if (req.body.patches) {
-      try {
-        const parsed = JSON.parse(req.body.patches);
-        if (parsed && typeof parsed === 'object') patches = parsed;
-      } catch {
-        patches = {};
-      }
-    }
-
-    const colIndexMap = baseGrid.header.map((h) => enrichedHeader.indexOf(h));
-    const collectionColIdx = enrichedHeader.indexOf('collection');
-    const currentCollectionHandle = String(req.body.collectionHandle || '').trim();
-    const finalRows = baseGrid.rows.map((baseRow, rowIdx) => {
-      const patchRow = patches[String(rowIdx)];
-      if (Array.isArray(patchRow)) {
-        const out = patchRow.map((v) => String(v ?? ''));
-        while (out.length < enrichedHeader.length) out.push('');
-        const sized = out.slice(0, enrichedHeader.length);
-        // Always reflect the user's latest Collection Handle even if edited after enriching
-        if (collectionColIdx >= 0) {
-          sized[collectionColIdx] = currentCollectionHandle;
-        }
-        return sized;
-      }
-      const out = new Array(enrichedHeader.length).fill('');
-      for (let i = 0; i < baseRow.length; i += 1) {
-        const targetIdx = colIndexMap[i];
-        if (targetIdx >= 0) out[targetIdx] = baseRow[i];
-      }
-      return out;
+    const { enrichedHeader, patches } = parseEnrichedOverlay(
+      req.body.enrichedHeader,
+      req.body.patches,
+    );
+    const merged = applyEnrichedPatchesToGrid(baseGrid.header, baseGrid.rows, {
+      enrichedHeader,
+      patches,
+      collectionHandle: req.body.collectionHandle,
+      deletedIndices: req.body.deletedIndices,
     });
 
-    const csv = stringifyCsv([enrichedHeader, ...finalRows], { record_delimiter: '\r\n' });
+    const csv = stringifyCsv([merged.header, ...merged.rows], { record_delimiter: '\r\n' });
     const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
     const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
     setDownloadHeaders(res, `${baseName}_enriched_dublin_core.csv`, getCsvContentType(csvEncoding));
-    res.setHeader('X-Record-Count', String(finalRows.length));
+    res.setHeader('X-Record-Count', String(merged.rows.length));
     return res.send(encodeCsvBuffer(csv, csvEncoding));
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
     const payload = { error: err.message || 'Exporting enriched CSV failed.' };
+    if (err?.code) payload.code = err.code;
+    res.status(status).json(payload);
+  } finally {
+    if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
+  }
+});
+
+/**
+ * POST /api/open-apis/export-dc-as-marc
+ * Converts a Scopus, WoS, or BibTeX/RIS dataset (including any enriched patches & deletedIndices)
+ * into Koha/RDA-ready MARC21 (.mrk / .mrc / .xml) so users can open & edit it in MARC21 Workbench!
+ */
+router.post('/export-dc-as-marc', upload.single('file'), async (req, res) => {
+  try {
+    const outputFormat = ['mrk', 'mrc', 'marcxml'].includes(String(req.body.outputFormat || 'mrk').toLowerCase())
+      ? String(req.body.outputFormat || 'mrk').toLowerCase()
+      : 'mrk';
+    const { sourceModule, originalname, baseGrid } = await loadBaseDublinCoreGrid(req);
+    const { enrichedHeader, patches } = parseEnrichedOverlay(
+      req.body.enrichedHeader,
+      req.body.patches,
+    );
+    const merged = applyEnrichedPatchesToGrid(baseGrid.header, baseGrid.rows, {
+      enrichedHeader,
+      patches,
+      collectionHandle: req.body.collectionHandle,
+      deletedIndices: req.body.deletedIndices,
+    });
+    const records = dublinCoreGridToMarcRecords(merged.header, merged.rows);
+    const output = await writeOutput(records, outputFormat, {});
+    const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
+    setDownloadHeaders(
+      res,
+      `${baseName}_marc.${EXTENSIONS[outputFormat]}`,
+      MIME_TYPES[outputFormat],
+    );
+    res.setHeader('X-Record-Count', String(records.length));
+    return res.send(output);
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    const payload = { error: err.message || 'Converting Dublin Core dataset to MARC21 failed.' };
     if (err?.code) payload.code = err.code;
     res.status(status).json(payload);
   } finally {

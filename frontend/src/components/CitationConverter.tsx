@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   BookMarked,
   Check,
   CheckCircle2,
@@ -10,8 +11,11 @@ import {
   FolderOpen,
   Globe,
   Loader2,
+  RotateCcw,
   Search,
+  Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import {
   apiUrl,
@@ -47,6 +51,14 @@ import {
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
+import RowSelectionBar from './RowSelectionBar';
+
+interface CitationMarcPreviewRecord {
+  index: number;
+  title: string;
+  identifier: string;
+  mrk: string;
+}
 
 interface CitationPreview {
   sessionId?: string;
@@ -63,6 +75,7 @@ interface CitationPreview {
   rows: string[][];
   previewCount: number;
   previewMrk: string;
+  marcRecords?: CitationMarcPreviewRecord[];
   marcPreviewCount?: number;
 }
 
@@ -83,6 +96,7 @@ interface LiveFetchMeta {
 interface CitationConverterProps {
   onRecordHistory: (entry: HistoryEntry) => void;
   limits?: ServerLimits;
+  onOpenInMarcWorkbench?: (file: File, sourceLabel: string) => void;
 }
 
 type CitationView = 'dc' | 'marc' | 'duplicates';
@@ -101,6 +115,7 @@ function loadSavedHandle(): string {
 export default function CitationConverter({
   onRecordHistory,
   limits = DEFAULT_SERVER_LIMITS,
+  onOpenInMarcWorkbench,
 }: CitationConverterProps) {
   const [file, setFile] = useState<File | null>(null);
   const [target, setTarget] = useState<ExportTarget>('dspace-csv');
@@ -120,10 +135,17 @@ export default function CitationConverter({
     header: string[];
     patches: Record<number, string[]>;
   } | null>(null);
+  const [deletedIndices, setDeletedIndices] = useState<Set<number>>(new Set());
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const enrichedOverlayRef = useRef<{
+    header: string[];
+    patches: Record<number, string[]>;
+  } | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [liveImportMode, setLiveImportMode] = useState<'ids' | 'orcid' | 'author' | 'institution'>('ids');
@@ -167,6 +189,7 @@ export default function CitationConverter({
       targetOffset = 0,
       targetLimit = 50,
       targetQuery = '',
+      overlayOverride?: { header: string[]; patches: Record<number, string[]> } | null,
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -184,6 +207,9 @@ export default function CitationConverter({
       setIsLoading(true);
       setError(null);
 
+      const activeOverlay =
+        overlayOverride !== undefined ? overlayOverride : enrichedOverlayRef.current;
+
       const send = (sid: string | null) => {
         const form = new FormData();
         if (sid) form.append('sessionId', sid);
@@ -194,6 +220,14 @@ export default function CitationConverter({
         form.append('offset', String(targetOffset));
         form.append('limit', String(targetLimit));
         if (targetQuery.trim()) form.append('query', targetQuery.trim());
+        if (
+          activeOverlay &&
+          activeOverlay.header.length > 0 &&
+          Object.keys(activeOverlay.patches).length > 0
+        ) {
+          form.append('enrichedHeader', JSON.stringify(activeOverlay.header));
+          form.append('patches', JSON.stringify(activeOverlay.patches));
+        }
         return fetch(apiUrl('/api/citations/preview'), {
           method: 'POST',
           body: form,
@@ -234,6 +268,19 @@ export default function CitationConverter({
 
   const handleSelectFile = useCallback(
     (next: File | null, preserveLiveMeta = false) => {
+      if (!next && file) {
+        const hasPendingWork =
+          deletedIndices.size > 0 ||
+          Boolean(enrichedOverlayRef.current && Object.keys(enrichedOverlayRef.current.patches).length > 0);
+        if (
+          hasPendingWork &&
+          !window.confirm(
+            'Clear loaded citations along with your deleted rows and Open APIs enrichment?',
+          )
+        ) {
+          return;
+        }
+      }
       if (next) {
         const limitErr = validateFilesAgainstLimits([next], limits);
         if (limitErr) {
@@ -249,15 +296,106 @@ export default function CitationConverter({
       setDeduplicate(false);
       setPageOffset(0);
       setSearchQuery('');
+      enrichedOverlayRef.current = null;
       setEnrichedOverlay(null);
+      setDeletedIndices(new Set());
+      setSelectedIndices(new Set());
       if (!preserveLiveMeta) setLiveFetchMeta(null);
       setSuccess(null);
       setError(null);
-      setActiveView('dc');
-      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '');
+      setActiveView(target === 'dspace-csv' ? 'dc' : 'marc');
+      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '', null);
     },
-    [collectionHandle, fetchPreview, limits, maxAuthors, pageLimit],
+    [collectionHandle, deletedIndices.size, fetchPreview, file, limits, maxAuthors, pageLimit, target],
   );
+
+  const handleTargetChange = (nextTarget: ExportTarget) => {
+    setTarget(nextTarget);
+    if (nextTarget === 'dspace-csv' && activeView === 'marc') {
+      setActiveView('dc');
+    } else if (nextTarget !== 'dspace-csv' && activeView === 'dc') {
+      setActiveView('marc');
+    }
+  };
+
+  const toggleSelectRow = (idx: number) => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const toggleDeleteRow = (idx: number) => {
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+    setSelectedIndices((prev) => {
+      if (!prev.has(idx)) return prev;
+      const next = new Set(prev);
+      next.delete(idx);
+      return next;
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedIndices.size === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of selectedIndices) next.add(idx);
+      return next;
+    });
+    setSelectedIndices(new Set());
+  };
+
+  const handleOpenInWorkbench = async () => {
+    if (!file || !onOpenInMarcWorkbench) return;
+    setIsOpeningWorkbench(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const deletedArr = Array.from(deletedIndices);
+      const sendConvert = (sid: string | null) => {
+        const form = new FormData();
+        if (sid) form.append('sessionId', sid);
+        else form.append('file', file);
+        form.append('target', 'mrk');
+        form.append('maxAuthors', String(maxAuthors));
+        form.append('collectionHandle', collectionHandle.trim());
+        form.append('deduplicate', String(deduplicate));
+        if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (
+          enrichedOverlay &&
+          enrichedOverlay.header.length > 0 &&
+          Object.keys(enrichedOverlay.patches).length > 0
+        ) {
+          form.append('enrichedHeader', JSON.stringify(enrichedOverlay.header));
+          form.append('patches', JSON.stringify(enrichedOverlay.patches));
+        }
+        return fetch(apiUrl('/api/citations/convert'), { method: 'POST', body: form });
+      };
+      let res = await sendConvert(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        res = await sendConvert(null);
+      }
+      if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not prepare MARC21 records'));
+      const blob = await res.blob();
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'citations';
+      const hasEnriched = Boolean(enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0);
+      const mrkFilename = `${baseName}${hasEnriched ? '_enriched' : ''}_marc.mrk`;
+      const mrkFile = new File([blob], mrkFilename, { type: 'text/plain;charset=utf-8' });
+      onOpenInMarcWorkbench(mrkFile, 'BibTeX / RIS');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open in MARC21 Workbench.');
+    } finally {
+      setIsOpeningWorkbench(false);
+    }
+  };
 
   const handlePageChange = useCallback(
     (nextOffset: number, nextLimit?: number) => {
@@ -316,11 +454,14 @@ export default function CitationConverter({
     setSuccess(null);
 
     try {
-      if (
-        target === 'dspace-csv' &&
+      const deletedArr = Array.from(deletedIndices);
+      const hasEnriched = Boolean(
         enrichedOverlay &&
-        Object.keys(enrichedOverlay.patches).length > 0
-      ) {
+          enrichedOverlay.header.length > 0 &&
+          Object.keys(enrichedOverlay.patches).length > 0,
+      );
+
+      if (target === 'dspace-csv' && hasEnriched && enrichedOverlay) {
         const res = await exportEnrichedDublinCoreApi({
           module: 'citations',
           file,
@@ -331,6 +472,7 @@ export default function CitationConverter({
           csvEncoding,
           enrichedHeader: enrichedOverlay.header,
           patches: enrichedOverlay.patches,
+          deletedIndices: deletedArr,
         });
         downloadBlob(res.blob, res.filename);
         setSuccess(`Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`);
@@ -356,6 +498,11 @@ export default function CitationConverter({
         form.append('collectionHandle', collectionHandle.trim());
         form.append('csvEncoding', csvEncoding);
         form.append('deduplicate', String(deduplicate));
+        if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (hasEnriched && enrichedOverlay) {
+          form.append('enrichedHeader', JSON.stringify(enrichedOverlay.header));
+          form.append('patches', JSON.stringify(enrichedOverlay.patches));
+        }
         return fetch(apiUrl('/api/citations/convert'), { method: 'POST', body: form });
       };
       let res = await sendExport(sessionIdRef.current);
@@ -372,16 +519,18 @@ export default function CitationConverter({
       const blob = await res.blob();
       downloadBlob(blob, filename);
 
-      setSuccess(`Saved ${recordCount.toLocaleString()} records → ${filename}`);
+      setSuccess(
+        `Saved ${hasEnriched ? 'enriched ' : ''}${recordCount.toLocaleString()} records → ${filename}`,
+      );
       onRecordHistory({
         id: generateId(),
         tool: 'citations',
-        filename: file.name,
+        filename: hasEnriched ? `${file.name} (enriched)` : file.name,
         outputFilename: filename,
         outputLabel:
           target === 'dspace-csv'
             ? `DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`
-            : `MARC ${target}`,
+            : `${hasEnriched ? 'Enriched ' : ''}MARC ${target}`,
         recordCount,
         warningsCount: 0,
         timestamp: Date.now(),
@@ -885,6 +1034,36 @@ export default function CitationConverter({
                     : 'Sources: ORCID · OpenAlex · CrossRef · DataCite · Europe PMC · arXiv · Unpaywall → export to DSpace CSV or MARC21'}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {(liveImportInput ||
+                    liveAuthorInst ||
+                    liveYearFrom ||
+                    liveYearTo ||
+                    authorCandidates.length > 0) &&
+                    !isImportingLive &&
+                    !isSearchingAuthors && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLiveImportInput('');
+                          setLiveAuthorInst('');
+                          setLiveYearFrom('');
+                          setLiveYearTo('');
+                          setAuthorCandidates([]);
+                          setAuthorSearchMeta({
+                            searched: false,
+                            provider: '',
+                            institutionMatched: '',
+                            institutionFilterApplied: false,
+                          });
+                          setError(null);
+                          setSuccess(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 hover:text-rose-600 text-[11px] cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                        <span>Clear</span>
+                      </button>
+                    )}
                   {(isImportingLive || isSearchingAuthors) && (
                     <button
                       type="button"
@@ -1103,13 +1282,19 @@ export default function CitationConverter({
                 >
                   Replace…
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectFile(null)}
-                  className="px-2 py-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                <HoverTip
+                  side="bottom"
+                  text="Clear loaded citations, deleted rows, and enrichment to start fresh."
                 >
-                  Close
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFile(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-[#20242B] text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Clear</span>
+                  </button>
+                </HoverTip>
               </div>
             </div>
 
@@ -1161,6 +1346,13 @@ export default function CitationConverter({
               {activeView === 'dc' && preview && (() => {
                 const activeHeader = enrichedOverlay?.header || preview.header;
                 const baseColMap = activeHeader.map((col) => preview.header.indexOf(col));
+                const pageTrueIndices = preview.rows.map(
+                  (_, rIdx) => preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx,
+                );
+                const activePageIndices = pageTrueIndices.filter((idx) => !deletedIndices.has(idx));
+                const allPageSelected =
+                  activePageIndices.length > 0 &&
+                  activePageIndices.every((idx) => selectedIndices.has(idx));
                 return (
                   <div className="h-full flex flex-col">
                     <PaginationToolbar
@@ -1174,11 +1366,38 @@ export default function CitationConverter({
                       onPageChange={handlePageChange}
                       onSearch={handleSearchChange}
                     />
+                    <RowSelectionBar
+                      selectedCount={selectedIndices.size}
+                      deletedCount={deletedIndices.size}
+                      totalCount={preview.recordCount}
+                      onDeleteSelected={handleDeleteSelected}
+                      onClearSelection={() => setSelectedIndices(new Set())}
+                      onRestoreAll={() => setDeletedIndices(new Set())}
+                    />
                     <div className="flex-1 overflow-auto">
                       <table className="w-full border-collapse text-left text-xs">
                         <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
                           <tr>
-                            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-12 text-center">
+                            <th className="py-1.5 px-2 border-r border-[#DCDCDC] dark:border-[#2B3038] w-8 text-center">
+                              <input
+                                type="checkbox"
+                                checked={allPageSelected}
+                                onChange={(e) => {
+                                  setSelectedIndices((prev) => {
+                                    const next = new Set(prev);
+                                    if (e.target.checked) {
+                                      for (const idx of activePageIndices) next.add(idx);
+                                    } else {
+                                      for (const idx of pageTrueIndices) next.delete(idx);
+                                    }
+                                    return next;
+                                  });
+                                }}
+                                aria-label="Select all records on this page"
+                                className="accent-[#0F4C81] cursor-pointer"
+                              />
+                            </th>
+                            <th className="py-1.5 px-2 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-16 text-center">
                               #
                             </th>
                             {activeHeader.map((col, idx) => (
@@ -1196,19 +1415,54 @@ export default function CitationConverter({
                             const trueRowIdx =
                               preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx;
                             const patchedRow = enrichedOverlay?.patches[trueRowIdx];
+                            const isDeleted = deletedIndices.has(trueRowIdx);
+                            const isSelected = selectedIndices.has(trueRowIdx);
                             return (
                               <tr
                                 key={trueRowIdx}
-                                className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]"
+                                className={
+                                  isDeleted
+                                    ? 'bg-rose-50/60 dark:bg-rose-950/25 opacity-65'
+                                    : isSelected
+                                      ? 'bg-[#EEF4FA] dark:bg-[#192434]'
+                                      : 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]'
+                                }
                               >
+                                <td className="py-1.5 px-2 border-r border-[#EFEFEF] dark:border-[#22272F] text-center">
+                                  <input
+                                    type="checkbox"
+                                    disabled={isDeleted}
+                                    checked={isSelected}
+                                    onChange={() => toggleSelectRow(trueRowIdx)}
+                                    aria-label={`Select record #${trueRowIdx + 1}`}
+                                    className="accent-[#0F4C81] cursor-pointer disabled:opacity-30"
+                                  />
+                                </td>
                                 <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums whitespace-nowrap">
-                                  {trueRowIdx + 1}
-                                  {patchedRow && (
-                                    <span
-                                      title="Enriched via Open APIs"
-                                      className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle"
-                                    />
-                                  )}
+                                  <div className="inline-flex items-center gap-1">
+                                    <span className={isDeleted ? 'line-through text-rose-600 dark:text-rose-400' : ''}>
+                                      {trueRowIdx + 1}
+                                    </span>
+                                    {patchedRow && !isDeleted && (
+                                      <span
+                                        title="Enriched via Open APIs"
+                                        className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500"
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleDeleteRow(trueRowIdx)}
+                                      title={isDeleted ? 'Restore this record' : 'Delete this record'}
+                                      aria-label={isDeleted ? `Restore record #${trueRowIdx + 1}` : `Delete record #${trueRowIdx + 1}`}
+                                      className={`p-0.5 rounded cursor-pointer ${
+                                        isDeleted
+                                          ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
+                                          : 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                      }`}
+                                    >
+                                      {isDeleted ? <RotateCcw className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
+                                    </button>
+                                  </div>
                                 </td>
                                 {activeHeader.map((col, cIdx) => {
                                   const rawVal = patchedRow
@@ -1222,7 +1476,11 @@ export default function CitationConverter({
                                     <td
                                       key={cIdx}
                                       title={val}
-                                      className="py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[230px] truncate text-zinc-800 dark:text-zinc-200"
+                                      className={`py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[230px] truncate ${
+                                        isDeleted
+                                          ? 'line-through text-zinc-500 dark:text-zinc-500'
+                                          : 'text-zinc-800 dark:text-zinc-200'
+                                      }`}
                                     >
                                       {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
                                     </td>
@@ -1270,8 +1528,95 @@ export default function CitationConverter({
                       </button>
                     }
                   />
-                  <div className="flex-1 overflow-auto p-4">
-                    <MarcSyntaxBlock text={preview.previewMrk} />
+                  <RowSelectionBar
+                    selectedCount={selectedIndices.size}
+                    deletedCount={deletedIndices.size}
+                    totalCount={preview.recordCount}
+                    onDeleteSelected={handleDeleteSelected}
+                    onClearSelection={() => setSelectedIndices(new Set())}
+                    onRestoreAll={() => setDeletedIndices(new Set())}
+                  />
+                  <div className="flex-1 overflow-auto p-3 flex flex-col gap-3">
+                    {preview.marcRecords && preview.marcRecords.length > 0 ? (
+                      preview.marcRecords.map((rec) => {
+                        const isDeleted = deletedIndices.has(rec.index);
+                        const isSelected = selectedIndices.has(rec.index);
+                        const isEnriched = Boolean(enrichedOverlay?.patches[rec.index]);
+                        return (
+                          <div
+                            key={rec.index}
+                            className={`rounded border ${
+                              isDeleted
+                                ? 'border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20 opacity-65'
+                                : isSelected
+                                  ? 'border-[#0F4C81] dark:border-blue-500 bg-[#F7FAFE] dark:bg-[#161F2C]'
+                                  : 'border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619]'
+                            }`}
+                          >
+                            <div className="px-2.5 py-1.5 border-b border-[#EAEAEA] dark:border-[#242932] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  disabled={isDeleted}
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectRow(rec.index)}
+                                  aria-label={`Select MARC record #${rec.index + 1}`}
+                                  className="accent-[#0F4C81] cursor-pointer disabled:opacity-30 shrink-0"
+                                />
+                                <span className="font-mono font-semibold text-zinc-500 shrink-0">
+                                  #{rec.index + 1}
+                                </span>
+                                <span
+                                  className={`font-medium truncate ${
+                                    isDeleted
+                                      ? 'line-through text-rose-700 dark:text-rose-400'
+                                      : 'text-zinc-800 dark:text-zinc-200'
+                                  }`}
+                                >
+                                  {rec.title}
+                                </span>
+                                {isEnriched && !isDeleted && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300 shrink-0">
+                                    Enriched
+                                  </span>
+                                )}
+                                {isDeleted && (
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[9.5px] text-rose-700 dark:text-rose-300 shrink-0">
+                                    Deleted
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => toggleDeleteRow(rec.index)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer shrink-0 ${
+                                  isDeleted
+                                    ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                                    : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                }`}
+                              >
+                                {isDeleted ? (
+                                  <>
+                                    <RotateCcw className="h-3 w-3" />
+                                    <span>Restore</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Trash2 className="h-3 w-3" />
+                                    <span>Delete</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <div className="p-2.5 overflow-x-auto">
+                              <MarcSyntaxBlock text={rec.mrk} />
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <MarcSyntaxBlock text={preview.previewMrk} />
+                    )}
                   </div>
                 </div>
               )}
@@ -1356,7 +1701,7 @@ export default function CitationConverter({
                     <HoverTip key={val} side="left" block heading={`${label} (${ext})`} text={tip}>
                       <button
                         type="button"
-                        onClick={() => setTarget(val)}
+                        onClick={() => handleTargetChange(val)}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded border text-left cursor-pointer ${
                           target === val
                             ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200 font-semibold'
@@ -1391,7 +1736,10 @@ export default function CitationConverter({
                         onChange={(e) => {
                           setDeduplicate(e.target.checked);
                           setPageOffset(0);
+                          enrichedOverlayRef.current = null;
                           setEnrichedOverlay(null);
+                          setDeletedIndices(new Set());
+                          setSelectedIndices(new Set());
                           if (file) {
                             fetchPreview(
                               file,
@@ -1402,6 +1750,7 @@ export default function CitationConverter({
                               0,
                               pageLimit,
                               searchQuery,
+                              null,
                             );
                           }
                         }}
@@ -1452,6 +1801,7 @@ export default function CitationConverter({
                             onClick={() => {
                               setMaxAuthors(n);
                               setPageOffset(0);
+                              enrichedOverlayRef.current = null;
                               setEnrichedOverlay(null);
                               if (file) {
                                 fetchPreview(
@@ -1463,6 +1813,7 @@ export default function CitationConverter({
                                   0,
                                   pageLimit,
                                   searchQuery,
+                                  null,
                                 );
                               }
                             }}
@@ -1486,41 +1837,61 @@ export default function CitationConverter({
                     recommendedId="utf8"
                     recommendedContext="DSpace"
                   />
-
-                  <ScholarlyEnrichPanel
-                    key={`${file.name}-${file.size}-${maxAuthors}-${deduplicate}`}
-                    module="citations"
-                    file={file}
-                    totalRows={preview?.recordCount ?? 0}
-                    getSessionId={() => sessionIdRef.current}
-                    collectionHandle={collectionHandle}
-                    maxAuthors={maxAuthors}
-                    deduplicate={deduplicate}
-                    csvEncoding={csvEncoding}
-                    onEnrichedPatches={(header, patches) => {
-                      setEnrichedOverlay({ header, patches });
-                    }}
-                    onDownloaded={(filename, recordCount) => {
-                      setSuccess(`Saved enriched ${recordCount.toLocaleString()} records → ${filename}`);
-                      onRecordHistory({
-                        id: generateId(),
-                        tool: 'citations',
-                        filename: `${file.name} (enriched)`,
-                        outputFilename: filename,
-                        outputLabel: 'Enriched DSpace CSV',
-                        recordCount,
-                        warningsCount: 0,
-                        timestamp: Date.now(),
-                      });
-                    }}
-                  />
                 </>
               )}
+
+              <ScholarlyEnrichPanel
+                key={`${file.name}-${file.size}-${maxAuthors}-${deduplicate}`}
+                module="citations"
+                file={file}
+                totalRows={preview?.recordCount ?? 0}
+                getSessionId={() => sessionIdRef.current}
+                collectionHandle={collectionHandle}
+                maxAuthors={maxAuthors}
+                deduplicate={deduplicate}
+                csvEncoding={csvEncoding}
+                deletedIndices={Array.from(deletedIndices)}
+                onEnrichedPatches={(header, patches) => {
+                  const nextOverlay =
+                    header.length > 0 && Object.keys(patches).length > 0
+                      ? { header, patches }
+                      : null;
+                  enrichedOverlayRef.current = nextOverlay;
+                  setEnrichedOverlay(nextOverlay);
+                  // Sync MARC21 Preview immediately so enriched 520/650/024/506/540/856 appear live
+                  if (file) {
+                    fetchPreview(
+                      file,
+                      maxAuthors,
+                      collectionHandle,
+                      deduplicate,
+                      true,
+                      pageOffset,
+                      pageLimit,
+                      searchQuery,
+                      nextOverlay,
+                    );
+                  }
+                }}
+                onDownloaded={(filename, recordCount) => {
+                  setSuccess(`Saved enriched ${recordCount.toLocaleString()} records → ${filename}`);
+                  onRecordHistory({
+                    id: generateId(),
+                    tool: 'citations',
+                    filename: `${file.name} (enriched)`,
+                    outputFilename: filename,
+                    outputLabel: 'Enriched DSpace CSV',
+                    recordCount,
+                    warningsCount: 0,
+                    timestamp: Date.now(),
+                  });
+                }}
+              />
 
               <button
                 type="button"
                 onClick={handleExport}
-                disabled={isExporting}
+                disabled={isExporting || (preview !== null && deletedIndices.size >= preview.recordCount)}
                 className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
               >
                 {isExporting ? (
@@ -1536,11 +1907,41 @@ export default function CitationConverter({
                         ? enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
                           ? 'Export Enriched DSpace CSV'
                           : 'Export DSpace CSV'
-                        : `Export MARC ${target.toUpperCase()}`}
+                        : enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
+                          ? `Export Enriched MARC ${target.toUpperCase()}`
+                          : `Export MARC ${target.toUpperCase()}`}
                     </span>
                   </>
                 )}
               </button>
+
+              {onOpenInMarcWorkbench && (
+                <HoverTip
+                  side="left"
+                  block
+                  heading="Advanced MARC21 Editing"
+                  text="Converts your active records (including Open APIs enrichment & deletions) into MARC21 (.mrk) and opens them directly inside MARC21 Workbench for Breaker editing, Koha 952 holdings, Task Presets, and QA validation."
+                >
+                  <button
+                    type="button"
+                    onClick={handleOpenInWorkbench}
+                    disabled={
+                      isOpeningWorkbench ||
+                      (preview !== null && deletedIndices.size >= preview.recordCount)
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] disabled:opacity-45 text-[#0F4C81] dark:text-blue-300 font-medium text-xs cursor-pointer"
+                  >
+                    {isOpeningWorkbench ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {isOpeningWorkbench ? 'Opening Workbench…' : 'Open in MARC21 Workbench'}
+                    </span>
+                  </button>
+                </HoverTip>
+              )}
 
               {error && (
                 <div role="alert" className="p-2.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 flex items-start gap-1.5">

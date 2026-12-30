@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
@@ -9,12 +10,22 @@ import {
   FileSpreadsheet,
   FolderOpen,
   Loader2,
+  RotateCcw,
+  Trash2,
+  X,
 } from 'lucide-react';
-import { apiUrl, deleteUploadSession, exportEnrichedDublinCoreApi, readErrorMessage } from '../api';
+import {
+  apiUrl,
+  deleteUploadSession,
+  exportDcAsMarcApi,
+  exportEnrichedDublinCoreApi,
+  readErrorMessage,
+} from '../api';
 import CsvEncodingPicker from './CsvEncodingPicker';
 import ScholarlyEnrichPanel from './ScholarlyEnrichPanel';
 import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
+import RowSelectionBar from './RowSelectionBar';
 import {
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
@@ -61,6 +72,7 @@ interface PreviewData {
 interface ScopusConverterProps {
   onRecordHistory: (entry: HistoryEntry) => void;
   limits?: ServerLimits;
+  onOpenInMarcWorkbench?: (file: File, sourceLabel: string) => void;
 }
 
 type ScopusView = 'preview' | 'duplicates' | 'crosswalk' | 'columns';
@@ -104,6 +116,7 @@ function loadSavedHandle(): string {
 export default function ScopusConverter({
   onRecordHistory,
   limits = DEFAULT_SERVER_LIMITS,
+  onOpenInMarcWorkbench,
 }: ScopusConverterProps) {
   const [file, setFile] = useState<File | null>(null);
   const [maxAuthors, setMaxAuthors] = useState<number>(20);
@@ -121,6 +134,9 @@ export default function ScopusConverter({
     header: string[];
     patches: Record<number, string[]>;
   } | null>(null);
+  const [deletedIndices, setDeletedIndices] = useState<Set<number>>(new Set());
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -220,6 +236,19 @@ export default function ScopusConverter({
 
   const handleSelectFile = useCallback(
     (next: File | null) => {
+      if (!next && file) {
+        const hasPendingWork =
+          deletedIndices.size > 0 ||
+          Boolean(enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0);
+        if (
+          hasPendingWork &&
+          !window.confirm(
+            'Clear loaded Scopus file along with your deleted rows and Open APIs enrichment?',
+          )
+        ) {
+          return;
+        }
+      }
       if (next) {
         const limitErr = validateFilesAgainstLimits([next], limits);
         if (limitErr) {
@@ -237,11 +266,13 @@ export default function ScopusConverter({
       setPageOffset(0);
       setSearchQuery('');
       setEnrichedOverlay(null);
+      setDeletedIndices(new Set());
+      setSelectedIndices(new Set());
       setState({ status: 'idle', message: '', recordCount: 0 });
       setActiveView('preview');
       fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '');
     },
-    [collectionHandle, fetchPreview, limits, maxAuthors, pageLimit],
+    [collectionHandle, deletedIndices.size, enrichedOverlay, fetchPreview, file, limits, maxAuthors, pageLimit],
   );
 
   const handleMaxAuthorsChange = (n: number) => {
@@ -255,7 +286,75 @@ export default function ScopusConverter({
     setDeduplicate(checked);
     setPageOffset(0);
     setEnrichedOverlay(null);
+    setDeletedIndices(new Set());
+    setSelectedIndices(new Set());
     if (file) fetchPreview(file, maxAuthors, collectionHandle, checked, true, 0, pageLimit, searchQuery);
+  };
+
+  const toggleSelectRow = (idx: number) => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const toggleDeleteRow = (idx: number) => {
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+    setSelectedIndices((prev) => {
+      if (!prev.has(idx)) return prev;
+      const next = new Set(prev);
+      next.delete(idx);
+      return next;
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedIndices.size === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of selectedIndices) next.add(idx);
+      return next;
+    });
+    setSelectedIndices(new Set());
+  };
+
+  const handleOpenInWorkbench = async () => {
+    if (!file || !onOpenInMarcWorkbench) return;
+    setIsOpeningWorkbench(true);
+    setState({ status: 'idle', message: '', recordCount: 0 });
+    try {
+      const res = await exportDcAsMarcApi({
+        module: 'scopus',
+        file,
+        sessionId: sessionIdRef.current,
+        collectionHandle,
+        maxAuthors,
+        deduplicate,
+        enrichedHeader: enrichedOverlay?.header,
+        patches: enrichedOverlay?.patches,
+        deletedIndices: Array.from(deletedIndices),
+        outputFormat: 'mrk',
+      });
+      const mrkFile = new File([res.blob], res.filename, {
+        type: 'text/plain;charset=utf-8',
+      });
+      onOpenInMarcWorkbench(mrkFile, 'Scopus → Dublin Core');
+    } catch (err) {
+      setState({
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Failed to open in MARC21 Workbench.',
+        recordCount: 0,
+      });
+    } finally {
+      setIsOpeningWorkbench(false);
+    }
   };
 
   const handlePageChange = useCallback(
@@ -313,6 +412,7 @@ export default function ScopusConverter({
     setState({ status: 'converting', message: '', recordCount: 0 });
 
     try {
+      const deletedArr = Array.from(deletedIndices);
       const hasEnriched =
         enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0;
 
@@ -327,6 +427,7 @@ export default function ScopusConverter({
           csvEncoding,
           enrichedHeader: enrichedOverlay.header,
           patches: enrichedOverlay.patches,
+          deletedIndices: deletedArr,
         });
         downloadBlob(res.blob, res.filename);
         setState({
@@ -355,6 +456,7 @@ export default function ScopusConverter({
         form.append('collectionHandle', collectionHandle.trim());
         form.append('csvEncoding', csvEncoding);
         form.append('deduplicate', String(deduplicate));
+        if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
         return fetch(apiUrl('/api/scopus-to-dc'), { method: 'POST', body: form });
       };
       let res = await sendExport(sessionIdRef.current);
@@ -615,13 +717,19 @@ export default function ScopusConverter({
                 >
                   Replace…
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectFile(null)}
-                  className="px-2 py-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                <HoverTip
+                  side="bottom"
+                  text="Clear loaded Scopus file, deleted rows, and enrichment to start fresh."
                 >
-                  Close
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectFile(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-[#20242B] text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Clear</span>
+                  </button>
+                </HoverTip>
               </div>
             </div>
 
@@ -643,6 +751,13 @@ export default function ScopusConverter({
               {activeView === 'preview' && preview && (() => {
                 const activeHeader = enrichedOverlay?.header || preview.header;
                 const baseColMap = activeHeader.map((col) => preview.header.indexOf(col));
+                const pageTrueIndices = preview.rows.map(
+                  (_, rIdx) => preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx,
+                );
+                const activePageIndices = pageTrueIndices.filter((idx) => !deletedIndices.has(idx));
+                const allPageSelected =
+                  activePageIndices.length > 0 &&
+                  activePageIndices.every((idx) => selectedIndices.has(idx));
                 return (
                   <div className="h-full flex flex-col">
                     <PaginationToolbar
@@ -656,11 +771,38 @@ export default function ScopusConverter({
                       onPageChange={handlePageChange}
                       onSearch={handleSearchChange}
                     />
+                    <RowSelectionBar
+                      selectedCount={selectedIndices.size}
+                      deletedCount={deletedIndices.size}
+                      totalCount={preview.recordCount}
+                      onDeleteSelected={handleDeleteSelected}
+                      onClearSelection={() => setSelectedIndices(new Set())}
+                      onRestoreAll={() => setDeletedIndices(new Set())}
+                    />
                     <div className="flex-1 overflow-auto">
                       <table className="w-full border-collapse text-left text-xs">
                         <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
                           <tr>
-                            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-12 text-center">
+                            <th className="py-1.5 px-2 border-r border-[#DCDCDC] dark:border-[#2B3038] w-8 text-center">
+                              <input
+                                type="checkbox"
+                                checked={allPageSelected}
+                                onChange={(e) => {
+                                  setSelectedIndices((prev) => {
+                                    const next = new Set(prev);
+                                    if (e.target.checked) {
+                                      for (const idx of activePageIndices) next.add(idx);
+                                    } else {
+                                      for (const idx of pageTrueIndices) next.delete(idx);
+                                    }
+                                    return next;
+                                  });
+                                }}
+                                aria-label="Select all records on this page"
+                                className="accent-[#0F4C81] cursor-pointer"
+                              />
+                            </th>
+                            <th className="py-1.5 px-2 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-16 text-center">
                               #
                             </th>
                             {activeHeader.map((col, idx) => (
@@ -678,19 +820,54 @@ export default function ScopusConverter({
                             const trueRowIdx =
                               preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx;
                             const patchedRow = enrichedOverlay?.patches[trueRowIdx];
+                            const isDeleted = deletedIndices.has(trueRowIdx);
+                            const isSelected = selectedIndices.has(trueRowIdx);
                             return (
                               <tr
                                 key={trueRowIdx}
-                                className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]"
+                                className={
+                                  isDeleted
+                                    ? 'bg-rose-50/60 dark:bg-rose-950/25 opacity-65'
+                                    : isSelected
+                                      ? 'bg-[#EEF4FA] dark:bg-[#192434]'
+                                      : 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]'
+                                }
                               >
+                                <td className="py-1.5 px-2 border-r border-[#EFEFEF] dark:border-[#22272F] text-center">
+                                  <input
+                                    type="checkbox"
+                                    disabled={isDeleted}
+                                    checked={isSelected}
+                                    onChange={() => toggleSelectRow(trueRowIdx)}
+                                    aria-label={`Select record #${trueRowIdx + 1}`}
+                                    className="accent-[#0F4C81] cursor-pointer disabled:opacity-30"
+                                  />
+                                </td>
                                 <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums whitespace-nowrap">
-                                  {trueRowIdx + 1}
-                                  {patchedRow && (
-                                    <span
-                                      title="Enriched via Open APIs"
-                                      className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 align-middle"
-                                    />
-                                  )}
+                                  <div className="inline-flex items-center gap-1">
+                                    <span className={isDeleted ? 'line-through text-rose-600 dark:text-rose-400' : ''}>
+                                      {trueRowIdx + 1}
+                                    </span>
+                                    {patchedRow && !isDeleted && (
+                                      <span
+                                        title="Enriched via Open APIs"
+                                        className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500"
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleDeleteRow(trueRowIdx)}
+                                      title={isDeleted ? 'Restore this record' : 'Delete this record'}
+                                      aria-label={isDeleted ? `Restore record #${trueRowIdx + 1}` : `Delete record #${trueRowIdx + 1}`}
+                                      className={`p-0.5 rounded cursor-pointer ${
+                                        isDeleted
+                                          ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
+                                          : 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                      }`}
+                                    >
+                                      {isDeleted ? <RotateCcw className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
+                                    </button>
+                                  </div>
                                 </td>
                                 {activeHeader.map((col, cIdx) => {
                                   const rawVal = patchedRow
@@ -711,9 +888,11 @@ export default function ScopusConverter({
                                       key={cIdx}
                                       title={val}
                                       className={`py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[240px] truncate ${
-                                        isMono
-                                          ? 'font-mono text-[11px] text-zinc-700 dark:text-zinc-300'
-                                          : 'text-zinc-800 dark:text-zinc-200'
+                                        isDeleted
+                                          ? 'line-through text-zinc-500 dark:text-zinc-500'
+                                          : isMono
+                                            ? 'font-mono text-[11px] text-zinc-700 dark:text-zinc-300'
+                                            : 'text-zinc-800 dark:text-zinc-200'
                                       }`}
                                     >
                                       {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
@@ -956,8 +1135,13 @@ export default function ScopusConverter({
                 maxAuthors={maxAuthors}
                 deduplicate={deduplicate}
                 csvEncoding={csvEncoding}
+                deletedIndices={Array.from(deletedIndices)}
                 onEnrichedPatches={(header, patches) => {
-                  setEnrichedOverlay({ header, patches });
+                  setEnrichedOverlay(
+                    header.length > 0 && Object.keys(patches).length > 0
+                      ? { header, patches }
+                      : null,
+                  );
                 }}
                 onDownloaded={(filename, recordCount) => {
                   setState({
@@ -981,7 +1165,10 @@ export default function ScopusConverter({
               <button
                 type="button"
                 onClick={handleConvert}
-                disabled={state.status === 'converting'}
+                disabled={
+                  state.status === 'converting' ||
+                  (preview !== null && deletedIndices.size >= preview.recordCount)
+                }
                 className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
               >
                 {state.status === 'converting' ? (
@@ -1000,6 +1187,34 @@ export default function ScopusConverter({
                   </>
                 )}
               </button>
+
+              {onOpenInMarcWorkbench && (
+                <HoverTip
+                  side="left"
+                  block
+                  heading="Open Scopus Records in MARC21 Workbench"
+                  text="Converts your active Scopus records (including Open APIs enrichment & deleted rows) into Koha/RDA-ready MARC21 (.mrk) and opens them directly inside MARC21 Workbench for advanced editing and export."
+                >
+                  <button
+                    type="button"
+                    onClick={handleOpenInWorkbench}
+                    disabled={
+                      isOpeningWorkbench ||
+                      (preview !== null && deletedIndices.size >= preview.recordCount)
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] disabled:opacity-45 text-[#0F4C81] dark:text-blue-300 font-medium text-xs cursor-pointer"
+                  >
+                    {isOpeningWorkbench ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {isOpeningWorkbench ? 'Opening Workbench…' : 'Open in MARC21 Workbench'}
+                    </span>
+                  </button>
+                </HoverTip>
+              )}
 
               {state.status === 'done' && (
                 <div role="status" className="p-2.5 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 flex items-start gap-1.5">

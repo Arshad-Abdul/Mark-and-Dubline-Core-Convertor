@@ -78,6 +78,7 @@ interface MarcConverterProps {
   onRecordHistory: (entry: HistoryEntry) => void;
   limits?: ServerLimits;
   isActive?: boolean;
+  registerOpenHandler?: (fn: ((file: File, sourceLabel: string) => void) | null) => void;
 }
 
 type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'validation' | 'links';
@@ -132,6 +133,7 @@ export default function MarcConverter({
   onRecordHistory,
   limits = DEFAULT_SERVER_LIMITS,
   isActive = true,
+  registerOpenHandler,
 }: MarcConverterProps) {
   const [files, setFiles] = useState<File[]>([]);
   const [activeFileIndex, setActiveFileIndex] = useState(0);
@@ -551,6 +553,38 @@ export default function MarcConverter({
     },
     [confirmDiscardUnsaved, kohaMode, limits, operations, perFileEdits, runPreview],
   );
+
+  const handleIncomingHandoff = useCallback(
+    (incomingFile: File, sourceLabel: string) => {
+      // Ensure unique filename when appending alongside an existing open file
+      let safeFile = incomingFile;
+      const existingNames = new Set(files.map((f) => f.name.toLowerCase()));
+      if (existingNames.has(incomingFile.name.toLowerCase())) {
+        const dotIdx = incomingFile.name.lastIndexOf('.');
+        const base = dotIdx > 0 ? incomingFile.name.slice(0, dotIdx) : incomingFile.name;
+        const ext = dotIdx > 0 ? incomingFile.name.slice(dotIdx) : '.mrk';
+        let n = 2;
+        while (existingNames.has(`${base}_${n}${ext}`.toLowerCase())) n += 1;
+        safeFile = new File([incomingFile], `${base}_${n}${ext}`, { type: incomingFile.type });
+      }
+      if (files.length === 0) {
+        syncFiles([safeFile], false, 0);
+      } else {
+        syncFiles([...files, safeFile], true, files.length);
+      }
+      setCenterView('breaker');
+      setSuccess(
+        `Opened "${safeFile.name}" from ${sourceLabel} in MARC21 Workbench (edit, validate, batch-fix & export).`,
+      );
+    },
+    [files, syncFiles],
+  );
+
+  useEffect(() => {
+    if (!registerOpenHandler) return;
+    registerOpenHandler(handleIncomingHandoff);
+    return () => registerOpenHandler(null);
+  }, [handleIncomingHandoff, registerOpenHandler]);
 
   const handleAddFiles = useCallback(
     (incoming: File[], replace = false, focusNew = false) => {
@@ -1912,14 +1946,19 @@ export default function MarcConverter({
                 >
                   Open / Add…
                 </button>
-                <button
-                  type="button"
-                  onClick={() => syncFiles([])}
-                  className="px-2 py-1 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
-                  title="Close all files"
+                <HoverTip
+                  side="bottom"
+                  text="Clear all loaded files, queued rules, and edits to start fresh."
                 >
-                  Close
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => syncFiles([])}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-[#20242B] text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Clear</span>
+                  </button>
+                </HoverTip>
               </div>
             </div>
 

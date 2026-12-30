@@ -325,4 +325,125 @@ describe('Open & Free APIs Integration (All 15 APIs + LRU Cache)', () => {
     expect(csvOut).toContain('+,123456789/99,Research Paper #1 on Quantum');
     expect(csvOut).toContain('Research Paper #12 on Biology');
   });
+
+  it('reflects enrichment in BibTeX/RIS MARC21 preview & export, supports deletedIndices across all modules, and converts Scopus/WoS to MARC21 for Workbench handoff', async () => {
+    const risText = [
+      'TY  - JOUR\nTI  - First Article Without Abstract\nAU  - Sharma, Ananya\nPY  - 2024\nJO  - Library Tech\nER  - ',
+      'TY  - JOUR\nTI  - Second Article To Delete\nAU  - Patel, Rohan\nPY  - 2025\nJO  - Library Tech\nER  - ',
+    ].join('\n\n');
+
+    const enrichedHeader = [
+      'id',
+      'collection',
+      'dc.title',
+      'dc.contributor.author',
+      'dc.subject',
+      'dc.description.abstract',
+      'dc.publisher',
+      'dc.date.issued',
+      'dc.type',
+      'dc.identifier.doi',
+      'dc.identifier.isbn',
+      'dc.identifier.issn',
+      'dc.identifier.uri',
+      'dc.source',
+      'dc.language.iso',
+      'dc.description.provenance',
+      'dc.rights',
+      'dc.rights.uri',
+      'oa_pdf_url',
+    ];
+    const patchRow0 = new Array(enrichedHeader.length).fill('');
+    patchRow0[enrichedHeader.indexOf('dc.description.abstract')] =
+      'Enriched OpenAlex abstract describing automated MARC workflows.';
+    patchRow0[enrichedHeader.indexOf('dc.subject')] = 'Library Automation||Cataloging';
+    patchRow0[enrichedHeader.indexOf('dc.identifier.doi')] = '10.1234/enriched.2024';
+    patchRow0[enrichedHeader.indexOf('dc.rights')] = 'Open Access (gold)';
+    patchRow0[enrichedHeader.indexOf('dc.rights.uri')] = 'https://creativecommons.org/licenses/by/4.0/';
+    patchRow0[enrichedHeader.indexOf('oa_pdf_url')] = 'https://example.org/enriched.pdf';
+
+    // 1. BibTeX/RIS MARC21 preview includes enriched fields + individual marcRecords cards
+    const prevForm = new FormData();
+    prevForm.append('file', new Blob([risText], { type: 'text/plain' }), 'sample.ris');
+    prevForm.append('enrichedHeader', JSON.stringify(enrichedHeader));
+    prevForm.append('patches', JSON.stringify({ 0: patchRow0 }));
+    const prevRes = await fetch(`${baseUrl}/api/citations/preview`, { method: 'POST', body: prevForm });
+    expect(prevRes.status).toBe(200);
+    const prevJson = await prevRes.json();
+    expect(prevJson.marcRecords).toHaveLength(2);
+    expect(prevJson.previewMrk).toContain('=520');
+    expect(prevJson.previewMrk).toContain('Enriched OpenAlex abstract');
+    expect(prevJson.previewMrk).toContain('=650  \\0$aLibrary Automation');
+    expect(prevJson.previewMrk).toContain('=024  7\\$a10.1234/enriched.2024$2doi');
+    expect(prevJson.previewMrk).toContain('=506  0\\$aOpen Access (gold)');
+    expect(prevJson.previewMrk).toContain('=540  \\\\$ahttps://creativecommons.org/licenses/by/4.0/');
+    expect(prevJson.previewMrk).toContain('https://example.org/enriched.pdf');
+
+    // 2. BibTeX/RIS MARC export applies BOTH enriched patches AND deletedIndices
+    const convForm = new FormData();
+    convForm.append('file', new Blob([risText], { type: 'text/plain' }), 'sample.ris');
+    convForm.append('target', 'mrk');
+    convForm.append('enrichedHeader', JSON.stringify(enrichedHeader));
+    convForm.append('patches', JSON.stringify({ 0: patchRow0 }));
+    convForm.append('deletedIndices', JSON.stringify([1]));
+    const convRes = await fetch(`${baseUrl}/api/citations/convert`, { method: 'POST', body: convForm });
+    expect(convRes.status).toBe(200);
+    expect(convRes.headers.get('X-Record-Count')).toBe('1');
+    const mrkOut = await convRes.text();
+    expect(mrkOut).toContain('First Article Without Abstract');
+    expect(mrkOut).toContain('Enriched OpenAlex abstract');
+    expect(mrkOut).not.toContain('Second Article To Delete');
+
+    // 3. Scopus -> MARC21 Workbench handoff (/api/open-apis/export-dc-as-marc) respects enriched patches & deletedIndices
+    const scopusCsv = [
+      'Title,Authors,Year,DOI,ISSN,Source title,Abstract',
+      '"Quantum Cataloging","Kumar, A.",2025,"10.1000/q1","1234-5678","Journal A",""',
+      '"Deleted Paper","Singh, B.",2024,"10.1000/q2","1234-5678","Journal B",""',
+    ].join('\n');
+    const handoffForm = new FormData();
+    handoffForm.append('file', new Blob([scopusCsv], { type: 'text/csv' }), 'scopus.csv');
+    handoffForm.append('module', 'scopus');
+    handoffForm.append('outputFormat', 'mrk');
+    handoffForm.append('deletedIndices', JSON.stringify([1]));
+    const handoffRes = await fetch(`${baseUrl}/api/open-apis/export-dc-as-marc`, {
+      method: 'POST',
+      body: handoffForm,
+    });
+    expect(handoffRes.status).toBe(200);
+    expect(handoffRes.headers.get('X-Record-Count')).toBe('1');
+    const scopusMrk = await handoffRes.text();
+    expect(scopusMrk).toContain('Quantum Cataloging');
+    expect(scopusMrk).toContain('=024  7\\$a10.1000/q1$2doi');
+    expect(scopusMrk).not.toContain('Deleted Paper');
+
+    // 4. Scopus CSV export & Excel/CSV -> MARC export both honor deletedIndices and guard against deleting all rows
+    const scopusDelForm = new FormData();
+    scopusDelForm.append('file', new Blob([scopusCsv], { type: 'text/csv' }), 'scopus.csv');
+    scopusDelForm.append('deletedIndices', JSON.stringify([0, 1]));
+    const scopusAllDel = await fetch(`${baseUrl}/api/scopus-to-dc`, {
+      method: 'POST',
+      body: scopusDelForm,
+    });
+    expect(scopusAllDel.status).toBe(400);
+
+    const delimForm = new FormData();
+    delimForm.append('file', new Blob([scopusCsv], { type: 'text/csv' }), 'books.csv');
+    delimForm.append('outputFormat', 'mrk');
+    delimForm.append(
+      'mappings',
+      JSON.stringify([
+        { sourceColumn: 'Title', tag: '245', ind1: '0', ind2: '0', subfield: 'a', splitDelimiter: '', enabled: true },
+      ]),
+    );
+    delimForm.append('deletedIndices', JSON.stringify([0]));
+    const delimRes = await fetch(`${baseUrl}/api/delimited-to-marc/convert`, {
+      method: 'POST',
+      body: delimForm,
+    });
+    expect(delimRes.status).toBe(200);
+    expect(delimRes.headers.get('X-Record-Count')).toBe('1');
+    const delimMrk = await delimRes.text();
+    expect(delimMrk).toContain('Deleted Paper');
+    expect(delimMrk).not.toContain('Quantum Cataloging');
+  });
 });

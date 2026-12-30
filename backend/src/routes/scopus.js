@@ -124,6 +124,7 @@ router.post('/', upload.single('file'), async (req, res) => {
       maxAuthors,
       collectionHandle,
       deduplicate,
+      deletedIndices: req.body.deletedIndices,
     });
     assertRecordLimit(originalRecordCount);
     const baseName = originalname.replace(/\.[^.]+$/, '') || 'scopus';

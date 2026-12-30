@@ -22,6 +22,7 @@ interface ScholarlyEnrichPanelProps {
   deduplicate: boolean;
   wosIdField?: string;
   csvEncoding: string;
+  deletedIndices?: number[];
   onEnrichedPatches?: (header: string[], patches: Record<number, string[]>) => void;
   onDownloaded?: (filename: string, recordCount: number) => void;
 }
@@ -56,6 +57,7 @@ export default function ScholarlyEnrichPanel({
   deduplicate,
   wosIdField,
   csvEncoding,
+  deletedIndices,
   onEnrichedPatches,
   onDownloaded,
 }: ScholarlyEnrichPanelProps) {
@@ -99,6 +101,7 @@ export default function ScholarlyEnrichPanel({
     setTotals(EMPTY_TOTALS);
     setRetractions([]);
     setError(null);
+    onEnrichedPatches?.([], {});
   };
 
   const runChunkedEnrich = async () => {
@@ -225,6 +228,7 @@ export default function ScholarlyEnrichPanel({
         csvEncoding,
         enrichedHeader,
         patches,
+        deletedIndices,
       });
       downloadBlob(res.blob, res.filename);
       onDownloaded?.(res.filename, res.recordCount);

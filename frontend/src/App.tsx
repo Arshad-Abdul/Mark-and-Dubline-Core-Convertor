@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, History as HistoryIcon, Moon, Sun } from 'lucide-react';
 import MarcConverter from './components/MarcConverter';
 import DelimitedToMarcConverter from './components/DelimitedToMarcConverter';
@@ -104,6 +104,20 @@ export default function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  const marcOpenHandlerRef = useRef<((file: File, sourceLabel: string) => void) | null>(null);
+
+  const registerMarcOpenHandler = useCallback(
+    (fn: ((file: File, sourceLabel: string) => void) | null) => {
+      marcOpenHandlerRef.current = fn;
+    },
+    [],
+  );
+
+  const handleOpenInMarcWorkbench = useCallback((file: File, sourceLabel: string) => {
+    setMode('marc');
+    marcOpenHandlerRef.current?.(file, sourceLabel);
   }, []);
 
   const handleRecordHistory = useCallback((entry: HistoryEntry) => {
@@ -220,19 +234,40 @@ export default function App() {
       {/* Full-viewport active workspace */}
       <main className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
         <div id="panel-marc" role="tabpanel" aria-labelledby="tab-marc" className={mode === 'marc' ? 'h-full' : 'hidden'}>
-          <MarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} isActive={mode === 'marc'} />
+          <MarcConverter
+            onRecordHistory={handleRecordHistory}
+            limits={serverLimits}
+            isActive={mode === 'marc'}
+            registerOpenHandler={registerMarcOpenHandler}
+          />
         </div>
         <div id="panel-scopus" role="tabpanel" aria-labelledby="tab-scopus" className={mode === 'scopus' ? 'h-full' : 'hidden'}>
-          <ScopusConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
+          <ScopusConverter
+            onRecordHistory={handleRecordHistory}
+            limits={serverLimits}
+            onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
+          />
         </div>
         <div id="panel-wos" role="tabpanel" aria-labelledby="tab-wos" className={mode === 'wos' ? 'h-full' : 'hidden'}>
-          <WosConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
+          <WosConverter
+            onRecordHistory={handleRecordHistory}
+            limits={serverLimits}
+            onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
+          />
         </div>
         <div id="panel-delimited" role="tabpanel" aria-labelledby="tab-delimited" className={mode === 'delimited' ? 'h-full' : 'hidden'}>
-          <DelimitedToMarcConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
+          <DelimitedToMarcConverter
+            onRecordHistory={handleRecordHistory}
+            limits={serverLimits}
+            onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
+          />
         </div>
         <div id="panel-citations" role="tabpanel" aria-labelledby="tab-citations" className={mode === 'citations' ? 'h-full' : 'hidden'}>
-          <CitationConverter onRecordHistory={handleRecordHistory} limits={serverLimits} />
+          <CitationConverter
+            onRecordHistory={handleRecordHistory}
+            limits={serverLimits}
+            onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
+          />
         </div>
         {SHOW_BOOK_CATALOG && (
           <div id="panel-book" role="tabpanel" aria-labelledby="tab-book" className={mode === 'book' ? 'h-full overflow-auto p-6' : 'hidden'}>

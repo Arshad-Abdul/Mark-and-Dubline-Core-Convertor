@@ -1,5 +1,6 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
+import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { assertRecordLimit } from './httpUtils.js';
 import {
   buildLookup,
@@ -168,6 +169,7 @@ export async function wosToDublinCoreCsv(
     previewOffset = 0,
     searchQuery = '',
     deduplicate = false,
+    deletedIndices = null,
   } = {},
 ) {
   const safeIdField = ALLOWED_WOS_ID_FIELDS.includes(wosIdField) ? wosIdField : 'dc.identifier.wos';
@@ -228,7 +230,21 @@ export async function wosToDublinCoreCsv(
     };
   }
 
-  const rows = activeMapped.map((mapped) => [
+  const deletedSet = parseDeletedIndices(deletedIndices);
+  const exportMapped =
+    deletedSet.size > 0
+      ? activeMapped.filter((_, idx) => !deletedSet.has(idx))
+      : activeMapped;
+
+  if (exportMapped.length === 0) {
+    const err = new Error(
+      'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const rows = exportMapped.map((mapped) => [
     '+',
     collectionHandle,
     ...dcElements.map((el) => stripLineBreaks(mapped[el])),
@@ -240,7 +256,7 @@ export async function wosToDublinCoreCsv(
     csv,
     header: HEADER,
     rows,
-    recordCount: activeMapped.length,
+    recordCount: exportMapped.length,
     originalRecordCount: records.length,
     duplicateCount: duplicates.length,
     duplicates: duplicates.slice(0, 100),
