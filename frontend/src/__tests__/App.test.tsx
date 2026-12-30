@@ -54,7 +54,7 @@ describe('App Shell — Tab Order, Purpose Lines, Accessibility & History', () =
     fireEvent.keyDown(marcTab, { key: 'ArrowRight' });
     expect(document.getElementById('tab-scopus')).toHaveAttribute('aria-selected', 'true');
     expect(
-      screen.getByText(/Turn a Scopus research export file/i),
+      screen.getByText(/Convert one or multiple Scopus exports/i),
     ).toBeInTheDocument();
 
     // Click BibTeX / RIS tab at the end

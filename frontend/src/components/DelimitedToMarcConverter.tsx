@@ -3,21 +3,36 @@ import type { DragEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Bookmark,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  FilePlus2,
   FileSpreadsheet,
   FolderOpen,
+  Layers,
   Loader2,
+  Pencil,
   RefreshCw,
   RotateCcw,
+  Save,
+  Scissors,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
+import { apiUrl, deleteUploadSession, mergeModuleFilesApi, readErrorMessage } from '../api';
 import { DEFAULT_SERVER_LIMITS, validateFilesAgainstLimits } from '../constants/csvEncoding';
 import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
+import {
+  applyPresetToMappings,
+  buildPresetFromMappings,
+  BUILTIN_DELIMITED_PRESETS,
+  loadSavedDelimitedPresets,
+  saveDelimitedPresets,
+} from '../constants/delimitedPresets';
+import { loadLibraryDefaults } from '../constants/marcPresets';
 import {
   createSampleFile,
   downloadSampleFile,
@@ -25,7 +40,10 @@ import {
   VENDOR_CSV_SAMPLE_FILENAME,
 } from '../constants/sampleFiles';
 import type {
+  DcCellEditsMap,
+  DefaultKoha952Config,
   DelimitedColumnMapping,
+  DelimitedMappingPreset,
   DuplicateGroup,
   HistoryEntry,
   MarcDedupMatchBy,
@@ -52,6 +70,24 @@ interface DelimitedPreviewRecord {
   mrk: string;
 }
 
+interface DelimitedRowDataItem {
+  index: number;
+  origIndex: number;
+  values: Record<string, string>;
+}
+
+function indexRowData(raw: unknown): Record<number, DelimitedRowDataItem> {
+  const out: Record<number, DelimitedRowDataItem> = {};
+  if (!Array.isArray(raw)) return out;
+  for (const item of raw) {
+    if (item && typeof item === 'object' && typeof (item as DelimitedRowDataItem).index === 'number') {
+      const typed = item as DelimitedRowDataItem;
+      out[typed.index] = typed;
+    }
+  }
+  return out;
+}
+
 interface DelimitedToMarcProps {
   onRecordHistory: (entry: HistoryEntry) => void;
   limits?: ServerLimits;
@@ -69,18 +105,36 @@ export default function DelimitedToMarcConverter({
   onOpenInMarcWorkbench,
 }: DelimitedToMarcProps) {
   const [file, setFile] = useState<File | null>(null);
+  const [sourceFiles, setSourceFiles] = useState<File[]>([]);
+  const [mergedBreakdown, setMergedBreakdown] = useState<string[]>([]);
+  const [isMergingFiles, setIsMergingFiles] = useState(false);
+
   const [recordCount, setRecordCount] = useState(0);
   const [filteredCount, setFilteredCount] = useState(0);
   const [previewOffset, setPreviewOffset] = useState(0);
   const [previewLimit, setPreviewLimit] = useState(50);
   const [previewQuery, setPreviewQuery] = useState('');
+  const [yearFrom, setYearFrom] = useState('');
+  const [yearTo, setYearTo] = useState('');
   const [mappings, setMappings] = useState<DelimitedColumnMapping[]>([]);
   const [previewMrk, setPreviewMrk] = useState('');
   const [previewRecords, setPreviewRecords] = useState<DelimitedPreviewRecord[]>([]);
+  const [previewRowData, setPreviewRowData] = useState<Record<number, DelimitedRowDataItem>>({});
+  const [cellEdits, setCellEdits] = useState<DcCellEditsMap>({});
+  const [editingRowIndex, setEditingRowIndex] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [deletedIndices, setDeletedIndices] = useState<Set<number>>(new Set());
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [activeView, setActiveView] = useState<MapperView>('map');
+
+  // Saved Column Mapping Templates (#3)
+  const [savedPresets, setSavedPresets] = useState<DelimitedMappingPreset[]>(() =>
+    loadSavedDelimitedPresets(),
+  );
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(BUILTIN_DELIMITED_PRESETS[0].id);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
 
   // Duplicate detection & 952 holdings merge controls
   const [deduplicate, setDeduplicate] = useState(false);
@@ -91,7 +145,7 @@ export default function DelimitedToMarcConverter({
   const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
   const [truncatedGroups, setTruncatedGroups] = useState(false);
 
-  // Output & enrichment options
+  // Output, Koha 952, Split & enrichment options
   const [outputFormat, setOutputFormat] = useState<TargetMarcFormat>('mrc');
   const [generateLeader, setGenerateLeader] = useState(true);
   const [generate008, setGenerate008] = useState(true);
@@ -101,10 +155,28 @@ export default function DelimitedToMarcConverter({
   const [includeCoverLink, setIncludeCoverLink] = useState(false);
   const [enrichLimit, setEnrichLimit] = useState(50);
   const [kohaItemType942c, setKohaItemType942c] = useState('BK');
+  const [defaultKoha952, setDefaultKoha952] = useState<DefaultKoha952Config>(() => {
+    const lib = loadLibraryDefaults();
+    return {
+      enabled: false,
+      homeBranch: lib.homeBranch,
+      holdingBranch: lib.homeBranch,
+      location: lib.location,
+      itemType: lib.printItemType,
+      callNumberSource: 'auto',
+      barcodePrefix: '',
+      barcodeStart: '1',
+      onlyIfMissing: true,
+    };
+  });
+  const [showSplitPanel, setShowSplitPanel] = useState(false);
+  const [splitChunkSize, setSplitChunkSize] = useState(1000);
+  const [isSplitting, setIsSplitting] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingFiltered, setIsExportingFiltered] = useState(false);
   const [copiedPreview, setCopiedPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -112,6 +184,8 @@ export default function DelimitedToMarcConverter({
   const [isDragging, setIsDragging] = useState(false);
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const addFilesInputRef = useRef<HTMLInputElement>(null);
+  const importPresetInputRef = useRef<HTMLInputElement>(null);
   const sessionIdRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
@@ -129,9 +203,9 @@ export default function DelimitedToMarcConverter({
   }, []);
 
   const inspectFile = useCallback(
-    (next: File | null) => {
-      if (!next && file && deletedIndices.size > 0) {
-        if (!window.confirm('Clear loaded spreadsheet and your deleted row selections?')) {
+    (next: File | null, nextSources?: File[], nextBreakdown?: string[]) => {
+      if (!next && file && (deletedIndices.size > 0 || Object.keys(cellEdits).length > 0)) {
+        if (!window.confirm('Clear loaded spreadsheet and your row edits / deletions?')) {
           return;
         }
       }
@@ -143,20 +217,29 @@ export default function DelimitedToMarcConverter({
       }
       if (!next) {
         setFile(null);
+        setSourceFiles([]);
+        setMergedBreakdown([]);
         setMappings([]);
         setPreviewMrk('');
         setPreviewRecords([]);
+        setPreviewRowData({});
+        setCellEdits({});
+        setEditingRowIndex(null);
+        setEditDraft({});
         setDeletedIndices(new Set());
         setSelectedIndices(new Set());
         setRecordCount(0);
         setFilteredCount(0);
         setPreviewOffset(0);
         setPreviewQuery('');
+        setYearFrom('');
+        setYearTo('');
         setDeduplicate(false);
         setDuplicateCount(0);
         setDuplicateReasons({});
         setDuplicateGroups([]);
         setTruncatedGroups(false);
+        setPresetNotice(null);
         setError(null);
         setSuccess(null);
         return;
@@ -171,8 +254,13 @@ export default function DelimitedToMarcConverter({
       const controller = new AbortController();
       abortRef.current = controller;
       setFile(next);
+      setSourceFiles(nextSources || [next]);
+      setMergedBreakdown(nextBreakdown || []);
       setDeletedIndices(new Set());
       setSelectedIndices(new Set());
+      setCellEdits({});
+      setEditingRowIndex(null);
+      setEditDraft({});
       setDeduplicate(false);
       setDuplicateCount(0);
       setDuplicateReasons({});
@@ -181,6 +269,9 @@ export default function DelimitedToMarcConverter({
       setIsLoading(true);
       setPreviewOffset(0);
       setPreviewQuery('');
+      setYearFrom('');
+      setYearTo('');
+      setPresetNotice(null);
       setError(null);
       setSuccess(null);
       setActiveView('map');
@@ -208,6 +299,7 @@ export default function DelimitedToMarcConverter({
           setMappings(data.mappings || []);
           setPreviewMrk(data.previewMrk || '');
           setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
+          setPreviewRowData(indexRowData(data.previewRowData));
           setDuplicateCount(data.duplicateCount ?? 0);
           setDuplicateReasons(data.duplicateReasons || {});
           setDuplicateGroups(Array.isArray(data.duplicateGroups) ? data.duplicateGroups : []);
@@ -222,7 +314,37 @@ export default function DelimitedToMarcConverter({
           if (!controller.signal.aborted) setIsLoading(false);
         });
     },
-    [deletedIndices.size, file, limits],
+    [cellEdits, deletedIndices.size, file, limits],
+  );
+
+  const handleFilesSelected = useCallback(
+    async (picked: File[], append: boolean) => {
+      const valid = picked.filter(Boolean);
+      if (valid.length === 0) return;
+      const combined = append && sourceFiles.length > 0 ? [...sourceFiles, ...valid] : valid;
+      const limitErr = validateFilesAgainstLimits(combined, limits);
+      if (limitErr) {
+        setError(limitErr);
+        return;
+      }
+      if (combined.length === 1) {
+        inspectFile(combined[0], [combined[0]], []);
+        return;
+      }
+      setIsMergingFiles(true);
+      setError(null);
+      setSuccess(null);
+      try {
+        const merged = await mergeModuleFilesApi('delimited', combined);
+        const breakdown = merged.perFile.map((p) => `${p.filename} (${p.records.toLocaleString()})`);
+        inspectFile(merged.file, combined, breakdown);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to merge spreadsheets.');
+      } finally {
+        setIsMergingFiles(false);
+      }
+    },
+    [inspectFile, limits, sourceFiles],
   );
 
   const appendBuildParams = useCallback(
@@ -251,11 +373,19 @@ export default function DelimitedToMarcConverter({
       if (kohaItemType942c.trim()) {
         form.append('kohaItemType942c', kohaItemType942c.trim());
       }
+      if (defaultKoha952.enabled) {
+        form.append('defaultKoha952', JSON.stringify(defaultKoha952));
+      }
+      if (Object.keys(cellEdits).length > 0) {
+        form.append('cellEdits', JSON.stringify(cellEdits));
+      }
     },
     [
+      cellEdits,
       dedupMatchBy,
       dedupStrategy,
       deduplicate,
+      defaultKoha952,
       enrichByIsbn,
       enrichLimit,
       fix245Indicators,
@@ -278,6 +408,8 @@ export default function DelimitedToMarcConverter({
         dedupMatchBy?: MarcDedupMatchBy;
         dedupStrategy?: MarcDedupStrategy;
       },
+      nextYearFrom = yearFrom,
+      nextYearTo = yearTo,
     ) => {
       if (!file) return;
       previewAbortRef.current?.abort();
@@ -294,6 +426,8 @@ export default function DelimitedToMarcConverter({
           form.append('offset', String(nextOffset));
           form.append('limit', String(nextLimit));
           if (nextQuery.trim()) form.append('query', nextQuery.trim());
+          if (nextYearFrom.trim()) form.append('yearFrom', nextYearFrom.trim());
+          if (nextYearTo.trim()) form.append('yearTo', nextYearTo.trim());
           return fetch(apiUrl('/api/delimited-to-marc/preview'), {
             method: 'POST',
             body: form,
@@ -314,6 +448,7 @@ export default function DelimitedToMarcConverter({
         setFilteredCount((prev) => data.filteredRecords ?? data.totalRecords ?? prev);
         setPreviewMrk(data.previewMrk || '');
         setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
+        setPreviewRowData(indexRowData(data.previewRowData));
         if (data.duplicateCount !== undefined) setDuplicateCount(data.duplicateCount);
         if (data.duplicateReasons) setDuplicateReasons(data.duplicateReasons);
         if (Array.isArray(data.duplicateGroups)) setDuplicateGroups(data.duplicateGroups);
@@ -326,21 +461,23 @@ export default function DelimitedToMarcConverter({
         if (!controller.signal.aborted) setIsPreviewing(false);
       }
     },
-    [appendBuildParams, file, previewLimit, previewOffset, previewQuery],
+    [appendBuildParams, file, previewLimit, previewOffset, previewQuery, yearFrom, yearTo],
   );
 
-  // Auto-refresh Live .mrk Preview / Duplicates Inspector whenever MARC options, pagination, search, or mappings change
+  // Auto-refresh Live .mrk Preview / Duplicates Inspector whenever MARC options, edits, filters, or mappings change
   useEffect(() => {
     if ((activeView !== 'preview' && activeView !== 'duplicates') || !file || mappings.length === 0) return;
     const timer = setTimeout(() => {
-      refreshMarcPreview(previewOffset, previewLimit, previewQuery);
+      refreshMarcPreview(previewOffset, previewLimit, previewQuery, undefined, yearFrom, yearTo);
     }, 220);
     return () => clearTimeout(timer);
   }, [
     activeView,
+    cellEdits,
     dedupMatchBy,
     dedupStrategy,
     deduplicate,
+    defaultKoha952,
     file,
     fix245Indicators,
     generate008,
@@ -352,6 +489,8 @@ export default function DelimitedToMarcConverter({
     previewOffset,
     previewQuery,
     refreshMarcPreview,
+    yearFrom,
+    yearTo,
   ]);
 
   const handleDedupSettingsChange = (
@@ -468,9 +607,10 @@ export default function DelimitedToMarcConverter({
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (filteredOnly = false) => {
     if (!file) return;
-    setIsExporting(true);
+    if (filteredOnly) setIsExportingFiltered(true);
+    else setIsExporting(true);
     setError(null);
     setSuccess(null);
 
@@ -483,6 +623,11 @@ export default function DelimitedToMarcConverter({
         form.append('outputFormat', outputFormat);
         appendBuildParams(form);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (filteredOnly) {
+          if (previewQuery.trim()) form.append('filterQuery', previewQuery.trim());
+          if (yearFrom.trim()) form.append('yearFrom', yearFrom.trim());
+          if (yearTo.trim()) form.append('yearTo', yearTo.trim());
+        }
         return fetch(apiUrl('/api/delimited-to-marc/convert'), { method: 'POST', body: form });
       };
       let res = await send(sessionIdRef.current);
@@ -490,20 +635,22 @@ export default function DelimitedToMarcConverter({
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
 
       const ext = outputFormat === 'marcxml' ? 'xml' : outputFormat;
-      const fallback = `${file.name.replace(/\.[^.]+$/, '')}.${ext}`;
+      const fallback = `${file.name.replace(/\.[^.]+$/, '')}${filteredOnly ? '_filtered' : ''}.${ext}`;
       const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback);
       const count = Number(res.headers.get('X-Record-Count') || recordCount);
       const warningsCount = Number(res.headers.get('X-Warnings-Count') || '0');
       const blob = await res.blob();
       downloadBlob(blob, filename);
 
-      setSuccess(`Exported ${count.toLocaleString()} MARC21 records → ${filename}`);
+      setSuccess(
+        `Exported ${count.toLocaleString()}${filteredOnly ? ' matching' : ''} MARC21 records → ${filename}`,
+      );
       onRecordHistory({
         id: generateId(),
         tool: 'delimited',
         filename: file.name,
         outputFilename: filename,
-        outputLabel: `Mapped ${outputFormat}`,
+        outputLabel: `Mapped ${outputFormat}${filteredOnly ? ' (filtered)' : ''}`,
         recordCount: count,
         warningsCount,
         timestamp: Date.now(),
@@ -511,8 +658,153 @@ export default function DelimitedToMarcConverter({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Conversion failed.');
     } finally {
-      setIsExporting(false);
+      if (filteredOnly) setIsExportingFiltered(false);
+      else setIsExporting(false);
     }
+  };
+
+  const handleSplitExport = async () => {
+    if (!file) return;
+    setIsSplitting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const deletedArr = Array.from(deletedIndices);
+      const send = async (useSession: string | null) => {
+        const form = new FormData();
+        if (useSession) form.append('sessionId', useSession);
+        else form.append('file', file);
+        form.append('outputFormat', outputFormat);
+        form.append('chunkSize', String(Math.max(1, splitChunkSize)));
+        appendBuildParams(form);
+        if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        return fetch(apiUrl('/api/delimited-to-marc/split'), { method: 'POST', body: form });
+      };
+      let res = await send(sessionIdRef.current);
+      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (!res.ok) throw new Error(await readErrorMessage(res, 'Split export failed'));
+
+      const fallback = `${file.name.replace(/\.[^.]+$/, '')}_split.zip`;
+      const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback);
+      const parts = Number(res.headers.get('X-File-Count') || '1');
+      const count = Number(res.headers.get('X-Record-Count') || recordCount);
+      const blob = await res.blob();
+      downloadBlob(blob, filename);
+      setSuccess(`Split ${count.toLocaleString()} records into ${parts} ${outputFormat.toUpperCase()} files → ${filename}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Split export failed.');
+    } finally {
+      setIsSplitting(false);
+    }
+  };
+
+  // Mapping Template handlers (#3)
+  const allPresets = useMemo(
+    () => [...BUILTIN_DELIMITED_PRESETS, ...savedPresets],
+    [savedPresets],
+  );
+  const selectedPreset = allPresets.find((p) => p.id === selectedPresetId) || allPresets[0];
+
+  const handleApplyPreset = () => {
+    if (!selectedPreset || mappings.length === 0) return;
+    const { next, matchedCount } = applyPresetToMappings(mappings, selectedPreset);
+    setMappings(next);
+    setPresetNotice(
+      matchedCount > 0
+        ? `Applied "${selectedPreset.name}" (${matchedCount} of ${mappings.length} columns matched).`
+        : `No columns matched "${selectedPreset.name}" — you can still adjust tags manually.`,
+    );
+  };
+
+  const handleSavePreset = () => {
+    const cleanName = newPresetName.trim();
+    if (!cleanName || mappings.length === 0) return;
+    const created = buildPresetFromMappings(cleanName, mappings, `custom-${generateId()}`);
+    const next = [created, ...savedPresets.filter((p) => p.name.toLowerCase() !== cleanName.toLowerCase())];
+    setSavedPresets(next);
+    saveDelimitedPresets(next);
+    setSelectedPresetId(created.id);
+    setNewPresetName('');
+    setPresetNotice(`Saved template "${cleanName}" (${created.rules.filter((r) => r.enabled && r.tag).length} mapped cols).`);
+  };
+
+  const handleDeletePreset = (id: string) => {
+    const next = savedPresets.filter((p) => p.id !== id);
+    setSavedPresets(next);
+    saveDelimitedPresets(next);
+    setSelectedPresetId(BUILTIN_DELIMITED_PRESETS[0].id);
+    setPresetNotice('Removed saved mapping template.');
+  };
+
+  const handleExportPresetsJson = () => {
+    const payload = savedPresets.length > 0 ? savedPresets : BUILTIN_DELIMITED_PRESETS;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, 'marc-column-mapping-templates.json');
+    setPresetNotice(`Exported ${payload.length} template(s) as JSON.`);
+  };
+
+  const handleImportPresetsJson = async (f: File) => {
+    try {
+      const text = await f.text();
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const valid: DelimitedMappingPreset[] = list
+        .filter((p) => p && typeof p.name === 'string' && Array.isArray(p.rules))
+        .map((p) => ({
+          id: `custom-${generateId()}`,
+          name: String(p.name).trim(),
+          description: p.description ? String(p.description) : `${p.rules.length} rules`,
+          builtIn: false,
+          rules: p.rules,
+        }));
+      if (valid.length === 0) {
+        setError('JSON file does not contain valid mapping templates.');
+        return;
+      }
+      const next = [...valid, ...savedPresets];
+      setSavedPresets(next);
+      saveDelimitedPresets(next);
+      setSelectedPresetId(valid[0].id);
+      setPresetNotice(`Imported ${valid.length} mapping template(s).`);
+    } catch {
+      setError('Could not read mapping templates JSON file.');
+    }
+  };
+
+  // Inline row editor handlers (#1)
+  const handleStartEditRow = (recIndex: number) => {
+    const rowInfo = previewRowData[recIndex];
+    if (!rowInfo) return;
+    setEditingRowIndex(recIndex);
+    setEditDraft({ ...rowInfo.values });
+  };
+
+  const handleSaveRowEdit = (recIndex: number) => {
+    const rowInfo = previewRowData[recIndex];
+    if (!rowInfo) return;
+    const origIdx = rowInfo.origIndex;
+    const changed: Record<string, string> = {};
+    for (const [col, val] of Object.entries(editDraft)) {
+      if (val !== (rowInfo.values[col] ?? '')) {
+        changed[col] = val;
+      }
+    }
+    if (Object.keys(changed).length > 0) {
+      setCellEdits((prev) => ({
+        ...prev,
+        [origIdx]: { ...(prev[origIdx] || {}), ...changed },
+      }));
+    }
+    setEditingRowIndex(null);
+  };
+
+  const handleRevertRowEdit = (origIdx: number) => {
+    setCellEdits((prev) => {
+      const next = { ...prev };
+      delete next[origIdx];
+      return next;
+    });
+    setEditingRowIndex(null);
   };
 
   const updateMapping = (idx: number, patch: Partial<DelimitedColumnMapping>) => {
@@ -581,12 +873,17 @@ export default function DelimitedToMarcConverter({
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
-    const dropped = e.dataTransfer.files?.[0];
-    if (dropped) inspectFile(dropped);
+    const dropped = Array.from(e.dataTransfer.files || []);
+    if (dropped.length > 0) void handleFilesSelected(dropped, Boolean(file));
   };
 
   const cellInputCls =
     'rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]';
+
+  const editedRowCount = Object.keys(cellEdits).length;
+  const activeExportCount = Math.max(0, recordCount - deletedIndices.size);
+  const hasFilter = Boolean(previewQuery.trim() || yearFrom.trim() || yearTo.trim());
+  const estimatedSplitParts = Math.max(1, Math.ceil(activeExportCount / Math.max(1, splitChunkSize)));
 
   return (
     <div
@@ -599,11 +896,35 @@ export default function DelimitedToMarcConverter({
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept=".xlsx,.xls,.csv,.tsv,.txt"
         className="hidden"
         onChange={(e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length > 0) void handleFilesSelected(files, false);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={addFilesInputRef}
+        type="file"
+        multiple
+        accept=".xlsx,.xls,.csv,.tsv,.txt"
+        className="hidden"
+        onChange={(e) => {
+          const files = Array.from(e.target.files || []);
+          if (files.length > 0) void handleFilesSelected(files, true);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={importPresetInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) inspectFile(f);
+          if (f) void handleImportPresetsJson(f);
           e.target.value = '';
         }}
       />
@@ -611,7 +932,9 @@ export default function DelimitedToMarcConverter({
       {isDragging && (
         <div className="absolute inset-0 z-40 bg-[#0F4C81]/10 dark:bg-blue-500/15 border-2 border-dashed border-[#0F4C81] dark:border-blue-400 flex items-center justify-center pointer-events-none">
           <div className="px-5 py-3 bg-white dark:bg-[#1B1E23] border border-[#0F4C81] dark:border-blue-400 text-xs font-semibold text-[#0F4C81] dark:text-blue-300">
-            Drop any Excel (.xlsx, .xls) or CSV/TSV booklist to map into MARC21
+            {file
+              ? 'Drop more Excel / CSV files to auto-merge with current sheet'
+              : 'Drop one or multiple Excel (.xlsx, .xls) or CSV/TSV booklists to map & merge into MARC21'}
           </div>
         </div>
       )}
@@ -643,7 +966,7 @@ export default function DelimitedToMarcConverter({
                   className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open Excel / CSV…</span>
+                  <span>Open Excel / CSV(s)…</span>
                 </button>
               </div>
             </div>
@@ -774,6 +1097,20 @@ export default function DelimitedToMarcConverter({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                <HoverTip
+                  side="bottom"
+                  text="Merge additional Excel/CSV vendor sheets into this dataset with unioned headers so you can cross-deduplicate and build 1 combined MARC21 file."
+                >
+                  <button
+                    type="button"
+                    disabled={isMergingFiles}
+                    onClick={() => addFilesInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-[#EEF4FA] dark:bg-[#1A2535] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
+                  >
+                    <FilePlus2 className="h-3 w-3" />
+                    <span>+ Add Files</span>
+                  </button>
+                </HoverTip>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -783,7 +1120,7 @@ export default function DelimitedToMarcConverter({
                 </button>
                 <HoverTip
                   side="bottom"
-                  text="Clear loaded spreadsheet, mappings, and deleted rows to start fresh."
+                  text="Clear loaded spreadsheet, mappings, inline edits, and deleted rows to start fresh."
                 >
                   <button
                     type="button"
@@ -797,16 +1134,145 @@ export default function DelimitedToMarcConverter({
               </div>
             </div>
 
+            {mergedBreakdown.length > 1 && (
+              <div className="px-3 py-1 border-b border-[#0F4C81]/20 dark:border-blue-500/25 bg-[#F4F8FC] dark:bg-[#141D28] flex flex-wrap items-center gap-1.5 text-[11px] text-[#0F4C81] dark:text-blue-300 shrink-0">
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-semibold">Merged {mergedBreakdown.length} spreadsheets:</span>
+                <span className="font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 truncate">
+                  {mergedBreakdown.join(' + ')}
+                </span>
+              </div>
+            )}
+
             <div className="flex-1 min-h-0 overflow-hidden relative">
-              {(isLoading || isPreviewing) && (
+              {(isLoading || isPreviewing || isMergingFiles) && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-[#141619]/75 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
                   <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81] dark:text-blue-400" />
-                  <span>{isLoading ? 'Inspecting spreadsheet columns…' : 'Generating MARC preview…'}</span>
+                  <span>
+                    {isMergingFiles
+                      ? 'Merging spreadsheets…'
+                      : isLoading
+                        ? 'Inspecting spreadsheet columns…'
+                        : 'Generating MARC preview…'}
+                  </span>
                 </div>
               )}
 
               {activeView === 'map' ? (
-                <div className="h-full overflow-auto">
+                <div className="h-full flex flex-col">
+                  {/* Saved Column Mapping Templates Bar (#3) */}
+                  <div className="px-3 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[11px] text-zinc-700 dark:text-zinc-300">
+                        <Bookmark className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
+                        <span>Templates:</span>
+                      </span>
+                      <select
+                        aria-label="Column mapping template"
+                        value={selectedPresetId}
+                        onChange={(e) => setSelectedPresetId(e.target.value)}
+                        className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-800 dark:text-zinc-200 max-w-[230px]"
+                      >
+                        <optgroup label="Built-in Library Templates">
+                          {BUILTIN_DELIMITED_PRESETS.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {savedPresets.length > 0 && (
+                          <optgroup label="Saved Custom Templates">
+                            {savedPresets.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      <HoverTip
+                        side="bottom"
+                        text={selectedPreset?.description || 'Apply selected template rules onto matching columns.'}
+                      >
+                        <button
+                          type="button"
+                          onClick={handleApplyPreset}
+                          className="px-2.5 py-1 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-[11px] font-medium cursor-pointer"
+                        >
+                          Apply
+                        </button>
+                      </HoverTip>
+                      {selectedPreset && !selectedPreset.builtIn && (
+                        <HoverTip side="bottom" text={`Delete saved template "${selectedPreset.name}".`}>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePreset(selectedPreset.id)}
+                            aria-label="Delete selected template"
+                            className="p-1 rounded border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </HoverTip>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={newPresetName}
+                        onChange={(e) => setNewPresetName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && newPresetName.trim()) handleSavePreset();
+                        }}
+                        placeholder="Save current map as…"
+                        className="w-40 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newPresetName.trim()}
+                        onClick={handleSavePreset}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-40 text-[11px] text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                      >
+                        <Save className="h-3 w-3" />
+                        <span>Save</span>
+                      </button>
+                      <HoverTip side="bottom" text="Export saved mapping templates as JSON to share with colleagues.">
+                        <button
+                          type="button"
+                          onClick={handleExportPresetsJson}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>JSON</span>
+                        </button>
+                      </HoverTip>
+                      <HoverTip side="bottom" text="Import shared column mapping templates from a JSON file.">
+                        <button
+                          type="button"
+                          onClick={() => importPresetInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        >
+                          <Upload className="h-3 w-3" />
+                          <span>Import</span>
+                        </button>
+                      </HoverTip>
+                    </div>
+
+                    {presetNotice && (
+                      <div className="w-full text-[11px] text-emerald-700 dark:text-emerald-400 flex items-center justify-between gap-2">
+                        <span>{presetNotice}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPresetNotice(null)}
+                          className="text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-auto">
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
                       <tr>
@@ -943,6 +1409,7 @@ export default function DelimitedToMarcConverter({
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ) : activeView === 'duplicates' ? (
                 <DuplicatesInspectorView
@@ -989,6 +1456,18 @@ export default function DelimitedToMarcConverter({
                     placeholder="Filter title, author, ISBN, barcode…"
                     isLoading={isPreviewing}
                     itemLabel="records"
+                    yearFrom={yearFrom}
+                    yearTo={yearTo}
+                    onYearRangeChange={(from, to) => {
+                      setYearFrom(from);
+                      setYearTo(to);
+                      setPreviewOffset(0);
+                    }}
+                    onExportFiltered={
+                      hasFilter && filteredCount > 0 ? () => void handleExport(true) : undefined
+                    }
+                    isExportingFiltered={isExportingFiltered}
+                    exportFilteredLabel={`Export ${outputFormat.toUpperCase()} Matches`}
                     onPageChange={(nextOffset, nextLimit) => {
                       setPreviewOffset(nextOffset);
                       if (nextLimit !== undefined) setPreviewLimit(nextLimit);
@@ -1017,7 +1496,9 @@ export default function DelimitedToMarcConverter({
                         </button>
                         <button
                           type="button"
-                          onClick={() => refreshMarcPreview(previewOffset, previewLimit, previewQuery)}
+                          onClick={() =>
+                            refreshMarcPreview(previewOffset, previewLimit, previewQuery, undefined, yearFrom, yearTo)
+                          }
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
                         >
                           <RefreshCw className="h-3 w-3" />
@@ -1029,16 +1510,24 @@ export default function DelimitedToMarcConverter({
                   <RowSelectionBar
                     selectedCount={selectedIndices.size}
                     deletedCount={deletedIndices.size}
+                    editedCount={editedRowCount}
                     totalCount={recordCount}
                     onDeleteSelected={handleDeleteSelected}
                     onClearSelection={() => setSelectedIndices(new Set())}
                     onRestoreAll={() => setDeletedIndices(new Set())}
+                    onResetEdits={() => {
+                      setCellEdits({});
+                      setEditingRowIndex(null);
+                    }}
                   />
                   <div className="flex-1 overflow-auto p-3 flex flex-col gap-3">
                     {previewRecords.length > 0 ? (
                       previewRecords.map((rec) => {
                         const isDeleted = deletedIndices.has(rec.index);
                         const isSelected = selectedIndices.has(rec.index);
+                        const rowInfo = previewRowData[rec.index];
+                        const isEditingThis = editingRowIndex === rec.index && Boolean(rowInfo);
+                        const isRowEdited = Boolean(rowInfo && cellEdits[rowInfo.origIndex]);
                         return (
                           <div
                             key={rec.index}
@@ -1047,7 +1536,9 @@ export default function DelimitedToMarcConverter({
                                 ? 'border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20 opacity-65'
                                 : isSelected
                                   ? 'border-[#0F4C81] dark:border-blue-500 bg-[#F7FAFE] dark:bg-[#161F2C]'
-                                  : 'border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619]'
+                                  : isRowEdited
+                                    ? 'border-blue-300 dark:border-blue-700 bg-white dark:bg-[#141619]'
+                                    : 'border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619]'
                             }`}
                           >
                             <div className="px-2.5 py-1.5 border-b border-[#EAEAEA] dark:border-[#242932] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
@@ -1077,34 +1568,111 @@ export default function DelimitedToMarcConverter({
                                     {rec.identifier}
                                   </span>
                                 )}
+                                {isRowEdited && !isDeleted && (
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 font-mono text-[9.5px] text-blue-700 dark:text-blue-300 shrink-0">
+                                    edited
+                                  </span>
+                                )}
                                 {isDeleted && (
                                   <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[9.5px] text-rose-700 dark:text-rose-300 shrink-0">
                                     Deleted
                                   </span>
                                 )}
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => toggleDeleteRow(rec.index)}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer shrink-0 ${
-                                  isDeleted
-                                    ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
-                                    : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
-                                }`}
-                              >
-                                {isDeleted ? (
-                                  <>
-                                    <RotateCcw className="h-3 w-3" />
-                                    <span>Restore</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Trash2 className="h-3 w-3" />
-                                    <span>Delete</span>
-                                  </>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {rowInfo && !isDeleted && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      isEditingThis ? setEditingRowIndex(null) : handleStartEditRow(rec.index)
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                      isEditingThis
+                                        ? 'bg-[#0F4C81] text-white'
+                                        : 'text-zinc-600 dark:text-zinc-300 hover:text-[#0F4C81] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B]'
+                                    }`}
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                    <span>{isEditingThis ? 'Close Editor' : 'Edit Values'}</span>
+                                  </button>
                                 )}
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDeleteRow(rec.index)}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                    isDeleted
+                                      ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                                      : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                  }`}
+                                >
+                                  {isDeleted ? (
+                                    <>
+                                      <RotateCcw className="h-3 w-3" />
+                                      <span>Restore</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Delete</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
                             </div>
+
+                            {isEditingThis && rowInfo && (
+                              <div className="p-2.5 border-b border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2 text-xs">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {Object.keys(rowInfo.values).map((colName) => (
+                                    <label key={colName} className="flex flex-col gap-0.5">
+                                      <span className="font-mono text-[10px] text-zinc-600 dark:text-zinc-400 truncate">
+                                        {colName}
+                                      </span>
+                                      <input
+                                        type="text"
+                                        value={editDraft[colName] ?? ''}
+                                        onChange={(e) =>
+                                          setEditDraft((prev) => ({ ...prev, [colName]: e.target.value }))
+                                        }
+                                        className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                                      />
+                                    </label>
+                                  ))}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <div>
+                                    {isRowEdited && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRevertRowEdit(rowInfo.origIndex)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] cursor-pointer"
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                        <span>Revert Row</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingRowIndex(null)}
+                                      className="px-2.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 text-[11px] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSaveRowEdit(rec.index)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 text-white text-[11px] font-medium cursor-pointer"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                      <span>Apply Row Edit</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
                             <div className="p-2.5 overflow-x-auto">
                               <MarcSyntaxBlock text={rec.mrk} />
                             </div>
@@ -1115,8 +1683,8 @@ export default function DelimitedToMarcConverter({
                       <MarcSyntaxBlock text={previewMrk} />
                     ) : (
                       <p className="text-xs text-zinc-500">
-                        {previewQuery.trim()
-                          ? `No rows matched "${previewQuery}".`
+                        {hasFilter
+                          ? 'No rows matched your search / year filter.'
                           : 'No MARC records generated yet.'}
                       </p>
                     )}
@@ -1267,6 +1835,137 @@ export default function DelimitedToMarcConverter({
                 </div>
               </HoverTip>
 
+              {/* Default Koha 952 Holdings Builder (#12) */}
+              <div className="p-2.5 rounded border border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619] flex flex-col gap-2">
+                <HoverTip
+                  side="left"
+                  block
+                  heading="Default Koha 952 Item Holdings"
+                  text="Automatically adds a Koha 952 item record (using your saved Library Defaults) to rows that don't already have 952 columns in the spreadsheet."
+                >
+                  <label className="flex items-center gap-2 font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={defaultKoha952.enabled}
+                      onChange={(e) =>
+                        setDefaultKoha952((prev) => ({ ...prev, enabled: e.target.checked }))
+                      }
+                      className="accent-[#0F4C81]"
+                    />
+                    <span>Add default Koha 952 item</span>
+                  </label>
+                </HoverTip>
+
+                {defaultKoha952.enabled && (
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$a Home Branch</span>
+                      <input
+                        type="text"
+                        value={defaultKoha952.homeBranch}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({
+                            ...prev,
+                            homeBranch: e.target.value,
+                            holdingBranch: prev.holdingBranch === prev.homeBranch ? e.target.value : prev.holdingBranch,
+                          }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$b Holding</span>
+                      <input
+                        type="text"
+                        value={defaultKoha952.holdingBranch}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, holdingBranch: e.target.value }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$c Location</span>
+                      <input
+                        type="text"
+                        value={defaultKoha952.location}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, location: e.target.value }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$y Item Type</span>
+                      <input
+                        type="text"
+                        value={defaultKoha952.itemType}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, itemType: e.target.value }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="col-span-2 flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$o Call Number Source</span>
+                      <select
+                        value={defaultKoha952.callNumberSource}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({
+                            ...prev,
+                            callNumberSource: e.target.value as DefaultKoha952Config['callNumberSource'],
+                          }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      >
+                        <option value="auto">Auto (050 → 082)</option>
+                        <option value="050">LC Call # (050)</option>
+                        <option value="082">Dewey (082)</option>
+                        <option value="none">None</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$p Prefix (opt)</span>
+                      <input
+                        type="text"
+                        value={defaultKoha952.barcodePrefix}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, barcodePrefix: e.target.value }))
+                        }
+                        placeholder="ACC-"
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">Start #</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={defaultKoha952.barcodeStart}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({
+                            ...prev,
+                            barcodeStart: e.target.value.replace(/[^\d]/g, '') || '1',
+                          }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                      />
+                    </label>
+                    <label className="col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={defaultKoha952.onlyIfMissing}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, onlyIfMissing: e.target.checked }))
+                        }
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Only add if row has no 952</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
               {(duplicateCount > 0 || deduplicate) && (
                 <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex flex-col gap-2">
                   <div className="flex items-center justify-between">
@@ -1340,7 +2039,7 @@ export default function DelimitedToMarcConverter({
 
               <button
                 type="button"
-                onClick={handleExport}
+                onClick={() => void handleExport(false)}
                 disabled={isExporting || mappedCount === 0 || (recordCount > 0 && deletedIndices.size >= recordCount)}
                 className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
               >
@@ -1353,7 +2052,7 @@ export default function DelimitedToMarcConverter({
                   <>
                     <Download className="h-3.5 w-3.5" />
                     <span>
-                      Export {outputFormat.toUpperCase()} ({Math.max(0, recordCount - deletedIndices.size).toLocaleString()} rec)
+                      Export {outputFormat.toUpperCase()} ({activeExportCount.toLocaleString()} rec)
                     </span>
                   </>
                 )}
@@ -1364,7 +2063,7 @@ export default function DelimitedToMarcConverter({
                   side="left"
                   block
                   heading="Advanced MARC21 Editing"
-                  text="Converts your mapped spreadsheet rows (with Koha 952/942, RDA, optional ISBN enrichment & deletions applied) into .mrk and opens them straight inside MARC21 Workbench for Breaker editing, batch presets, authority lookup, and QA."
+                  text="Converts your mapped spreadsheet rows (with Koha 952/942, RDA, inline edits, optional ISBN enrichment & deletions applied) into .mrk and opens them straight inside MARC21 Workbench for Breaker editing, batch presets, authority lookup, and QA."
                 >
                   <button
                     type="button"
@@ -1386,6 +2085,73 @@ export default function DelimitedToMarcConverter({
                     </span>
                   </button>
                 </HoverTip>
+              )}
+
+              {/* File Split for Koha Staging (.zip) (#12) */}
+              {activeExportCount > 1 && (
+                <div className="pt-2 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSplitPanel((prev) => !prev)}
+                    className="flex items-center justify-between text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Scissors className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
+                      <span>Split for Koha Staging (.zip)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-400">
+                      {showSplitPanel ? 'Hide' : 'Show'}
+                    </span>
+                  </button>
+                  {showSplitPanel && (
+                    <div className="p-2 rounded border border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619] flex flex-col gap-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-zinc-600 dark:text-zinc-400">Records / file:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={limits.maxRecords}
+                          value={splitChunkSize}
+                          onChange={(e) => setSplitChunkSize(Math.max(1, Number(e.target.value) || 1000))}
+                          className="w-20 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-right text-zinc-900 dark:text-zinc-100"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[500, 1000, 2500].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setSplitChunkSize(n)}
+                            className={`flex-1 py-0.5 rounded border font-mono text-[10px] cursor-pointer ${
+                              splitChunkSize === n
+                                ? 'border-[#0F4C81] bg-[#EEF4FA] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                                : 'border-[#D4D4D4] dark:border-[#323842] text-zinc-600 dark:text-zinc-400'
+                            }`}
+                          >
+                            {n.toLocaleString()}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSplitting || mappedCount === 0}
+                        onClick={handleSplitExport}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#F7F7F7] dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-45 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] cursor-pointer"
+                      >
+                        {isSplitting ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Scissors className="h-3 w-3" />
+                        )}
+                        <span>
+                          {isSplitting
+                            ? 'Splitting…'
+                            : `Split into ${estimatedSplitParts} ${outputFormat.toUpperCase()} File${estimatedSplitParts === 1 ? '' : 's'} (.zip)`}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
 
               {error && (

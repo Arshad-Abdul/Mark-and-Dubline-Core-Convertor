@@ -1,3 +1,6 @@
+import ExcelJS from 'exceljs';
+import { MAX_XLSX_RECORDS } from './httpUtils.js';
+
 // Shared Dublin Core normalization helpers used by Scopus and Web of Science converters.
 
 export const LANGUAGE_ISO = {
@@ -410,4 +413,387 @@ export function applyDublinCoreDeduplication(
     removedCount: memberToDrop.size,
     mergedCount,
   };
+}
+
+export function parseJsonSafe(raw, fallback) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(String(raw));
+  } catch {
+    return fallback;
+  }
+}
+
+export function extractYear4(raw) {
+  const m = String(raw || '').match(/\b(1[5-9]\d{2}|20\d{2}|2100)\b/);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+export function matchesYearRange(yearRaw, yearFrom, yearTo) {
+  const yFrom =
+    yearFrom !== undefined && yearFrom !== null && String(yearFrom).trim() !== ''
+      ? parseInt(String(yearFrom).trim(), 10)
+      : null;
+  const yTo =
+    yearTo !== undefined && yearTo !== null && String(yearTo).trim() !== ''
+      ? parseInt(String(yearTo).trim(), 10)
+      : null;
+  if ((yFrom === null || Number.isNaN(yFrom)) && (yTo === null || Number.isNaN(yTo))) {
+    return true;
+  }
+  const yr = extractYear4(yearRaw);
+  if (yr === null) return false;
+  if (yFrom !== null && !Number.isNaN(yFrom) && yr < yFrom) return false;
+  if (yTo !== null && !Number.isNaN(yTo) && yr > yTo) return false;
+  return true;
+}
+
+/**
+ * Validates a full Dublin Core grid (header + rows) for common DSpace import errors
+ * and metadata quality gaps (missing title/author/DOI/abstract, invalid year, oversized >32K,
+ * and CrossRef retracted papers).
+ */
+export function validateDublinCoreGrid(
+  header,
+  rows,
+  { deletedIndices = null, retractedIndices = null, maxIssues = 250 } = {},
+) {
+  const parsedDel = parseJsonSafe(deletedIndices, []);
+  const deletedSet =
+    deletedIndices instanceof Set
+      ? deletedIndices
+      : new Set(Array.isArray(parsedDel) ? parsedDel.map(Number) : []);
+  const parsedRet = parseJsonSafe(retractedIndices, []);
+  const retractedSet =
+    retractedIndices instanceof Set
+      ? retractedIndices
+      : new Set(Array.isArray(parsedRet) ? parsedRet.map(Number) : []);
+
+  const idxTitle = header.indexOf('dc.title');
+  const idxAuthor = header.indexOf('dc.contributor.author');
+  const idxYear = header.indexOf('dc.date.issued');
+  const idxDoi = header.indexOf('dc.identifier.doi');
+  const idxAbs = header.indexOf('dc.description.abstract');
+  const idxRetract = header.indexOf('retraction_status');
+
+  const summary = {
+    totalActive: 0,
+    cleanRows: 0,
+    missingTitle: 0,
+    missingAuthor: 0,
+    invalidYear: 0,
+    missingDoi: 0,
+    missingAbstract: 0,
+    oversizedField: 0,
+    retracted: 0,
+    totalIssues: 0,
+  };
+
+  const issues = [];
+  const pushIssue = (rowIndex, kind, severity, field, message, titlePreview) => {
+    summary.totalIssues += 1;
+    if (issues.length < maxIssues) {
+      issues.push({
+        rowIndex,
+        kind,
+        severity,
+        field,
+        message,
+        title: titlePreview,
+      });
+    }
+  };
+
+  for (let i = 0; i < rows.length; i += 1) {
+    if (deletedSet.has(i)) continue;
+    summary.totalActive += 1;
+    const row = rows[i] || [];
+    const title = idxTitle >= 0 ? String(row[idxTitle] || '').trim() : '';
+    const titlePreview = title.slice(0, 120) || `(Row #${i + 1})`;
+    let hasIssue = false;
+
+    if (idxTitle >= 0 && !title) {
+      summary.missingTitle += 1;
+      hasIssue = true;
+      pushIssue(i, 'missingTitle', 'error', 'dc.title', 'Missing title (required by DSpace).', titlePreview);
+    }
+
+    if (idxAuthor >= 0 && !String(row[idxAuthor] || '').trim()) {
+      summary.missingAuthor += 1;
+      hasIssue = true;
+      pushIssue(i, 'missingAuthor', 'warning', 'dc.contributor.author', 'Missing author(s).', titlePreview);
+    }
+
+    if (idxYear >= 0) {
+      const rawYear = String(row[idxYear] || '').trim();
+      if (!rawYear || extractYear4(rawYear) === null) {
+        summary.invalidYear += 1;
+        hasIssue = true;
+        pushIssue(
+          i,
+          'invalidYear',
+          'warning',
+          'dc.date.issued',
+          rawYear ? `Invalid publication year "${rawYear.slice(0, 30)}".` : 'Missing publication year.',
+          titlePreview,
+        );
+      }
+    }
+
+    if (idxDoi >= 0 && !String(row[idxDoi] || '').trim()) {
+      summary.missingDoi += 1;
+      hasIssue = true;
+      pushIssue(i, 'missingDoi', 'info', 'dc.identifier.doi', 'Missing DOI.', titlePreview);
+    }
+
+    if (idxAbs >= 0 && String(row[idxAbs] || '').trim().length < 30) {
+      summary.missingAbstract += 1;
+      hasIssue = true;
+      pushIssue(
+        i,
+        'missingAbstract',
+        'info',
+        'dc.description.abstract',
+        'Missing or very short abstract (< 30 chars).',
+        titlePreview,
+      );
+    }
+
+    const isRetracted =
+      retractedSet.has(i) ||
+      (idxRetract >= 0 && /retract/i.test(String(row[idxRetract] || '')));
+    if (isRetracted) {
+      summary.retracted += 1;
+      hasIssue = true;
+      pushIssue(
+        i,
+        'retracted',
+        'error',
+        'retraction_status',
+        'Flagged as Retracted by CrossRef — verify or delete before DSpace upload.',
+        titlePreview,
+      );
+    }
+
+    for (let c = 0; c < header.length; c += 1) {
+      const val = String(row[c] ?? '');
+      if (val.length > 32767) {
+        summary.oversizedField += 1;
+        hasIssue = true;
+        pushIssue(
+          i,
+          'oversizedField',
+          'error',
+          header[c],
+          `Cell length (${val.length.toLocaleString()} chars) exceeds Excel's 32,767-char cell limit.`,
+          titlePreview,
+        );
+        break;
+      }
+    }
+
+    if (!hasIssue) summary.cleanRows += 1;
+  }
+
+  return {
+    summary,
+    issues,
+    truncated: summary.totalIssues > maxIssues,
+  };
+}
+
+/**
+ * Applies user-driven grid edits, bulk column fills, custom constant columns,
+ * column selection, deleted-row filtering, and optional search/year subset filtering
+ * identically across Preview, CSV/XLSX Export, Enriched Export, and MARC21 handoff.
+ */
+export function applyDublinCoreUserTransforms(
+  baseHeader,
+  baseRows,
+  {
+    collectionHandle,
+    customColumns = null,
+    bulkFill = null,
+    cellEdits = null,
+    includeColumns = null,
+    deletedIndices = null,
+    searchQuery = '',
+    yearFrom = '',
+    yearTo = '',
+    filterRows = false,
+    applyColumnFilter = false,
+  } = {},
+) {
+  let header = [...baseHeader];
+  let rows = baseRows.map((r) => [...r]);
+
+  // 1. Ensure collection handle is synced if provided explicitly
+  if (collectionHandle !== undefined) {
+    const colIdx = header.indexOf('collection');
+    if (colIdx >= 0) {
+      const cleanHandle = String(collectionHandle || '').trim();
+      for (const r of rows) r[colIdx] = cleanHandle;
+    }
+  }
+
+  // 2. Append custom constant columns (e.g. dc.contributor.department = CSE)
+  const parsedCustom = parseJsonSafe(customColumns, []);
+  if (Array.isArray(parsedCustom) && parsedCustom.length > 0) {
+    for (const item of parsedCustom) {
+      const colName = String(item?.name || '').trim();
+      if (!colName || !/^[a-zA-Z0-9_.-]{1,80}$/.test(colName)) continue;
+      const val = stripLineBreaks(item?.value ?? '');
+      let colIdx = header.indexOf(colName);
+      if (colIdx === -1) {
+        header.push(colName);
+        colIdx = header.length - 1;
+        for (const r of rows) r.push(val);
+      } else {
+        for (const r of rows) r[colIdx] = val;
+      }
+    }
+  }
+
+  // 3. Apply bulk column fill ({ [colName]: { value, onlyIfEmpty } })
+  const parsedBulk = parseJsonSafe(bulkFill, {});
+  if (parsedBulk && typeof parsedBulk === 'object' && !Array.isArray(parsedBulk)) {
+    for (const [colName, spec] of Object.entries(parsedBulk)) {
+      const colIdx = header.indexOf(colName);
+      if (colIdx < 0) continue;
+      const fillVal = stripLineBreaks(typeof spec === 'string' ? spec : spec?.value ?? '');
+      const onlyIfEmpty = typeof spec === 'object' && spec !== null ? Boolean(spec.onlyIfEmpty) : false;
+      for (const r of rows) {
+        const cur = String(r[colIdx] ?? '').trim();
+        if (!onlyIfEmpty || !cur) {
+          r[colIdx] = fillVal;
+        }
+      }
+    }
+  }
+
+  // 4. Apply inline cell edits ({ [rowIdx]: { [colName]: value } })
+  const parsedEdits = parseJsonSafe(cellEdits, {});
+  if (parsedEdits && typeof parsedEdits === 'object' && !Array.isArray(parsedEdits)) {
+    for (const [rowKey, colMap] of Object.entries(parsedEdits)) {
+      const rIdx = parseInt(rowKey, 10);
+      if (!Number.isInteger(rIdx) || rIdx < 0 || rIdx >= rows.length) continue;
+      if (!colMap || typeof colMap !== 'object') continue;
+      for (const [colName, newVal] of Object.entries(colMap)) {
+        const colIdx = header.indexOf(colName);
+        if (colIdx >= 0) {
+          rows[rIdx][colIdx] = stripLineBreaks(newVal ?? '');
+        }
+      }
+    }
+  }
+
+  const allHeader = [...header];
+  const allRows = rows;
+
+  // 5. Filter rows (deleted + optional searchQuery + yearFrom/yearTo)
+  const parsedDel = parseJsonSafe(deletedIndices, []);
+  const deletedSet =
+    deletedIndices instanceof Set
+      ? deletedIndices
+      : new Set(Array.isArray(parsedDel) ? parsedDel.map(Number) : []);
+
+  const q = String(searchQuery || '').trim().toLowerCase();
+  const yearIdx = header.indexOf('dc.date.issued');
+  const hasYearFilter =
+    Boolean(String(yearFrom || '').trim()) || Boolean(String(yearTo || '').trim());
+
+  let keptIndices = rows.map((_, idx) => idx);
+  if (filterRows) {
+    keptIndices = keptIndices.filter((idx) => {
+      if (deletedSet.has(idx)) return false;
+      const r = rows[idx];
+      if (hasYearFilter && yearIdx >= 0 && !matchesYearRange(r[yearIdx], yearFrom, yearTo)) {
+        return false;
+      }
+      if (q) {
+        const matched = r.some((cell) => String(cell ?? '').toLowerCase().includes(q));
+        if (!matched) return false;
+      }
+      return true;
+    });
+  }
+
+  let outRows = keptIndices.map((idx) => rows[idx]);
+
+  // 6. Optional output column selection (keeps order, skips unchecked columns)
+  const parsedInclude = parseJsonSafe(includeColumns, null);
+  if (applyColumnFilter && Array.isArray(parsedInclude) && parsedInclude.length > 0) {
+    const incSet = new Set(parsedInclude.map(String));
+    const keepColIndices = header
+      .map((col, idx) => (incSet.has(col) ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (keepColIndices.length > 0) {
+      header = keepColIndices.map((idx) => header[idx]);
+      outRows = outRows.map((r) => keepColIndices.map((idx) => r[idx] ?? ''));
+    }
+  }
+
+  return {
+    allHeader,
+    allRows,
+    header,
+    rows: outRows,
+    rowIndices: keptIndices,
+  };
+}
+
+/**
+ * Generates a formatted, text-safe Excel (.xlsx) workbook from Dublin Core rows
+ * so DOIs, ISSNs, ISBNs, and years never turn into scientific notation or dates in Excel.
+ */
+export async function buildDublinCoreXlsxBuffer(header, rows, sheetName = 'Dublin Core') {
+  if (rows.length > MAX_XLSX_RECORDS) {
+    const err = new Error(
+      `Excel (.xlsx) export is limited to ${MAX_XLSX_RECORDS.toLocaleString()} records on this server (file has ${rows.length.toLocaleString()}). Export as CSV for larger datasets.`,
+    );
+    err.status = 413;
+    throw err;
+  }
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'MARC Workbench';
+  workbook.created = new Date();
+  const safeName =
+    String(sheetName || 'Dublin Core')
+      .replace(/[*?:\\/[\]]/g, '')
+      .slice(0, 31) || 'Dublin Core';
+  const sheet = workbook.addWorksheet(safeName, {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  const headerRow = sheet.addRow(header);
+  headerRow.font = { bold: true, color: { argb: 'FF0F4C81' }, size: 10 };
+  headerRow.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFEEF4FA' },
+  };
+  headerRow.alignment = { vertical: 'middle' };
+
+  const colWidths = header.map((h) => Math.max(12, Math.min(48, String(h).length + 3)));
+
+  for (const r of rows) {
+    const safeCells = header.map((_, cIdx) => {
+      const s = String(r[cIdx] ?? '');
+      const clipped = s.length > 32760 ? `${s.slice(0, 32757)}...` : s;
+      if (clipped.length + 2 > colWidths[cIdx]) {
+        colWidths[cIdx] = Math.min(52, clipped.length + 2);
+      }
+      return clipped;
+    });
+    const xlRow = sheet.addRow(safeCells);
+    xlRow.eachCell({ includeEmpty: false }, (cell) => {
+      cell.numFmt = '@';
+    });
+  }
+
+  sheet.columns = header.map((_, idx) => ({ width: colWidths[idx] }));
+  const buf = await workbook.xlsx.writeBuffer();
+  return Buffer.from(buf);
 }

@@ -71,6 +71,7 @@ app.use(
       'X-Warnings-Count',
       'X-Warnings',
       'X-File-Count',
+      'X-Merged-Breakdown',
     ],
   }),
 );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
@@ -10,7 +10,9 @@ import {
   Download,
   FolderOpen,
   Globe,
+  Layers,
   Loader2,
+  Plus,
   RotateCcw,
   Search,
   Trash2,
@@ -22,6 +24,7 @@ import {
   deleteUploadSession,
   exportEnrichedDublinCoreApi,
   importScholarlyWorksApi,
+  mergeModuleFilesApi,
   readErrorMessage,
   searchOpenAlexAuthorsApi,
 } from '../api';
@@ -42,8 +45,13 @@ import {
 } from '../constants/sampleFiles';
 import type {
   CsvEncoding,
+  DcBulkFillMap,
+  DcCellEditsMap,
+  DcCustomColumn,
   DcDedupMatchBy,
   DcDedupStrategy,
+  DcQaIssue,
+  DcQaSummary,
   DublinCoreDuplicate,
   DuplicateGroup,
   HistoryEntry,
@@ -61,6 +69,9 @@ import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
 import RowSelectionBar from './RowSelectionBar';
 import DuplicatesInspectorView from './DuplicatesInspectorView';
+import DublinCoreDataGrid from './DublinCoreDataGrid';
+import DublinCoreQaView from './DublinCoreQaView';
+import DublinCoreColumnsView from './DublinCoreColumnsView';
 import { CITATION_MATCH_BY_OPTIONS, DC_DEDUP_STRATEGY_OPTIONS } from '../constants/dedupOptions';
 
 interface CitationMarcPreviewRecord {
@@ -84,6 +95,9 @@ interface CitationPreview {
   duplicateReasons?: Record<string, number>;
   duplicateGroups?: DuplicateGroup[];
   truncatedGroups?: boolean;
+  qaSummary?: DcQaSummary;
+  qaIssues?: DcQaIssue[];
+  qaTruncated?: boolean;
   header: string[];
   rows: string[][];
   previewCount: number;
@@ -112,8 +126,8 @@ interface CitationConverterProps {
   onOpenInMarcWorkbench?: (file: File, sourceLabel: string) => void;
 }
 
-type CitationView = 'dc' | 'marc' | 'duplicates';
-type ExportTarget = 'dspace-csv' | 'mrc' | 'mrk' | 'marcxml';
+type CitationView = 'dc' | 'marc' | 'qa' | 'duplicates' | 'columns';
+type ExportTarget = 'dspace-csv' | 'dspace-xlsx' | 'mrc' | 'mrk' | 'marcxml';
 
 const HANDLE_STORAGE_KEY = 'dspace-collection-handle';
 
@@ -131,6 +145,10 @@ export default function CitationConverter({
   onOpenInMarcWorkbench,
 }: CitationConverterProps) {
   const [file, setFile] = useState<File | null>(null);
+  const [sourceFiles, setSourceFiles] = useState<File[]>([]);
+  const [mergedBreakdown, setMergedBreakdown] = useState<Array<{ filename: string; records: number }>>([]);
+  const [isMergingFiles, setIsMergingFiles] = useState(false);
+
   const [target, setTarget] = useState<ExportTarget>('dspace-csv');
   const [collectionHandle, setCollectionHandle] = useState(loadSavedHandle);
   const [maxAuthors, setMaxAuthors] = useState(20);
@@ -146,12 +164,19 @@ export default function CitationConverter({
   const [pageOffset, setPageOffset] = useState(0);
   const [pageLimit, setPageLimit] = useState(50);
   const [searchQuery, setSearchQuery] = useState('');
+  const [yearFrom, setYearFrom] = useState('');
+  const [yearTo, setYearTo] = useState('');
   const [enrichedOverlay, setEnrichedOverlay] = useState<{
     header: string[];
     patches: Record<number, string[]>;
   } | null>(null);
+  const [retractedIndices, setRetractedIndices] = useState<number[]>([]);
   const [deletedIndices, setDeletedIndices] = useState<Set<number>>(new Set());
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [customColumns, setCustomColumns] = useState<DcCustomColumn[]>([]);
+  const [bulkFill, setBulkFill] = useState<DcBulkFillMap>({});
+  const [cellEdits, setCellEdits] = useState<DcCellEditsMap>({});
+  const [excludedColumns, setExcludedColumns] = useState<Set<string>>(new Set());
   const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -161,6 +186,26 @@ export default function CitationConverter({
     header: string[];
     patches: Record<number, string[]>;
   } | null>(null);
+  const extraPreviewRef = useRef({
+    yearFrom: '',
+    yearTo: '',
+    customColumns: [] as DcCustomColumn[],
+    bulkFill: {} as DcBulkFillMap,
+    cellEdits: {} as DcCellEditsMap,
+    deletedIndices: new Set<number>(),
+    retractedIndices: [] as number[],
+  });
+  useEffect(() => {
+    extraPreviewRef.current = {
+      yearFrom,
+      yearTo,
+      customColumns,
+      bulkFill,
+      cellEdits,
+      deletedIndices,
+      retractedIndices,
+    };
+  });
 
   const [isDragging, setIsDragging] = useState(false);
   const [liveImportMode, setLiveImportMode] = useState<'ids' | 'orcid' | 'author' | 'institution'>('ids');
@@ -184,6 +229,7 @@ export default function CitationConverter({
   const liveAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const addFilesInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef<string | null>(null);
 
@@ -207,6 +253,15 @@ export default function CitationConverter({
       overlayOverride?: { header: string[]; patches: Record<number, string[]> } | null,
       targetMatchBy = 'smart',
       targetStrategy = 'richest',
+      extraOverride?: Partial<{
+        yearFrom: string;
+        yearTo: string;
+        customColumns: DcCustomColumn[];
+        bulkFill: DcBulkFillMap;
+        cellEdits: DcCellEditsMap;
+        deletedIndices: Set<number>;
+        retractedIndices: number[];
+      }>,
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -226,6 +281,7 @@ export default function CitationConverter({
 
       const activeOverlay =
         overlayOverride !== undefined ? overlayOverride : enrichedOverlayRef.current;
+      const ex = { ...extraPreviewRef.current, ...(extraOverride || {}) };
 
       const send = (sid: string | null) => {
         const form = new FormData();
@@ -239,6 +295,17 @@ export default function CitationConverter({
         form.append('offset', String(targetOffset));
         form.append('limit', String(targetLimit));
         if (targetQuery.trim()) form.append('query', targetQuery.trim());
+        if (ex.yearFrom.trim()) form.append('yearFrom', ex.yearFrom.trim());
+        if (ex.yearTo.trim()) form.append('yearTo', ex.yearTo.trim());
+        if (ex.customColumns.length > 0) form.append('customColumns', JSON.stringify(ex.customColumns));
+        if (Object.keys(ex.bulkFill).length > 0) form.append('bulkFill', JSON.stringify(ex.bulkFill));
+        if (Object.keys(ex.cellEdits).length > 0) form.append('cellEdits', JSON.stringify(ex.cellEdits));
+        if (ex.deletedIndices.size > 0) {
+          form.append('deletedIndices', JSON.stringify(Array.from(ex.deletedIndices)));
+        }
+        if (ex.retractedIndices.length > 0) {
+          form.append('retractedIndices', JSON.stringify(ex.retractedIndices));
+        }
         if (
           activeOverlay &&
           activeOverlay.header.length > 0 &&
@@ -286,21 +353,29 @@ export default function CitationConverter({
   );
 
   const handleSelectFile = useCallback(
-    (next: File | null, preserveLiveMeta = false) => {
+    (
+      next: File | null,
+      preserveLiveMeta = false,
+      mergedSources?: File[],
+      breakdown?: Array<{ filename: string; records: number }>,
+    ) => {
       if (!next && file) {
         const hasPendingWork =
           deletedIndices.size > 0 ||
+          Object.keys(cellEdits).length > 0 ||
+          Object.keys(bulkFill).length > 0 ||
+          customColumns.length > 0 ||
           Boolean(enrichedOverlayRef.current && Object.keys(enrichedOverlayRef.current.patches).length > 0);
         if (
           hasPendingWork &&
           !window.confirm(
-            'Clear loaded citations along with your deleted rows and Open APIs enrichment?',
+            'Clear loaded citations along with your edits, deleted rows, and Open APIs enrichment?',
           )
         ) {
           return;
         }
       }
-      if (next) {
+      if (next && !mergedSources) {
         const limitErr = validateFilesAgainstLimits([next], limits);
         if (limitErr) {
           setError(limitErr);
@@ -312,22 +387,82 @@ export default function CitationConverter({
         sessionIdRef.current = null;
       }
       setFile(next);
+      setSourceFiles(mergedSources ?? (next ? [next] : []));
+      setMergedBreakdown(breakdown ?? []);
       setDeduplicate(false);
       setDedupMatchBy('smart');
       setDedupStrategy('richest');
       setPageOffset(0);
       setSearchQuery('');
+      setYearFrom('');
+      setYearTo('');
       enrichedOverlayRef.current = null;
       setEnrichedOverlay(null);
+      setRetractedIndices([]);
       setDeletedIndices(new Set());
       setSelectedIndices(new Set());
+      setCustomColumns([]);
+      setBulkFill({});
+      setCellEdits({});
+      setExcludedColumns(new Set());
       if (!preserveLiveMeta) setLiveFetchMeta(null);
       setSuccess(null);
       setError(null);
-      setActiveView(target === 'dspace-csv' ? 'dc' : 'marc');
-      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '', null, 'smart', 'richest');
+      setActiveView(target === 'dspace-csv' || target === 'dspace-xlsx' ? 'dc' : 'marc');
+      fetchPreview(
+        next,
+        maxAuthors,
+        collectionHandle,
+        false,
+        false,
+        0,
+        pageLimit,
+        '',
+        null,
+        'smart',
+        'richest',
+        {
+          yearFrom: '',
+          yearTo: '',
+          customColumns: [],
+          bulkFill: {},
+          cellEdits: {},
+          deletedIndices: new Set(),
+          retractedIndices: [],
+        },
+      );
     },
-    [collectionHandle, deletedIndices.size, fetchPreview, file, limits, maxAuthors, pageLimit, target],
+    [bulkFill, cellEdits, collectionHandle, customColumns.length, deletedIndices.size, fetchPreview, file, limits, maxAuthors, pageLimit, target],
+  );
+
+  const handleIncomingFiles = useCallback(
+    async (incomingList: File[], append = false) => {
+      if (!incomingList || incomingList.length === 0) return;
+      const combined = append ? [...sourceFiles, ...incomingList] : [...incomingList];
+      if (combined.length === 1) {
+        handleSelectFile(combined[0]);
+        return;
+      }
+      const limitErr = validateFilesAgainstLimits(combined, limits);
+      if (limitErr) {
+        setError(limitErr);
+        return;
+      }
+      setIsMergingFiles(true);
+      setError(null);
+      try {
+        const merged = await mergeModuleFilesApi('citations', combined);
+        handleSelectFile(merged.file, false, combined, merged.perFile);
+        setSuccess(
+          `Merged ${merged.fileCount} BibTeX/RIS files (${merged.recordCount.toLocaleString()} total entries). Check Duplicates tab to clean overlaps.`,
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to merge citation files.');
+      } finally {
+        setIsMergingFiles(false);
+      }
+    },
+    [handleSelectFile, limits, sourceFiles],
   );
 
   const handleDeduplicateChange = (
@@ -341,8 +476,10 @@ export default function CitationConverter({
     setPageOffset(0);
     enrichedOverlayRef.current = null;
     setEnrichedOverlay(null);
+    setRetractedIndices([]);
     setDeletedIndices(new Set());
     setSelectedIndices(new Set());
+    setCellEdits({});
     if (file) {
       fetchPreview(
         file,
@@ -356,41 +493,182 @@ export default function CitationConverter({
         null,
         nextMatchBy,
         nextStrategy,
+        { deletedIndices: new Set(), retractedIndices: [], cellEdits: {} },
       );
     }
   };
 
   const handleDeleteBatch = (indices: number[]) => {
     if (indices.length === 0) return;
-    setDeletedIndices((prev) => {
-      const next = new Set(prev);
-      for (const idx of indices) next.add(idx);
-      return next;
-    });
+    const next = new Set(deletedIndices);
+    for (const idx of indices) next.add(idx);
+    setDeletedIndices(next);
     setSelectedIndices((prev) => {
-      const next = new Set(prev);
-      for (const idx of indices) next.delete(idx);
-      return next;
+      const cleaned = new Set(prev);
+      for (const idx of indices) cleaned.delete(idx);
+      return cleaned;
     });
+    if (file && activeView === 'qa') {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { deletedIndices: next },
+      );
+    }
   };
 
   const handleRestoreBatch = (indices: number[]) => {
     if (indices.length === 0) return;
-    setDeletedIndices((prev) => {
-      const next = new Set(prev);
-      for (const idx of indices) next.delete(idx);
-      return next;
-    });
+    const next = new Set(deletedIndices);
+    for (const idx of indices) next.delete(idx);
+    setDeletedIndices(next);
+    if (file && activeView === 'qa') {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { deletedIndices: next },
+      );
+    }
   };
 
   const handleTargetChange = (nextTarget: ExportTarget) => {
     setTarget(nextTarget);
-    if (nextTarget === 'dspace-csv' && activeView === 'marc') {
+    const isDc = nextTarget === 'dspace-csv' || nextTarget === 'dspace-xlsx';
+    if (isDc && activeView === 'marc') {
       setActiveView('dc');
-    } else if (nextTarget !== 'dspace-csv' && activeView === 'dc') {
+    } else if (!isDc && activeView === 'dc') {
       setActiveView('marc');
     }
   };
+
+  const handleEditCell = (rowIdx: number, colName: string, nextValue: string) => {
+    setCellEdits((prev) => ({
+      ...prev,
+      [rowIdx]: { ...(prev[rowIdx] || {}), [colName]: nextValue },
+    }));
+  };
+
+  const editedCellsCount = useMemo(() => {
+    let count = 0;
+    for (const rowMap of Object.values(cellEdits)) {
+      count += Object.keys(rowMap).length;
+    }
+    return count;
+  }, [cellEdits]);
+
+  const allOutputColumns = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (c: string) => {
+      if (!seen.has(c)) {
+        seen.add(c);
+        out.push(c);
+      }
+    };
+    for (const c of preview?.header || []) add(c);
+    if (enrichedOverlay) {
+      for (const c of enrichedOverlay.header) add(c);
+    }
+    for (const cc of customColumns) {
+      if (cc.name.trim()) add(cc.name.trim());
+    }
+    return out;
+  }, [customColumns, enrichedOverlay, preview?.header]);
+
+  const includedColumnsList = useMemo(
+    () => (excludedColumns.size > 0 ? allOutputColumns.filter((c) => !excludedColumns.has(c)) : undefined),
+    [allOutputColumns, excludedColumns],
+  );
+
+  const jumpToRowInGrid = useCallback(
+    (rowIdx: number) => {
+      const nextOffset = Math.floor(rowIdx / pageLimit) * pageLimit;
+      setSearchQuery('');
+      setYearFrom('');
+      setYearTo('');
+      setPageOffset(nextOffset);
+      setActiveView('dc');
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          deduplicate,
+          true,
+          nextOffset,
+          pageLimit,
+          '',
+          undefined,
+          dedupMatchBy,
+          dedupStrategy,
+          { yearFrom: '', yearTo: '' },
+        );
+      }
+    },
+    [collectionHandle, dedupMatchBy, dedupStrategy, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
+  );
+
+  const handleSwitchView = (v: CitationView) => {
+    setActiveView(v);
+    if ((v === 'qa' || v === 'marc') && file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+      );
+    }
+  };
+
+  const handleYearRangeChange = useCallback(
+    (nextFrom: string, nextTo: string) => {
+      setYearFrom(nextFrom);
+      setYearTo(nextTo);
+      setPageOffset(0);
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          deduplicate,
+          true,
+          0,
+          pageLimit,
+          searchQuery,
+          undefined,
+          dedupMatchBy,
+          dedupStrategy,
+          { yearFrom: nextFrom, yearTo: nextTo },
+        );
+      }
+    },
+    [collectionHandle, dedupMatchBy, dedupStrategy, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
+  );
 
   const toggleSelectRow = (idx: number) => {
     setSelectedIndices((prev) => {
@@ -444,6 +722,8 @@ export default function CitationConverter({
         form.append('dedupMatchBy', dedupMatchBy);
         form.append('dedupStrategy', dedupStrategy);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (Object.keys(bulkFill).length > 0) form.append('bulkFill', JSON.stringify(bulkFill));
+        if (Object.keys(cellEdits).length > 0) form.append('cellEdits', JSON.stringify(cellEdits));
         if (
           enrichedOverlay &&
           enrichedOverlay.header.length > 0 &&
@@ -529,11 +809,15 @@ export default function CitationConverter({
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (filteredOnly = false) => {
     if (!file) return;
     setIsExporting(true);
     setError(null);
     setSuccess(null);
+
+    const activeFilterQuery = filteredOnly ? searchQuery.trim() : '';
+    const activeYearFrom = filteredOnly ? yearFrom.trim() : '';
+    const activeYearTo = filteredOnly ? yearTo.trim() : '';
 
     try {
       const deletedArr = Array.from(deletedIndices);
@@ -543,7 +827,8 @@ export default function CitationConverter({
           Object.keys(enrichedOverlay.patches).length > 0,
       );
 
-      if (target === 'dspace-csv' && hasEnriched && enrichedOverlay) {
+      if ((target === 'dspace-csv' || target === 'dspace-xlsx') && hasEnriched && enrichedOverlay) {
+        const dcOutFmt = target === 'dspace-xlsx' ? 'xlsx' : 'csv';
         const res = await exportEnrichedDublinCoreApi({
           module: 'citations',
           file,
@@ -554,9 +839,17 @@ export default function CitationConverter({
           dedupMatchBy,
           dedupStrategy,
           csvEncoding,
+          outputFormat: dcOutFmt,
           enrichedHeader: enrichedOverlay.header,
           patches: enrichedOverlay.patches,
           deletedIndices: deletedArr,
+          customColumns,
+          bulkFill,
+          cellEdits,
+          includeColumns: includedColumnsList,
+          filterQuery: activeFilterQuery,
+          yearFrom: activeYearFrom,
+          yearTo: activeYearTo,
         });
         downloadBlob(res.blob, res.filename);
         setSuccess(`Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`);
@@ -565,7 +858,10 @@ export default function CitationConverter({
           tool: 'citations',
           filename: `${file.name} (enriched)`,
           outputFilename: res.filename,
-          outputLabel: `Enriched DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`,
+          outputLabel:
+            dcOutFmt === 'xlsx'
+              ? 'Enriched DSpace Excel'
+              : `Enriched DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`,
           recordCount: res.recordCount,
           warningsCount: 0,
           timestamp: Date.now(),
@@ -585,6 +881,13 @@ export default function CitationConverter({
         form.append('dedupMatchBy', dedupMatchBy);
         form.append('dedupStrategy', dedupStrategy);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (customColumns.length > 0) form.append('customColumns', JSON.stringify(customColumns));
+        if (Object.keys(bulkFill).length > 0) form.append('bulkFill', JSON.stringify(bulkFill));
+        if (Object.keys(cellEdits).length > 0) form.append('cellEdits', JSON.stringify(cellEdits));
+        if (includedColumnsList) form.append('includeColumns', JSON.stringify(includedColumnsList));
+        if (activeFilterQuery) form.append('filterQuery', activeFilterQuery);
+        if (activeYearFrom) form.append('yearFrom', activeYearFrom);
+        if (activeYearTo) form.append('yearTo', activeYearTo);
         if (hasEnriched && enrichedOverlay) {
           form.append('enrichedHeader', JSON.stringify(enrichedOverlay.header));
           form.append('patches', JSON.stringify(enrichedOverlay.patches));
@@ -598,7 +901,14 @@ export default function CitationConverter({
       }
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
 
-      const ext = target === 'dspace-csv' ? 'csv' : target === 'marcxml' ? 'xml' : target;
+      const ext =
+        target === 'dspace-csv'
+          ? 'csv'
+          : target === 'dspace-xlsx'
+            ? 'xlsx'
+            : target === 'marcxml'
+              ? 'xml'
+              : target;
       const fallback = `${file.name.replace(/\.[^.]+$/, '')}.${ext}`;
       const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback);
       const recordCount = Number(res.headers.get('X-Record-Count') || '0');
@@ -616,7 +926,9 @@ export default function CitationConverter({
         outputLabel:
           target === 'dspace-csv'
             ? `DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`
-            : `${hasEnriched ? 'Enriched ' : ''}MARC ${target}`,
+            : target === 'dspace-xlsx'
+              ? 'DSpace Excel (.xlsx)'
+              : `${hasEnriched ? 'Enriched ' : ''}MARC ${target}`,
         recordCount,
         warningsCount: 0,
         timestamp: Date.now(),
@@ -879,9 +1191,12 @@ export default function CitationConverter({
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
-    const dropped = e.dataTransfer.files?.[0];
-    if (dropped) handleSelectFile(dropped);
+    const dropped = Array.from(e.dataTransfer.files || []);
+    if (dropped.length > 0) handleIncomingFiles(dropped, Boolean(file));
   };
+
+  const retractedSet = useMemo(() => new Set(retractedIndices), [retractedIndices]);
+  const qaIssueCount = preview?.qaSummary?.totalIssues ?? 0;
 
   return (
     <div
@@ -894,11 +1209,24 @@ export default function CitationConverter({
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept=".bib,.bibtex,.ris,.txt"
         className="hidden"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleSelectFile(f);
+          const list = Array.from(e.target.files || []);
+          if (list.length > 0) handleIncomingFiles(list, false);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={addFilesInputRef}
+        type="file"
+        multiple
+        accept=".bib,.bibtex,.ris,.txt"
+        className="hidden"
+        onChange={(e) => {
+          const list = Array.from(e.target.files || []);
+          if (list.length > 0) handleIncomingFiles(list, true);
           e.target.value = '';
         }}
       />
@@ -906,7 +1234,9 @@ export default function CitationConverter({
       {isDragging && (
         <div className="absolute inset-0 z-40 bg-[#0F4C81]/10 dark:bg-blue-500/15 border-2 border-dashed border-[#0F4C81] dark:border-blue-400 flex items-center justify-center pointer-events-none">
           <div className="px-5 py-3 bg-white dark:bg-[#1B1E23] border border-[#0F4C81] dark:border-blue-400 text-xs font-semibold text-[#0F4C81] dark:text-blue-300">
-            Drop BibTeX (.bib) or RIS (.ris) file to convert
+            {file
+              ? 'Drop more .bib or .ris file(s) to merge & deduplicate with current citations'
+              : 'Drop single or multiple BibTeX (.bib) / RIS (.ris) files to merge & convert'}
           </div>
         </div>
       )}
@@ -1321,14 +1651,14 @@ export default function CitationConverter({
       ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
+            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
               <div role="tablist" aria-label="Citation views" className="flex items-center gap-0.5 h-full">
                 {(
                   [
                     [
                       'dc',
                       `DSpace Grid (${preview?.recordCount?.toLocaleString() ?? 0})`,
-                      'Browse and search ALL converted DSpace Dublin Core records (paginated 50/100/200 per page).',
+                      'Browse, search, year-filter, and double-click any cell to inline-edit DSpace Dublin Core records.',
                     ],
                     [
                       'marc',
@@ -1336,9 +1666,19 @@ export default function CitationConverter({
                       'Browse and search ALL references converted directly into MARC21 (.mrk) catalog records.',
                     ],
                     [
+                      'qa',
+                      `QA${qaIssueCount > 0 ? ` (${qaIssueCount})` : ''}`,
+                      'DSpace pre-import quality validator: checks missing titles, authors, DOIs, abstracts, invalid years & retracted papers.',
+                    ],
+                    [
                       'duplicates',
                       `Duplicates (${preview?.duplicateCount ?? 0})`,
-                      'Shows entries sharing the same DOI or Title so you can deduplicate them before export.',
+                      'Inspect grouped duplicate entries by DOI, Title + Year, or Title — keep richest, merge best fields, or selectively delete.',
+                    ],
+                    [
+                      'columns',
+                      `Columns (${allOutputColumns.length - excludedColumns.size}/${allOutputColumns.length})`,
+                      'Choose output DSpace columns, add custom constant columns (e.g. Department), and bulk-fill blank cells.',
                     ],
                   ] as [CitationView, string, string][]
                 ).map(([v, label, tip]) => (
@@ -1347,7 +1687,7 @@ export default function CitationConverter({
                       type="button"
                       role="tab"
                       aria-selected={activeView === v}
-                      onClick={() => setActiveView(v)}
+                      onClick={() => handleSwitchView(v)}
                       className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
                         activeView === v
                           ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
@@ -1361,6 +1701,17 @@ export default function CitationConverter({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                <HoverTip side="bottom" text="Merge additional .bib or .ris reference files (e.g. Zotero + Mendeley) into this workspace.">
+                  <button
+                    type="button"
+                    disabled={isMergingFiles}
+                    onClick={() => addFilesInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81]/60 dark:border-blue-500/60 bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] cursor-pointer"
+                  >
+                    {isMergingFiles ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
+                    <span>Add Files</span>
+                  </button>
+                </HoverTip>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -1370,7 +1721,7 @@ export default function CitationConverter({
                 </button>
                 <HoverTip
                   side="bottom"
-                  text="Clear loaded citations, deleted rows, and enrichment to start fresh."
+                  text="Clear loaded citations, edits, deleted rows, and enrichment to start fresh."
                 >
                   <button
                     type="button"
@@ -1383,6 +1734,16 @@ export default function CitationConverter({
                 </HoverTip>
               </div>
             </div>
+
+            {mergedBreakdown.length > 1 && (
+              <div className="px-3 py-1 border-b border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#EEF4FA] dark:bg-[#16202C] flex flex-wrap items-center gap-2 text-[11px] text-[#0F4C81] dark:text-blue-200 shrink-0">
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Merged <strong>{mergedBreakdown.length} files</strong>:{' '}
+                  {mergedBreakdown.map((b) => `${b.filename} (${b.records})`).join(' · ')}
+                </span>
+              </div>
+            )}
 
             {liveFetchMeta && (
               <div className="px-3 py-1.5 border-b border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#EEF4FA] dark:bg-[#16202C] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
@@ -1422,165 +1783,72 @@ export default function CitationConverter({
             )}
 
             <div className="flex-1 min-h-0 overflow-hidden relative">
-              {isLoading && (
+              {(isLoading || isMergingFiles) && (
                 <div className="absolute inset-0 z-20 bg-white/75 dark:bg-[#141619]/75 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
                   <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81] dark:text-blue-400" />
-                  <span>Parsing citations…</span>
+                  <span>{isMergingFiles ? 'Merging citation files…' : 'Parsing citations…'}</span>
                 </div>
               )}
 
-              {activeView === 'dc' && preview && (() => {
-                const activeHeader = enrichedOverlay?.header || preview.header;
-                const baseColMap = activeHeader.map((col) => preview.header.indexOf(col));
-                const pageTrueIndices = preview.rows.map(
-                  (_, rIdx) => preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx,
-                );
-                const activePageIndices = pageTrueIndices.filter((idx) => !deletedIndices.has(idx));
-                const allPageSelected =
-                  activePageIndices.length > 0 &&
-                  activePageIndices.every((idx) => selectedIndices.has(idx));
-                return (
-                  <div className="h-full flex flex-col">
-                    <PaginationToolbar
-                      offset={preview.offset ?? pageOffset}
-                      limit={preview.limit ?? pageLimit}
-                      totalCount={preview.recordCount}
-                      filteredCount={preview.filteredCount ?? preview.recordCount}
-                      query={searchQuery}
-                      placeholder="Filter title, author, DOI, journal, year…"
-                      isLoading={isLoading}
-                      onPageChange={handlePageChange}
-                      onSearch={handleSearchChange}
-                    />
-                    <RowSelectionBar
-                      selectedCount={selectedIndices.size}
-                      deletedCount={deletedIndices.size}
-                      totalCount={preview.recordCount}
-                      onDeleteSelected={handleDeleteSelected}
-                      onClearSelection={() => setSelectedIndices(new Set())}
-                      onRestoreAll={() => setDeletedIndices(new Set())}
-                    />
-                    <div className="flex-1 overflow-auto">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
-                          <tr>
-                            <th className="py-1.5 px-2 border-r border-[#DCDCDC] dark:border-[#2B3038] w-8 text-center">
-                              <input
-                                type="checkbox"
-                                checked={allPageSelected}
-                                onChange={(e) => {
-                                  setSelectedIndices((prev) => {
-                                    const next = new Set(prev);
-                                    if (e.target.checked) {
-                                      for (const idx of activePageIndices) next.add(idx);
-                                    } else {
-                                      for (const idx of pageTrueIndices) next.delete(idx);
-                                    }
-                                    return next;
-                                  });
-                                }}
-                                aria-label="Select all records on this page"
-                                className="accent-[#0F4C81] cursor-pointer"
-                              />
-                            </th>
-                            <th className="py-1.5 px-2 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-16 text-center">
-                              #
-                            </th>
-                            {activeHeader.map((col, idx) => (
-                              <th
-                                key={idx}
-                                className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
-                              >
-                                {col}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                          {preview.rows.map((row, rIdx) => {
-                            const trueRowIdx =
-                              preview.rowIndices?.[rIdx] ?? (preview.offset ?? pageOffset) + rIdx;
-                            const patchedRow = enrichedOverlay?.patches[trueRowIdx];
-                            const isDeleted = deletedIndices.has(trueRowIdx);
-                            const isSelected = selectedIndices.has(trueRowIdx);
-                            return (
-                              <tr
-                                key={trueRowIdx}
-                                className={
-                                  isDeleted
-                                    ? 'bg-rose-50/60 dark:bg-rose-950/25 opacity-65'
-                                    : isSelected
-                                      ? 'bg-[#EEF4FA] dark:bg-[#192434]'
-                                      : 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]'
-                                }
-                              >
-                                <td className="py-1.5 px-2 border-r border-[#EFEFEF] dark:border-[#22272F] text-center">
-                                  <input
-                                    type="checkbox"
-                                    disabled={isDeleted}
-                                    checked={isSelected}
-                                    onChange={() => toggleSelectRow(trueRowIdx)}
-                                    aria-label={`Select record #${trueRowIdx + 1}`}
-                                    className="accent-[#0F4C81] cursor-pointer disabled:opacity-30"
-                                  />
-                                </td>
-                                <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-1">
-                                    <span className={isDeleted ? 'line-through text-rose-600 dark:text-rose-400' : ''}>
-                                      {trueRowIdx + 1}
-                                    </span>
-                                    {patchedRow && !isDeleted && (
-                                      <span
-                                        title="Enriched via Open APIs"
-                                        className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500"
-                                      />
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleDeleteRow(trueRowIdx)}
-                                      title={isDeleted ? 'Restore this record' : 'Delete this record'}
-                                      aria-label={isDeleted ? `Restore record #${trueRowIdx + 1}` : `Delete record #${trueRowIdx + 1}`}
-                                      className={`p-0.5 rounded cursor-pointer ${
-                                        isDeleted
-                                          ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
-                                          : 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
-                                      }`}
-                                    >
-                                      {isDeleted ? <RotateCcw className="h-3 w-3" /> : <Trash2 className="h-3 w-3" />}
-                                    </button>
-                                  </div>
-                                </td>
-                                {activeHeader.map((col, cIdx) => {
-                                  const rawVal = patchedRow
-                                    ? (patchedRow[cIdx] ?? '')
-                                    : baseColMap[cIdx] >= 0
-                                      ? (row[baseColMap[cIdx]] ?? '')
-                                      : '';
-                                  const val =
-                                    col === 'collection' ? collectionHandle.trim() : rawVal;
-                                  return (
-                                    <td
-                                      key={cIdx}
-                                      title={val}
-                                      className={`py-1.5 px-2.5 border-r border-[#F3F3F3] dark:border-[#1E232B] max-w-[230px] truncate ${
-                                        isDeleted
-                                          ? 'line-through text-zinc-500 dark:text-zinc-500'
-                                          : 'text-zinc-800 dark:text-zinc-200'
-                                      }`}
-                                    >
-                                      {val || <span className="text-zinc-300 dark:text-zinc-600">—</span>}
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                );
-              })()}
+              {activeView === 'dc' && preview && (
+                <div className="h-full flex flex-col">
+                  <PaginationToolbar
+                    offset={preview.offset ?? pageOffset}
+                    limit={preview.limit ?? pageLimit}
+                    totalCount={preview.recordCount}
+                    filteredCount={preview.filteredCount ?? preview.recordCount}
+                    query={searchQuery}
+                    placeholder="Filter title, author, DOI, journal, year…"
+                    isLoading={isLoading}
+                    onPageChange={handlePageChange}
+                    onSearch={handleSearchChange}
+                    yearFrom={yearFrom}
+                    yearTo={yearTo}
+                    onYearRangeChange={handleYearRangeChange}
+                    onExportFiltered={() => handleExport(true)}
+                    isExportingFiltered={isExporting}
+                    exportFilteredLabel={`Export ${(preview.filteredCount ?? preview.recordCount).toLocaleString()} Matches`}
+                  />
+                  <RowSelectionBar
+                    selectedCount={selectedIndices.size}
+                    deletedCount={deletedIndices.size}
+                    totalCount={preview.recordCount}
+                    editedCount={editedCellsCount}
+                    onResetEdits={() => setCellEdits({})}
+                    onDeleteSelected={handleDeleteSelected}
+                    onClearSelection={() => setSelectedIndices(new Set())}
+                    onRestoreAll={() => setDeletedIndices(new Set())}
+                  />
+                  <DublinCoreDataGrid
+                    baseHeader={preview.header}
+                    rows={preview.rows}
+                    rowIndices={preview.rowIndices}
+                    pageOffset={preview.offset ?? pageOffset}
+                    collectionHandle={collectionHandle}
+                    enrichedOverlay={enrichedOverlay}
+                    customColumns={customColumns}
+                    bulkFill={bulkFill}
+                    cellEdits={cellEdits}
+                    excludedColumns={excludedColumns}
+                    deletedIndices={deletedIndices}
+                    selectedIndices={selectedIndices}
+                    retractedSet={retractedSet}
+                    onToggleSelectRow={toggleSelectRow}
+                    onSetPageSelection={(indices, selected) => {
+                      setSelectedIndices((prev) => {
+                        const next = new Set(prev);
+                        for (const idx of indices) {
+                          if (selected) next.add(idx);
+                          else next.delete(idx);
+                        }
+                        return next;
+                      });
+                    }}
+                    onToggleDeleteRow={toggleDeleteRow}
+                    onEditCell={handleEditCell}
+                  />
+                </div>
+              )}
 
               {activeView === 'marc' && preview && (
                 <div className="h-full flex flex-col">
@@ -1595,6 +1863,11 @@ export default function CitationConverter({
                     isLoading={isLoading}
                     onPageChange={handlePageChange}
                     onSearch={handleSearchChange}
+                    yearFrom={yearFrom}
+                    yearTo={yearTo}
+                    onYearRangeChange={handleYearRangeChange}
+                    onExportFiltered={() => handleExport(true)}
+                    isExportingFiltered={isExporting}
                     rightSlot={
                       <button
                         type="button"
@@ -1707,6 +1980,19 @@ export default function CitationConverter({
                 </div>
               )}
 
+              {activeView === 'qa' && (
+                <DublinCoreQaView
+                  summary={preview?.qaSummary}
+                  issues={preview?.qaIssues}
+                  truncated={preview?.qaTruncated}
+                  deletedIndices={deletedIndices}
+                  onDeleteIndices={handleDeleteBatch}
+                  onRestoreIndices={handleRestoreBatch}
+                  onInspectRow={jumpToRowInGrid}
+                  filename={file.name}
+                />
+              )}
+
               {activeView === 'duplicates' && (
                 <DuplicatesInspectorView
                   groups={preview?.duplicateGroups || []}
@@ -1738,6 +2024,56 @@ export default function CitationConverter({
                   deletedIndices={deletedIndices}
                   onDeleteIndices={handleDeleteBatch}
                   onRestoreIndices={handleRestoreBatch}
+                  onInspectRecord={jumpToRowInGrid}
+                  filename={file.name}
+                />
+              )}
+
+              {activeView === 'columns' && (
+                <DublinCoreColumnsView
+                  allColumns={allOutputColumns}
+                  excludedColumns={excludedColumns}
+                  onChangeExcluded={setExcludedColumns}
+                  customColumns={customColumns}
+                  onChangeCustomColumns={(next) => {
+                    setCustomColumns(next);
+                    if (file) {
+                      fetchPreview(
+                        file,
+                        maxAuthors,
+                        collectionHandle,
+                        deduplicate,
+                        true,
+                        pageOffset,
+                        pageLimit,
+                        searchQuery,
+                        undefined,
+                        dedupMatchBy,
+                        dedupStrategy,
+                        { customColumns: next },
+                      );
+                    }
+                  }}
+                  bulkFill={bulkFill}
+                  onChangeBulkFill={(next) => {
+                    setBulkFill(next);
+                    if (file) {
+                      fetchPreview(
+                        file,
+                        maxAuthors,
+                        collectionHandle,
+                        deduplicate,
+                        true,
+                        pageOffset,
+                        pageLimit,
+                        searchQuery,
+                        undefined,
+                        dedupMatchBy,
+                        dedupStrategy,
+                        { bulkFill: next },
+                      );
+                    }
+                  }}
                   filename={file.name}
                 />
               )}
@@ -1759,9 +2095,15 @@ export default function CitationConverter({
                     [
                       [
                         'dspace-csv',
-                        'DSpace Dublin Core',
+                        'DSpace Dublin Core CSV',
                         '.csv',
                         'Exports a DSpace 5–8 batch metadata CSV with || multi-value delimiters and your Collection Handle.',
+                      ],
+                      [
+                        'dspace-xlsx',
+                        'DSpace Dublin Core Excel',
+                        '.xlsx',
+                        'Exports a formatted Excel workbook with text-locked cells (preserves DOIs, ISSNs & years cleanly for NAAC/NIRF).',
                       ],
                       [
                         'mrc',
@@ -1857,7 +2199,7 @@ export default function CitationConverter({
                 </div>
               )}
 
-              {target === 'dspace-csv' && (
+              {(target === 'dspace-csv' || target === 'dspace-xlsx') && (
                 <>
                   <HoverTip
                     side="left"
@@ -1927,13 +2269,15 @@ export default function CitationConverter({
                     </div>
                   </HoverTip>
 
-                  <CsvEncodingPicker
-                    idPrefix="cit"
-                    value={csvEncoding}
-                    onChange={setCsvEncoding}
-                    recommendedId="utf8"
-                    recommendedContext="DSpace"
-                  />
+                  {target === 'dspace-csv' && (
+                    <CsvEncodingPicker
+                      idPrefix="cit"
+                      value={csvEncoding}
+                      onChange={setCsvEncoding}
+                      recommendedId="utf8"
+                      recommendedContext="DSpace"
+                    />
+                  )}
                 </>
               )}
 
@@ -1949,7 +2293,17 @@ export default function CitationConverter({
                 dedupMatchBy={dedupMatchBy}
                 dedupStrategy={dedupStrategy}
                 csvEncoding={csvEncoding}
+                outputFormat={target === 'dspace-xlsx' ? 'xlsx' : 'csv'}
                 deletedIndices={Array.from(deletedIndices)}
+                customColumns={customColumns}
+                bulkFill={bulkFill}
+                cellEdits={cellEdits}
+                includeColumns={includedColumnsList}
+                onRetractedChange={(rows) => setRetractedIndices(rows)}
+                onDeleteRetracted={(rows) => {
+                  handleDeleteBatch(rows);
+                  setSuccess(`Marked ${rows.length} retracted paper(s) deleted — excluded from export.`);
+                }}
                 onEnrichedPatches={(header, patches) => {
                   const nextOverlay =
                     header.length > 0 && Object.keys(patches).length > 0
@@ -1991,7 +2345,7 @@ export default function CitationConverter({
 
               <button
                 type="button"
-                onClick={handleExport}
+                onClick={() => handleExport(false)}
                 disabled={isExporting || (preview !== null && deletedIndices.size >= preview.recordCount)}
                 className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white font-medium text-xs cursor-pointer"
               >
@@ -2008,9 +2362,13 @@ export default function CitationConverter({
                         ? enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
                           ? 'Export Enriched DSpace CSV'
                           : 'Export DSpace CSV'
-                        : enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
-                          ? `Export Enriched MARC ${target.toUpperCase()}`
-                          : `Export MARC ${target.toUpperCase()}`}
+                        : target === 'dspace-xlsx'
+                          ? enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
+                            ? 'Export Enriched Excel (.xlsx)'
+                            : 'Export DSpace Excel (.xlsx)'
+                          : enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
+                            ? `Export Enriched MARC ${target.toUpperCase()}`
+                            : `Export MARC ${target.toUpperCase()}`}
                     </span>
                   </>
                 )}
@@ -2098,7 +2456,9 @@ export default function CitationConverter({
         <span className="shrink-0">
           {target === 'dspace-csv'
             ? `DSpace CSV · ${getCsvEncodingMeta(csvEncoding).shortLabel}`
-            : `MARC21 (${target.toUpperCase()})`}
+            : target === 'dspace-xlsx'
+              ? 'DSpace Excel (.xlsx)'
+              : `MARC21 (${target.toUpperCase()})`}
         </span>
       </footer>
     </div>

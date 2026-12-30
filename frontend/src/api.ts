@@ -365,12 +365,14 @@ export async function checkMarcLinks(
   sessionId?: string | null,
   maxUrls = 50,
   signal?: AbortSignal,
+  offset = 0,
 ): Promise<LinkAuditResponse> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
     if (useSession) form.append('sessionId', useSession);
     else form.append('file', file);
     form.append('maxUrls', String(maxUrls));
+    form.append('offset', String(offset));
     appendOptions(form, options);
     return fetch(apiUrl('/api/marc/check-links'), { method: 'POST', body: form, signal });
   };
@@ -675,9 +677,17 @@ export async function exportEnrichedDublinCoreApi(params: {
   dedupStrategy?: string;
   wosIdField?: string;
   csvEncoding?: string;
+  outputFormat?: 'csv' | 'xlsx';
   enrichedHeader: string[];
   patches: Record<number, string[]>;
   deletedIndices?: number[];
+  customColumns?: Array<{ name: string; value: string }>;
+  bulkFill?: Record<string, { value: string; onlyIfEmpty: boolean }>;
+  cellEdits?: Record<number, Record<string, string>>;
+  includeColumns?: string[];
+  filterQuery?: string;
+  yearFrom?: string;
+  yearTo?: string;
 }): Promise<{ blob: Blob; filename: string; recordCount: number }> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -691,11 +701,27 @@ export async function exportEnrichedDublinCoreApi(params: {
     if (params.dedupStrategy) form.append('dedupStrategy', params.dedupStrategy);
     if (params.wosIdField) form.append('wosIdField', params.wosIdField);
     if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
+    if (params.outputFormat) form.append('outputFormat', params.outputFormat);
     form.append('enrichedHeader', JSON.stringify(params.enrichedHeader));
     form.append('patches', JSON.stringify(params.patches));
     if (params.deletedIndices && params.deletedIndices.length > 0) {
       form.append('deletedIndices', JSON.stringify(params.deletedIndices));
     }
+    if (params.customColumns && params.customColumns.length > 0) {
+      form.append('customColumns', JSON.stringify(params.customColumns));
+    }
+    if (params.bulkFill && Object.keys(params.bulkFill).length > 0) {
+      form.append('bulkFill', JSON.stringify(params.bulkFill));
+    }
+    if (params.cellEdits && Object.keys(params.cellEdits).length > 0) {
+      form.append('cellEdits', JSON.stringify(params.cellEdits));
+    }
+    if (params.includeColumns && params.includeColumns.length > 0) {
+      form.append('includeColumns', JSON.stringify(params.includeColumns));
+    }
+    if (params.filterQuery?.trim()) form.append('filterQuery', params.filterQuery.trim());
+    if (params.yearFrom?.trim()) form.append('yearFrom', params.yearFrom.trim());
+    if (params.yearTo?.trim()) form.append('yearTo', params.yearTo.trim());
     return fetch(apiUrl('/api/open-apis/export-enriched-dc'), {
       method: 'POST',
       body: form,
@@ -704,9 +730,10 @@ export async function exportEnrichedDublinCoreApi(params: {
 
   let res = await send(params.sessionId || null);
   if (res.status === 410 && params.sessionId) res = await send(null);
-  if (!res.ok) throw new Error(await readErrorMessage(res, 'Exporting enriched CSV failed'));
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Exporting enriched file failed'));
 
-  const fallback = `${params.file.name.replace(/\.[^.]+$/, '')}_enriched_dublin_core.csv`;
+  const ext = params.outputFormat === 'xlsx' ? 'xlsx' : 'csv';
+  const fallback = `${params.file.name.replace(/\.[^.]+$/, '')}_enriched_dublin_core.${ext}`;
   const filename = parseContentDispositionFilename(
     res.headers.get('Content-Disposition'),
     fallback,
@@ -728,6 +755,12 @@ export async function exportDcAsMarcApi(params: {
   enrichedHeader?: string[];
   patches?: Record<number, string[]>;
   deletedIndices?: number[];
+  customColumns?: Array<{ name: string; value: string }>;
+  bulkFill?: Record<string, { value: string; onlyIfEmpty: boolean }>;
+  cellEdits?: Record<number, Record<string, string>>;
+  filterQuery?: string;
+  yearFrom?: string;
+  yearTo?: string;
   outputFormat?: 'mrk' | 'mrc' | 'marcxml';
 }): Promise<{ blob: Blob; filename: string; recordCount: number }> {
   const outputFormat = params.outputFormat || 'mrk';
@@ -752,6 +785,18 @@ export async function exportDcAsMarcApi(params: {
     if (params.deletedIndices && params.deletedIndices.length > 0) {
       form.append('deletedIndices', JSON.stringify(params.deletedIndices));
     }
+    if (params.customColumns && params.customColumns.length > 0) {
+      form.append('customColumns', JSON.stringify(params.customColumns));
+    }
+    if (params.bulkFill && Object.keys(params.bulkFill).length > 0) {
+      form.append('bulkFill', JSON.stringify(params.bulkFill));
+    }
+    if (params.cellEdits && Object.keys(params.cellEdits).length > 0) {
+      form.append('cellEdits', JSON.stringify(params.cellEdits));
+    }
+    if (params.filterQuery?.trim()) form.append('filterQuery', params.filterQuery.trim());
+    if (params.yearFrom?.trim()) form.append('yearFrom', params.yearFrom.trim());
+    if (params.yearTo?.trim()) form.append('yearTo', params.yearTo.trim());
     return fetch(apiUrl('/api/open-apis/export-dc-as-marc'), {
       method: 'POST',
       body: form,
@@ -770,6 +815,51 @@ export async function exportDcAsMarcApi(params: {
   );
   const recordCount = Number(res.headers.get('X-Record-Count') || '0');
   return { blob: await res.blob(), filename, recordCount };
+}
+
+export async function mergeModuleFilesApi(
+  moduleName: 'scopus' | 'wos' | 'delimited' | 'citations',
+  files: File[],
+): Promise<{
+  file: File;
+  fileCount: number;
+  recordCount: number;
+  perFile: Array<{ filename: string; records: number }>;
+}> {
+  const form = new FormData();
+  form.append('module', moduleName);
+  for (const f of files) form.append('files', f);
+
+  const res = await fetch(apiUrl('/api/open-apis/merge-files'), {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not merge files'));
+
+  const fallback =
+    moduleName === 'citations'
+      ? `merged_${files.length}_citations.ris`
+      : `merged_${files.length}_${moduleName}.csv`;
+  const filename = parseContentDispositionFilename(
+    res.headers.get('Content-Disposition'),
+    fallback,
+  );
+  const fileCount = Number(res.headers.get('X-File-Count') || String(files.length));
+  const recordCount = Number(res.headers.get('X-Record-Count') || '0');
+  let perFile: Array<{ filename: string; records: number }> = [];
+  const rawBreakdown = res.headers.get('X-Merged-Breakdown');
+  if (rawBreakdown) {
+    try {
+      perFile = JSON.parse(decodeURIComponent(rawBreakdown));
+    } catch {
+      perFile = [];
+    }
+  }
+  const blob = await res.blob();
+  const mergedFile = new File([blob], filename, {
+    type: blob.type || (moduleName === 'citations' ? 'text/plain;charset=utf-8' : 'text/csv;charset=utf-8'),
+  });
+  return { file: mergedFile, fileCount, recordCount, perFile };
 }
 
 export interface MarcDuplicateScanResult {

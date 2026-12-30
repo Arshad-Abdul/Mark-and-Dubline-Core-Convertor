@@ -10,6 +10,14 @@ import MarcCopyCatalogModal from '../components/marc/MarcCopyCatalogModal';
 import PaginationToolbar from '../components/PaginationToolbar';
 import RowSelectionBar from '../components/RowSelectionBar';
 import DuplicatesInspectorView from '../components/DuplicatesInspectorView';
+import DublinCoreQaView from '../components/DublinCoreQaView';
+import DublinCoreColumnsView from '../components/DublinCoreColumnsView';
+import DublinCoreDataGrid from '../components/DublinCoreDataGrid';
+import MarcLinksView from '../components/marc/MarcLinksView';
+import {
+  applyPresetToMappings,
+  BUILTIN_DELIMITED_PRESETS,
+} from '../constants/delimitedPresets';
 import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
 
 describe('MARC21 Workbench Core UI Components', () => {
@@ -420,5 +428,215 @@ describe('MARC21 Workbench Core UI Components', () => {
     // Click Apply Auto-Dedup / Merge
     fireEvent.click(screen.getByRole('button', { name: /Apply Auto-Dedup \/ Merge/i }));
     expect(onApplyAutoDedup).toHaveBeenCalledTimes(1);
+  });
+
+  it('DublinCoreQaView filters issues, jumps to row, and deletes flagged rows', () => {
+    const onDeleteIndices = vi.fn();
+    const onInspectRow = vi.fn();
+    render(
+      <DublinCoreQaView
+        summary={{
+          totalActive: 5,
+          cleanRows: 3,
+          missingTitle: 1,
+          missingAuthor: 0,
+          invalidYear: 0,
+          missingDoi: 1,
+          missingAbstract: 0,
+          oversizedField: 0,
+          retracted: 1,
+          totalIssues: 3,
+        }}
+        issues={[
+          {
+            rowIndex: 2,
+            kind: 'retracted',
+            severity: 'error',
+            field: 'dc.identifier.doi',
+            message: 'Flagged as retracted in CrossRef',
+            title: 'Retracted Paper',
+          },
+          {
+            rowIndex: 4,
+            kind: 'missingTitle',
+            severity: 'error',
+            field: 'dc.title',
+            message: 'Missing required dc.title',
+            title: '(untitled)',
+          },
+        ]}
+        deletedIndices={new Set()}
+        onDeleteIndices={onDeleteIndices}
+        onRestoreIndices={vi.fn()}
+        onInspectRow={onInspectRow}
+        filename="scopus.csv"
+      />,
+    );
+
+    // Filter to Retracted only
+    fireEvent.click(screen.getByRole('button', { name: /Retracted/i }));
+    expect(screen.queryByText('(untitled)')).not.toBeInTheDocument();
+
+    // Jump to row #3 (rowIndex 2)
+    fireEvent.click(screen.getByRole('button', { name: /View/i }));
+    expect(onInspectRow).toHaveBeenCalledWith(2);
+
+    // Bulk delete flagged rows
+    fireEvent.click(screen.getByRole('button', { name: /Delete 1 Flagged Row/i }));
+    expect(onDeleteIndices).toHaveBeenCalledWith([2]);
+  });
+
+  it('DublinCoreColumnsView toggles export columns, adds custom constant column, and sets bulk fill', () => {
+    const onChangeExcluded = vi.fn();
+    const onChangeCustomColumns = vi.fn();
+    const onChangeBulkFill = vi.fn();
+
+    render(
+      <DublinCoreColumnsView
+        allColumns={['id', 'collection', 'dc.title', 'dc.publisher']}
+        excludedColumns={new Set()}
+        onChangeExcluded={onChangeExcluded}
+        customColumns={[]}
+        onChangeCustomColumns={onChangeCustomColumns}
+        bulkFill={{}}
+        onChangeBulkFill={onChangeBulkFill}
+      />,
+    );
+
+    // Exclude dc.publisher
+    fireEvent.click(screen.getByLabelText('dc.publisher'));
+    expect(onChangeExcluded).toHaveBeenCalledTimes(1);
+    expect((onChangeExcluded.mock.calls[0][0] as Set<string>).has('dc.publisher')).toBe(true);
+
+    // Add custom constant column
+    fireEvent.change(screen.getByPlaceholderText(/dc\.contributor\.department/i), {
+      target: { value: 'dc.contributor.department' },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/IIT Hyderabad/i), {
+      target: { value: 'CSE' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Add Column/i }));
+    expect(onChangeCustomColumns).toHaveBeenCalledWith([
+      { name: 'dc.contributor.department', value: 'CSE' },
+    ]);
+
+    // Apply bulk fill
+    fireEvent.change(screen.getByPlaceholderText(/Open Access/i), {
+      target: { value: 'IITH Press' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Bulk Fill/i }));
+    expect(onChangeBulkFill).toHaveBeenCalledWith({
+      'dc.title': { value: 'IITH Press', onlyIfEmpty: true },
+    });
+  });
+
+  it('DublinCoreDataGrid supports double-click inline cell editing and displays custom columns', () => {
+    const onEditCell = vi.fn();
+    render(
+      <DublinCoreDataGrid
+        baseHeader={['id', 'dc.title', 'dc.publisher']}
+        rows={[['+', 'Original Title', '']]}
+        rowIndices={[0]}
+        pageOffset={0}
+        collectionHandle=""
+        enrichedOverlay={null}
+        customColumns={[{ name: 'dc.campus', value: 'IITH' }]}
+        bulkFill={{ 'dc.publisher': { value: 'Default Pub', onlyIfEmpty: true } }}
+        cellEdits={{}}
+        excludedColumns={new Set()}
+        deletedIndices={new Set()}
+        selectedIndices={new Set()}
+        onToggleSelectRow={vi.fn()}
+        onSetPageSelection={vi.fn()}
+        onToggleDeleteRow={vi.fn()}
+        onEditCell={onEditCell}
+      />,
+    );
+
+    expect(screen.getByText('IITH')).toBeInTheDocument();
+    expect(screen.getByText('Default Pub')).toBeInTheDocument();
+
+    // Double-click title cell -> edit -> Enter commits
+    const titleCell = screen.getByText('Original Title').closest('td')!;
+    fireEvent.doubleClick(titleCell);
+    const input = screen.getByDisplayValue('Original Title');
+    fireEvent.change(input, { target: { value: 'Updated Title' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onEditCell).toHaveBeenCalledWith(0, 'dc.title', 'Updated Title');
+  });
+
+  it('MarcLinksView supports resumable Check Next batch and 1-click Delete Broken Records', () => {
+    const onRunAudit = vi.fn();
+    const onDeleteBrokenRecords = vi.fn();
+
+    render(
+      <MarcLinksView
+        linkAudit={{
+          summary: {
+            totalUniqueUrls: 120,
+            checked: 50,
+            offset: 0,
+            nextOffset: 50,
+            hasMore: true,
+            ok: 48,
+            restricted: 0,
+            broken: 2,
+          },
+          results: [
+            {
+              url: 'https://example.org/dead',
+              state: 'broken',
+              status: 404,
+              finalUrl: 'https://example.org/dead',
+              latencyMs: 120,
+              note: 'HTTP 404',
+              recordIndices: [3, 9],
+              title: 'Dead eBook',
+              ind2: '0',
+            },
+          ],
+        }}
+        visibleLinks={[
+          {
+            url: 'https://example.org/dead',
+            state: 'broken',
+            status: 404,
+            finalUrl: 'https://example.org/dead',
+            latencyMs: 120,
+            note: 'HTTP 404',
+            recordIndices: [3, 9],
+            title: 'Dead eBook',
+            ind2: '0',
+          },
+        ]}
+        brokenLinksOnly={false}
+        isCheckingLinks={false}
+        onToggleBrokenOnly={vi.fn()}
+        onRunAudit={onRunAudit}
+        onCancelAudit={vi.fn()}
+        onInspectRecord={vi.fn()}
+        onDeleteBrokenRecords={onDeleteBrokenRecords}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Check Next/i }));
+    expect(onRunAudit).toHaveBeenCalledWith(50, true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete 2 Broken/i }));
+    expect(onDeleteBrokenRecords).toHaveBeenCalledWith([3, 9]);
+  });
+
+  it('applyPresetToMappings applies Koha Accession Register rules onto matching spreadsheet columns', () => {
+    const sampleMappings = [
+      { sourceColumn: 'Book Title', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'Accession No', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'Branch', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+    ];
+    const kohaPreset = BUILTIN_DELIMITED_PRESETS[0];
+    const { next, matchedCount } = applyPresetToMappings(sampleMappings, kohaPreset);
+    expect(matchedCount).toBe(3);
+    expect(next[0]).toMatchObject({ tag: '245', subfield: 'a', enabled: true });
+    expect(next[1]).toMatchObject({ tag: '952', subfield: 'p', enabled: true });
+    expect(next[2]).toMatchObject({ tag: '952', subfield: 'a', enabled: true });
   });
 });

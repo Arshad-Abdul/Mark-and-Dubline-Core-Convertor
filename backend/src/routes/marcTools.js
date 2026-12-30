@@ -318,13 +318,14 @@ router.post('/qa-report', upload.single('file'), async (req, res) => {
 
 /**
  * POST /api/marc/check-links
- * Probes unique `856$u` eBook links (up to 50) with SSRF protection.
+ * Probes unique `856$u` eBook links in resumable batches (offset + maxUrls up to 200) with SSRF protection.
  */
 router.post('/check-links', upload.single('file'), async (req, res) => {
   try {
     const { records } = await loadProcessedRecordsFromRequest(req);
-    const maxUrls = Math.min(50, Math.max(1, parseInt(req.body.maxUrls || '50', 10) || 50));
-    const audit = await checkRecordLinks(records, { maxUrls });
+    const maxUrls = Math.min(200, Math.max(1, parseInt(req.body.maxUrls || '50', 10) || 50));
+    const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
+    const audit = await checkRecordLinks(records, { maxUrls, offset });
     res.json(audit);
   } catch (err) {
     console.error(err);

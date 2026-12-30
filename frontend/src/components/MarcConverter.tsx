@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FilePlus2,
   GitMerge,
   Loader2,
   RotateCcw,
@@ -53,6 +54,7 @@ import {
   validateFilesAgainstLimits,
 } from '../constants/csvEncoding';
 import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
+import { loadLibraryDefaults } from '../constants/marcPresets';
 import { DELETED_RECORD_SENTINEL, FORMATS } from '../types';
 import type {
   AllRecordItem,
@@ -133,6 +135,31 @@ function loadSettings(): Settings {
 function pickAlternateFormat(inputFormat: MarcFormat): MarcFormat {
   const fallbackOrder: MarcFormat[] = ['mrk', 'mrc', 'csv', 'xlsx', 'marcxml'];
   return fallbackOrder.find((f) => f !== inputFormat) || 'csv';
+}
+
+function buildBlankMarcRecordMrk(): string {
+  const lib = loadLibraryDefaults();
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const yyyy = String(now.getFullYear());
+  const field008 = `${yy}${mm}${dd}s${yyyy}    xx            000 0 eng d`;
+  return [
+    '=LDR  00000nam a2200000 i 4500',
+    `=008  ${field008}`,
+    '=020  \\\\$a',
+    '=100  1\\$a$eauthor.',
+    '=245  10$aUntitled Book',
+    `=264  \\1$a$b$c${yyyy}.`,
+    '=300  \\\\$a pages.',
+    '=336  \\\\$atext$btxt$2rdacontent',
+    '=337  \\\\$aunmediated$bn$2rdamedia',
+    '=338  \\\\$avolume$bnc$2rdacarrier',
+    '=650  \\0$a',
+    `=942  \\\\$c${lib.printItemType}`,
+    `=952  \\\\$a${lib.homeBranch}$b${lib.homeBranch}$c${lib.location}$y${lib.printItemType}`,
+  ].join('\n');
 }
 
 export default function MarcConverter({
@@ -1160,22 +1187,75 @@ export default function MarcConverter({
     }
   };
 
-  const handleRunLinkAudit = async () => {
+  const handleCreateBlankRecord = () => {
+    const blankMrk = buildBlankMarcRecordMrk();
+    if (!activeFile) {
+      const freshFile = new File([`${blankMrk}\n`], 'new_catalog.mrk', {
+        type: 'text/plain;charset=utf-8',
+      });
+      syncFiles([freshFile], false, 0);
+      setCenterView('breaker');
+      setSuccess('Created a new Koha/RDA MARC21 record template — edit fields in Breaker and Export.');
+      return;
+    }
+    if (activeFile.name.toLowerCase().endsWith('.mrk')) {
+      handleAppendFetchedMrk(blankMrk, 1);
+      setCenterView('breaker');
+      return;
+    }
+    // Non-.mrk open file: create a new .mrk file alongside in queue so original binary stays untouched
+    const existingNames = new Set(files.map((f) => f.name.toLowerCase()));
+    let name = 'new_catalog.mrk';
+    let n = 2;
+    while (existingNames.has(name.toLowerCase())) {
+      name = `new_catalog_${n}.mrk`;
+      n += 1;
+    }
+    const freshFile = new File([`${blankMrk}\n`], name, { type: 'text/plain;charset=utf-8' });
+    handleAddFiles([freshFile], false, true);
+    setCenterView('breaker');
+    setSuccess(`Created new blank MARC21 file "${name}" and opened it in Breaker.`);
+  };
+
+  const handleRunLinkAudit = async (batchSize = 50, append = false) => {
     if (!activeFile) return;
     linkAbortRef.current?.abort();
     const controller = new AbortController();
     linkAbortRef.current = controller;
     setIsCheckingLinks(true);
     setError(null);
+    const offset = append && linkAudit ? (linkAudit.summary.nextOffset ?? linkAudit.results.length) : 0;
     try {
       const result = await checkMarcLinks(
         activeFile,
         buildExportOptions(true),
         sessionByFileRef.current[activeFileKey] || null,
-        50,
+        batchSize,
         controller.signal,
+        offset,
       );
-      if (!controller.signal.aborted) setLinkAudit(result);
+      if (!controller.signal.aborted) {
+        if (append && linkAudit) {
+          const combined = [...linkAudit.results, ...result.results];
+          setLinkAudit({
+            results: combined,
+            summary: {
+              totalUniqueUrls: result.summary.totalUniqueUrls,
+              offset: 0,
+              checked: combined.length,
+              nextOffset: result.summary.nextOffset ?? combined.length,
+              hasMore: result.summary.hasMore,
+              ok: combined.filter((r) => r.state === 'ok' || r.state === 'redirect').length,
+              restricted: combined.filter((r) => r.state === 'restricted').length,
+              broken: combined.filter(
+                (r) => r.state === 'broken' || r.state === 'timeout' || r.state === 'blocked',
+              ).length,
+            },
+          });
+        } else {
+          setLinkAudit(result);
+        }
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(err instanceof Error ? err.message : 'Link audit failed.');
@@ -1183,6 +1263,11 @@ export default function MarcConverter({
     } finally {
       if (!controller.signal.aborted) setIsCheckingLinks(false);
     }
+  };
+
+  const handleDeleteBrokenLinkRecords = (visibleIndices: number[]) => {
+    const origs = visibleIndices.map((vIdx) => getOrigIndexForVisible(vIdx));
+    handleDeleteRecordsByOrig(origs, `${origs.length} broken-link record(s)`);
   };
 
   const handleCancelLinkAudit = () => {
@@ -1511,6 +1596,7 @@ export default function MarcConverter({
           onLoadSample={(sampleFile) => syncFiles([sampleFile])}
           onOpenFilePicker={() => fileInputRef.current?.click()}
           onOpenCopyCatalog={() => setCopyCatalogOpen(true)}
+          onCreateBlankRecord={handleCreateBlankRecord}
           limits={limits}
           error={error}
         />
@@ -2038,6 +2124,20 @@ export default function MarcConverter({
 
                 <HoverTip
                   side="bottom"
+                  text="Create a new blank Koha/RDA MARC21 record (appends to active .mrk file or opens a fresh new_catalog.mrk)."
+                >
+                  <button
+                    type="button"
+                    onClick={handleCreateBlankRecord}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
+                  >
+                    <FilePlus2 className="h-3 w-3" />
+                    <span>+ New</span>
+                  </button>
+                </HoverTip>
+
+                <HoverTip
+                  side="bottom"
                   text="Fetch complete MARC21 records by ISBN list or Title search from Library of Congress SRU, Harvard, OpenLibrary, Google Books & DOAB."
                 >
                   <button
@@ -2338,13 +2438,16 @@ export default function MarcConverter({
                       visibleLinks={visibleLinks}
                       brokenLinksOnly={brokenLinksOnly}
                       isCheckingLinks={isCheckingLinks}
+                      filename={activeFile?.name || 'marc_catalog'}
                       onToggleBrokenOnly={setBrokenLinksOnly}
                       onRunAudit={handleRunLinkAudit}
+                      onResetAudit={() => setLinkAudit(null)}
                       onCancelAudit={handleCancelLinkAudit}
                       onInspectRecord={(idx) => {
                         handleSelectRecord(idx);
                         setCenterView('breaker');
                       }}
+                      onDeleteBrokenRecords={handleDeleteBrokenLinkRecords}
                     />
                   )}
                 </>

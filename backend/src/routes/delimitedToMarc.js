@@ -1,4 +1,5 @@
 import express from 'express';
+import JSZip from 'jszip';
 import { promises as fs } from 'fs';
 import { buildMarcFromDelimitedMapping, inspectDelimitedForMarc } from '../lib/delimitedToMarc.js';
 import { summarizeMarcRecordsForPreview } from '../lib/dublinCoreToMarc.js';
@@ -11,6 +12,7 @@ import {
   createUpload,
   encodeWarningsHeader,
   getFileExtension,
+  MAX_RECORDS,
   setDownloadHeaders,
 } from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES } from './convert.js';
@@ -81,6 +83,7 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
       previewCount: built.records.length,
       previewMrk: writeMarcMnemonic(built.records).trimEnd(),
       previewRecords: summarizeMarcRecordsForPreview(built.records, built.rowIndices),
+      previewRowData: built.previewRowData,
       duplicateCount: built.duplicateCount,
       duplicateReasons: built.duplicateReasons,
       duplicateGroups: built.duplicateGroups,
@@ -127,6 +130,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
     const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
     const query = String(req.body.query || '').trim();
+    const yearFrom = String(req.body.yearFrom || '').trim();
+    const yearTo = String(req.body.yearTo || '').trim();
     const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings,
       generateLeader: req.body.generateLeader !== 'false',
@@ -134,12 +139,16 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      defaultKoha952: req.body.defaultKoha952,
+      cellEdits: req.body.cellEdits,
       deduplicate: req.body.deduplicate === 'true',
       dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
       dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
+      yearFrom,
+      yearTo,
     });
     const records = await applyOptionalIsbnEnrichment(built.records, {
       enrichByIsbn: req.body.enrichByIsbn === 'true',
@@ -157,6 +166,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       previewCount: records.length,
       previewMrk: writeMarcMnemonic(records).trimEnd(),
       previewRecords: summarizeMarcRecordsForPreview(records, built.rowIndices),
+      previewRowData: built.previewRowData,
       duplicateCount: built.duplicateCount,
       duplicateReasons: built.duplicateReasons,
       duplicateGroups: built.duplicateGroups,
@@ -181,6 +191,9 @@ router.post('/convert', upload.single('file'), async (req, res) => {
 
     const { buffer, originalname } = await resolveSpreadsheet(req);
     const mappings = parseJsonSafe(req.body.mappings, []);
+    const filterQuery = String(req.body.filterQuery || '').trim();
+    const yearFrom = String(req.body.yearFrom || '').trim();
+    const yearTo = String(req.body.yearTo || '').trim();
     const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings,
       generateLeader: req.body.generateLeader !== 'false',
@@ -188,10 +201,15 @@ router.post('/convert', upload.single('file'), async (req, res) => {
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      defaultKoha952: req.body.defaultKoha952,
+      cellEdits: req.body.cellEdits,
       deduplicate: req.body.deduplicate === 'true',
       dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
       dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
       deletedIndices: req.body.deletedIndices,
+      searchQuery: filterQuery,
+      yearFrom,
+      yearTo,
     });
     const enrichLimit = parseInt(req.body.enrichLimit || '50', 10) || 50;
     const records = await applyOptionalIsbnEnrichment(built.records, {
@@ -203,7 +221,8 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     const warnings = validateRecords(records);
     const output = await writeOutput(records, outputFormat, {});
     const baseName = originalname.replace(/\.[^.]+$/, '') || 'mapped_records';
-    const outName = `${baseName}.${EXTENSIONS[outputFormat]}`;
+    const filterSuffix = filterQuery || yearFrom || yearTo ? '_filtered' : '';
+    const outName = `${baseName}${filterSuffix}.${EXTENSIONS[outputFormat]}`;
 
     setDownloadHeaders(res, outName, MIME_TYPES[outputFormat]);
     res.setHeader('X-Record-Count', String(records.length));
@@ -215,6 +234,72 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
     res.status(status).json({ error: err.message || 'Conversion failed.' });
+  } finally {
+    if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
+  }
+});
+
+/**
+ * POST /api/delimited-to-marc/split
+ * Converts mapped spreadsheet rows into Koha/RDA MARC21 and splits into chunked files (.zip).
+ */
+router.post('/split', upload.single('file'), async (req, res) => {
+  try {
+    const outputFormat = String(req.body.outputFormat || 'mrc').toLowerCase();
+    if (!ALLOWED_OUTPUTS.includes(outputFormat)) {
+      return res.status(400).json({ error: `Unsupported MARC output format: ${outputFormat}` });
+    }
+    const chunkSize = Math.max(1, parseInt(req.body.chunkSize || '1000', 10) || 1000);
+    if (chunkSize > MAX_RECORDS) {
+      return res.status(400).json({ error: `Chunk size cannot exceed ${MAX_RECORDS.toLocaleString()}.` });
+    }
+
+    const { buffer, originalname } = await resolveSpreadsheet(req);
+    const mappings = parseJsonSafe(req.body.mappings, []);
+    const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
+      mappings,
+      generateLeader: req.body.generateLeader !== 'false',
+      generate008: req.body.generate008 !== 'false',
+      generateRda: req.body.generateRda !== 'false',
+      fix245Indicators: req.body.fix245Indicators !== 'false',
+      kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      defaultKoha952: req.body.defaultKoha952,
+      cellEdits: req.body.cellEdits,
+      deduplicate: req.body.deduplicate === 'true',
+      dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
+      dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
+      deletedIndices: req.body.deletedIndices,
+      searchQuery: String(req.body.filterQuery || '').trim(),
+      yearFrom: String(req.body.yearFrom || '').trim(),
+      yearTo: String(req.body.yearTo || '').trim(),
+    });
+    const records = built.records;
+    const warnings = validateRecords(records);
+
+    const totalParts = Math.ceil(records.length / chunkSize);
+    const padWidth = Math.max(3, String(totalParts).length);
+    const baseName = originalname.replace(/\.[^.]+$/, '') || 'mapped_records';
+    const ext = EXTENSIONS[outputFormat];
+    const zip = new JSZip();
+
+    for (let p = 0; p < totalParts; p += 1) {
+      const start = p * chunkSize;
+      const slice = records.slice(start, start + chunkSize);
+      const partName = `${baseName}_part${String(p + 1).padStart(padWidth, '0')}.${ext}`;
+      const chunkOutput = await writeOutput(slice, outputFormat, {});
+      zip.file(partName, chunkOutput);
+    }
+
+    const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
+    setDownloadHeaders(res, `${baseName}_split_${totalParts}parts.zip`, 'application/zip');
+    res.setHeader('X-File-Count', String(totalParts));
+    res.setHeader('X-Record-Count', String(records.length));
+    res.setHeader('X-Warnings-Count', String(warnings.length));
+    res.send(zipBuffer);
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Split failed.' });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }

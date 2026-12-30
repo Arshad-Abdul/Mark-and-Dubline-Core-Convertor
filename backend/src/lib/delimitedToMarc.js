@@ -4,6 +4,7 @@ import { applyMarcOperations } from './marcOperations.js';
 import { expectedNonFilingIndicator } from './validate.js';
 import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { deduplicateMarcItems, detectMarcDuplicates } from './marcDedup.js';
+import { matchesYearRange, parseJsonSafe } from './dublinCoreUtils.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 const AUTO_MAP_RULES = [
@@ -157,6 +158,8 @@ export async function buildMarcFromDelimitedMapping(
     generateRda = true,
     fix245Indicators = true,
     kohaItemType942c = '',
+    defaultKoha952 = null,
+    cellEdits = null,
     deduplicate = false,
     dedupMatchBy = 'smart',
     dedupStrategy = 'merge952',
@@ -164,15 +167,28 @@ export async function buildMarcFromDelimitedMapping(
     previewLimit = 0,
     previewOffset = 0,
     searchQuery = '',
+    yearFrom = '',
+    yearTo = '',
   } = {},
 ) {
-  const rows = await loadTabularRecords(buffer, filename);
-  if (!rows || rows.length === 0) {
+  const rawRows = await loadTabularRecords(buffer, filename);
+  if (!rawRows || rawRows.length === 0) {
     const err = new Error('No data rows found in the uploaded spreadsheet.');
     err.status = 400;
     throw err;
   }
-  assertRecordLimit(rows.length, { max: MAX_RECORDS });
+  assertRecordLimit(rawRows.length, { max: MAX_RECORDS });
+
+  // Apply optional per-row inline cell edits ({ [rowIdx]: { [sourceColumn]: newVal } })
+  const parsedEdits = parseJsonSafe(cellEdits, {});
+  const rows =
+    parsedEdits && typeof parsedEdits === 'object' && Object.keys(parsedEdits).length > 0
+      ? rawRows.map((row, idx) => {
+          const patch = parsedEdits[String(idx)];
+          if (!patch || typeof patch !== 'object') return row;
+          return { ...row, ...patch };
+        })
+      : rawRows;
 
   const activeMappings = (Array.isArray(mappings) ? mappings : []).filter(
     (m) => m && m.enabled !== false && /^[0-9A-Za-z]{3}$/.test(String(m.tag || '').trim()),
@@ -394,25 +410,51 @@ export async function buildMarcFromDelimitedMapping(
     : allRawItems;
 
   const q = String(searchQuery || '').trim().toLowerCase();
+  const hasYearFilter =
+    Boolean(String(yearFrom || '').trim()) || Boolean(String(yearTo || '').trim());
+
+  const extractRecordYear = (rec, row) => {
+    for (const f of rec.fields || []) {
+      if ((f.tag === '264' || f.tag === '260') && Array.isArray(f.subfields)) {
+        const cVal = f.subfields.find((s) => s.code === 'c')?.value || '';
+        if (cVal) return cVal;
+      }
+      if (f.tag === '008' && typeof f.value === 'string' && f.value.length >= 11) {
+        return f.value.slice(7, 11);
+      }
+    }
+    for (const [k, v] of Object.entries(row || {})) {
+      if (/year|date|pub/i.test(k) && String(v || '').trim()) return String(v);
+    }
+    return '';
+  };
+
+  const matchesFilters = ({ row, rec }) => {
+    if (hasYearFilter && !matchesYearRange(extractRecordYear(rec, row), yearFrom, yearTo)) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      Object.values(row || {}).some((v) => String(v ?? '').toLowerCase().includes(q)) ||
+      (rec.fields || []).some((f) =>
+        (f.subfields || []).some((s) => String(s.value || '').toLowerCase().includes(q)),
+      )
+    );
+  };
+
   let filteredItems;
   if (previewLimit > 0) {
-    filteredItems = q
-      ? workingItems.filter(({ row, rec }) =>
-          Object.values(row || {}).some((v) => String(v ?? '').toLowerCase().includes(q)) ||
-          (rec.fields || []).some((f) =>
-            (f.subfields || []).some((s) => String(s.value || '').toLowerCase().includes(q)),
-          ),
-        )
-      : workingItems;
+    filteredItems = q || hasYearFilter ? workingItems.filter(matchesFilters) : workingItems;
   } else {
     const deletedSet = parseDeletedIndices(deletedIndices);
-    filteredItems =
-      deletedSet.size > 0
-        ? workingItems.filter((_, idx) => !deletedSet.has(idx))
-        : workingItems;
+    filteredItems = workingItems.filter((item, idx) => {
+      if (deletedSet.has(idx)) return false;
+      if (q || hasYearFilter) return matchesFilters(item);
+      return true;
+    });
     if (filteredItems.length === 0) {
       const err = new Error(
-        'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+        'No records remain to export (all records were deleted or filtered out). Restore records or clear filters before exporting.',
       );
       err.status = 400;
       throw err;
@@ -427,6 +469,21 @@ export async function buildMarcFromDelimitedMapping(
   const workingIndexByItem = new Map(workingItems.map((it, idx) => [it, idx]));
   const rowIndices = sliceItems.map((it) => workingIndexByItem.get(it) ?? it.origIdx);
   const builtRecords = sliceItems.map((it) => it.rec);
+  const mappedColNames = activeMappings.map((m) => m.sourceColumn);
+  const previewRowData =
+    previewLimit > 0
+      ? sliceItems.map((it) => {
+          const vals = {};
+          for (const col of mappedColNames) {
+            vals[col] = String(it.row?.[col] ?? '');
+          }
+          return {
+            index: workingIndexByItem.get(it) ?? it.origIdx,
+            origIndex: it.origIdx,
+            values: vals,
+          };
+        })
+      : [];
 
   const postOps = [];
   if (generateLeader) postOps.push({ type: 'normalizeLeader' });
@@ -434,10 +491,34 @@ export async function buildMarcFromDelimitedMapping(
   if (generateRda) postOps.push({ type: 'generateRda' });
   if (fix245Indicators) postOps.push({ type: 'fixIndicators' });
 
+  // Optional Default Koha 952 holdings builder (using library defaults)
+  const koha952Cfg = parseJsonSafe(defaultKoha952, null);
+  if (koha952Cfg && typeof koha952Cfg === 'object' && koha952Cfg.enabled) {
+    const homeBranch = String(koha952Cfg.homeBranch || '').trim();
+    const holdingBranch = String(koha952Cfg.holdingBranch || homeBranch).trim();
+    const location = String(koha952Cfg.location || '').trim();
+    const itemType = String(koha952Cfg.itemType || '').trim();
+    const barcodePrefix = String(koha952Cfg.barcodePrefix || '').trim();
+    if (homeBranch || holdingBranch || location || itemType || barcodePrefix) {
+      postOps.push({
+        type: 'koha952',
+        homeBranch,
+        holdingBranch,
+        location,
+        itemType,
+        callNumberSource: koha952Cfg.callNumberSource || 'auto',
+        barcodePrefix,
+        barcodeStart: String(koha952Cfg.barcodeStart || '1'),
+        onlyIfMissing: koha952Cfg.onlyIfMissing !== false,
+      });
+    }
+  }
+
   const finalRecords = postOps.length > 0 ? applyMarcOperations(builtRecords, postOps, {}).records : builtRecords;
   return {
     records: finalRecords,
     rowIndices,
+    previewRowData,
     totalRecords: workingItems.length,
     originalRecords: rows.length,
     filteredRecords: filteredItems.length,

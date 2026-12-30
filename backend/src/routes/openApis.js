@@ -16,6 +16,11 @@ import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
 import { wosToDublinCoreCsv } from '../lib/wosDublinCore.js';
 import { citationsToDublinCore } from '../lib/citationParser.js';
 import {
+  applyDublinCoreUserTransforms,
+  buildDublinCoreXlsxBuffer,
+} from '../lib/dublinCoreUtils.js';
+import { mergeModuleFiles } from '../lib/multiFileMerge.js';
+import {
   applyEnrichedPatchesToGrid,
   dublinCoreGridToMarcRecords,
   parseEnrichedOverlay,
@@ -23,11 +28,18 @@ import {
 import { writeOutput } from '../lib/convert.js';
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
 import { getSessionBuffer } from '../lib/uploadCache.js';
-import { createUpload, setDownloadHeaders } from '../lib/httpUtils.js';
+import {
+  createUpload,
+  MAX_BATCH_FILES,
+  MAX_BATCH_TOTAL_BYTES,
+  MAX_BATCH_TOTAL_MB,
+  setDownloadHeaders,
+} from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES } from './convert.js';
 
 const router = express.Router();
 const upload = createUpload({ maxFiles: 1 });
+const uploadMulti = createUpload({ maxFiles: MAX_BATCH_FILES });
 
 router.get('/status', (_req, res) => {
   res.json({
@@ -303,14 +315,58 @@ router.post('/export-enriched-dc', upload.single('file'), async (req, res) => {
       enrichedHeader,
       patches,
       collectionHandle: req.body.collectionHandle,
-      deletedIndices: req.body.deletedIndices,
     });
+    const filterQuery = String(req.body.filterQuery || '').trim();
+    const yearFrom = String(req.body.yearFrom || '').trim();
+    const yearTo = String(req.body.yearTo || '').trim();
+    const transformed = applyDublinCoreUserTransforms(merged.header, merged.rows, {
+      collectionHandle: req.body.collectionHandle,
+      customColumns: req.body.customColumns,
+      bulkFill: req.body.bulkFill,
+      cellEdits: req.body.cellEdits,
+      includeColumns: req.body.includeColumns,
+      deletedIndices: req.body.deletedIndices,
+      searchQuery: filterQuery,
+      yearFrom,
+      yearTo,
+      filterRows: true,
+      applyColumnFilter: true,
+    });
+    if (transformed.rows.length === 0) {
+      return res.status(400).json({
+        error: 'No records remain to export (all records were deleted or filtered out).',
+      });
+    }
 
-    const csv = stringifyCsv([merged.header, ...merged.rows], { record_delimiter: '\r\n' });
-    const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
+    const outputFormat = String(req.body.outputFormat || 'csv').toLowerCase() === 'xlsx' ? 'xlsx' : 'csv';
     const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
-    setDownloadHeaders(res, `${baseName}_enriched_dublin_core.csv`, getCsvContentType(csvEncoding));
-    res.setHeader('X-Record-Count', String(merged.rows.length));
+    const filterSuffix = filterQuery || yearFrom || yearTo ? '_filtered' : '';
+
+    if (outputFormat === 'xlsx') {
+      const xlsxBuf = await buildDublinCoreXlsxBuffer(
+        transformed.header,
+        transformed.rows,
+        'Enriched Dublin Core',
+      );
+      setDownloadHeaders(
+        res,
+        `${baseName}${filterSuffix}_enriched_dublin_core.xlsx`,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      res.setHeader('X-Record-Count', String(transformed.rows.length));
+      return res.send(xlsxBuf);
+    }
+
+    const csv = stringifyCsv([transformed.header, ...transformed.rows], {
+      record_delimiter: '\r\n',
+    });
+    const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
+    setDownloadHeaders(
+      res,
+      `${baseName}${filterSuffix}_enriched_dublin_core.csv`,
+      getCsvContentType(csvEncoding),
+    );
+    res.setHeader('X-Record-Count', String(transformed.rows.length));
     return res.send(encodeCsvBuffer(csv, csvEncoding));
   } catch (err) {
     console.error(err);
@@ -325,8 +381,8 @@ router.post('/export-enriched-dc', upload.single('file'), async (req, res) => {
 
 /**
  * POST /api/open-apis/export-dc-as-marc
- * Converts a Scopus, WoS, or BibTeX/RIS dataset (including any enriched patches & deletedIndices)
- * into Koha/RDA-ready MARC21 (.mrk / .mrc / .xml) so users can open & edit it in MARC21 Workbench!
+ * Converts a Scopus, WoS, or BibTeX/RIS dataset (including enriched patches, inline edits,
+ * bulk fills, custom columns, search/year filters & deletedIndices) into Koha/RDA-ready MARC21.
  */
 router.post('/export-dc-as-marc', upload.single('file'), async (req, res) => {
   try {
@@ -342,9 +398,25 @@ router.post('/export-dc-as-marc', upload.single('file'), async (req, res) => {
       enrichedHeader,
       patches,
       collectionHandle: req.body.collectionHandle,
-      deletedIndices: req.body.deletedIndices,
     });
-    const records = dublinCoreGridToMarcRecords(merged.header, merged.rows);
+    const transformed = applyDublinCoreUserTransforms(merged.header, merged.rows, {
+      collectionHandle: req.body.collectionHandle,
+      customColumns: req.body.customColumns,
+      bulkFill: req.body.bulkFill,
+      cellEdits: req.body.cellEdits,
+      deletedIndices: req.body.deletedIndices,
+      searchQuery: String(req.body.filterQuery || '').trim(),
+      yearFrom: String(req.body.yearFrom || '').trim(),
+      yearTo: String(req.body.yearTo || '').trim(),
+      filterRows: true,
+      applyColumnFilter: false,
+    });
+    if (transformed.rows.length === 0) {
+      return res.status(400).json({
+        error: 'No records remain to export (all records were deleted or filtered out).',
+      });
+    }
+    const records = dublinCoreGridToMarcRecords(transformed.header, transformed.rows);
     const output = await writeOutput(records, outputFormat, {});
     const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
     setDownloadHeaders(
@@ -362,6 +434,52 @@ router.post('/export-dc-as-marc', upload.single('file'), async (req, res) => {
     res.status(status).json(payload);
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
+  }
+});
+
+/**
+ * POST /api/open-apis/merge-files
+ * Merges 2+ uploaded files for Scopus, WoS, Excel/CSV -> MARC, or BibTeX/RIS
+ * into one unified UTF-8 CSV or RIS file so cross-file dedup, enrichment, QA & export run seamlessly.
+ */
+router.post('/merge-files', uploadMulti.array('files', MAX_BATCH_FILES), async (req, res) => {
+  try {
+    const moduleName = String(req.body.module || '').trim().toLowerCase();
+    if (!['scopus', 'wos', 'delimited', 'citations'].includes(moduleName)) {
+      return res.status(400).json({ error: 'Invalid module. Expected scopus, wos, delimited, or citations.' });
+    }
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ error: 'No files uploaded to merge.' });
+    }
+    const totalBytes = req.files.reduce((sum, f) => sum + (f.size || 0), 0);
+    if (totalBytes > MAX_BATCH_TOTAL_BYTES) {
+      return res.status(413).json({
+        error: `Combined batch size exceeds the ${MAX_BATCH_TOTAL_MB} MB server limit.`,
+      });
+    }
+
+    const loaded = [];
+    for (const f of req.files) {
+      loaded.push({
+        buffer: await fs.readFile(f.path),
+        originalname: f.originalname,
+      });
+    }
+
+    const merged = await mergeModuleFiles(moduleName, loaded);
+    setDownloadHeaders(res, merged.filename, merged.mimeType);
+    res.setHeader('X-File-Count', String(merged.fileCount));
+    res.setHeader('X-Record-Count', String(merged.totalRecords));
+    res.setHeader('X-Merged-Breakdown', encodeURIComponent(JSON.stringify(merged.perFile)));
+    return res.send(merged.buffer);
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Could not merge uploaded files.' });
+  } finally {
+    if (Array.isArray(req.files)) {
+      await Promise.all(req.files.map((f) => fs.unlink(f.path).catch(console.error)));
+    }
   }
 });
 

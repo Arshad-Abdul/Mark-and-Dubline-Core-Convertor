@@ -7,8 +7,10 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  Trash2,
 } from 'lucide-react';
 import { enrichDublinCoreApi, exportEnrichedDublinCoreApi } from '../api';
+import type { DcBulkFillMap, DcCellEditsMap, DcCustomColumn } from '../types';
 import { downloadBlob } from '../utils';
 import HoverTip from './HoverTip';
 
@@ -24,8 +26,18 @@ interface ScholarlyEnrichPanelProps {
   dedupStrategy?: string;
   wosIdField?: string;
   csvEncoding: string;
+  outputFormat?: 'csv' | 'xlsx';
   deletedIndices?: number[];
+  customColumns?: DcCustomColumn[];
+  bulkFill?: DcBulkFillMap;
+  cellEdits?: DcCellEditsMap;
+  includeColumns?: string[];
+  filterQuery?: string;
+  yearFrom?: string;
+  yearTo?: string;
   onEnrichedPatches?: (header: string[], patches: Record<number, string[]>) => void;
+  onRetractedChange?: (rowIndices: number[]) => void;
+  onDeleteRetracted?: (rowIndices: number[]) => void;
   onDownloaded?: (filename: string, recordCount: number) => void;
 }
 
@@ -61,8 +73,18 @@ export default function ScholarlyEnrichPanel({
   dedupStrategy,
   wosIdField,
   csvEncoding,
+  outputFormat = 'csv',
   deletedIndices,
+  customColumns,
+  bulkFill,
+  cellEdits,
+  includeColumns,
+  filterQuery,
+  yearFrom,
+  yearTo,
   onEnrichedPatches,
+  onRetractedChange,
+  onDeleteRetracted,
   onDownloaded,
 }: ScholarlyEnrichPanelProps) {
   const [enrichAbstracts, setEnrichAbstracts] = useState(true);
@@ -106,6 +128,7 @@ export default function ScholarlyEnrichPanel({
     setRetractions([]);
     setError(null);
     onEnrichedPatches?.([], {});
+    onRetractedChange?.([]);
   };
 
   const runChunkedEnrich = async () => {
@@ -201,7 +224,9 @@ export default function ScholarlyEnrichPanel({
         setEnrichedHeader([...accHeader]);
         setPatches({ ...accPatches });
         setTotals({ ...accTotals });
-        setRetractions([...retractionMap.values()]);
+        const nextRetracted = [...retractionMap.values()];
+        setRetractions(nextRetracted);
+        onRetractedChange?.(nextRetracted.map((r) => r.rowIndex));
         setNextStartRow(cursor);
         setProgress({ done: Math.min(batchTargetCount, cursor - effectiveStart), target: batchTargetCount });
         onEnrichedPatches?.([...accHeader], { ...accPatches });
@@ -234,9 +259,17 @@ export default function ScholarlyEnrichPanel({
         dedupStrategy,
         wosIdField,
         csvEncoding,
+        outputFormat,
         enrichedHeader,
         patches,
         deletedIndices,
+        customColumns,
+        bulkFill,
+        cellEdits,
+        includeColumns,
+        filterQuery,
+        yearFrom,
+        yearTo,
       });
       downloadBlob(res.blob, res.filename);
       onDownloaded?.(res.filename, res.recordCount);
@@ -439,7 +472,7 @@ export default function ScholarlyEnrichPanel({
           </div>
 
           {retractions.length > 0 && (
-            <div className="p-2 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-[10px] space-y-0.5">
+            <div className="p-2 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-[10px] space-y-1">
               <div className="font-semibold inline-flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span>{retractions.length} Retracted paper(s) detected!</span>
@@ -449,6 +482,18 @@ export default function ScholarlyEnrichPanel({
                   Row #{r.rowIndex + 1}: {r.title || r.doi}
                 </div>
               ))}
+              {onDeleteRetracted && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteRetracted(retractions.map((r) => r.rowIndex))}
+                  className="mt-1 w-full inline-flex items-center justify-center gap-1 py-1 px-2 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium text-[10.5px] cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>
+                    Delete {retractions.length} Retracted Paper{retractions.length === 1 ? '' : 's'}
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -464,7 +509,7 @@ export default function ScholarlyEnrichPanel({
               <Download className="h-3 w-3" />
             )}
             <span>
-              Download Full CSV ({enrichedRowCount.toLocaleString()} enriched)
+              Download Full {outputFormat.toUpperCase()} ({enrichedRowCount.toLocaleString()} enriched)
             </span>
           </button>
         </div>

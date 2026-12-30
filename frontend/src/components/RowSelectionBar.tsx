@@ -1,4 +1,4 @@
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import HoverTip from './HoverTip';
 
 interface RowSelectionBarProps {
@@ -6,6 +6,8 @@ interface RowSelectionBarProps {
   deletedCount: number;
   totalCount: number;
   itemLabel?: string;
+  editedCount?: number;
+  onResetEdits?: () => void;
   onDeleteSelected: () => void;
   onClearSelection: () => void;
   onRestoreAll: () => void;
@@ -16,11 +18,13 @@ export default function RowSelectionBar({
   deletedCount,
   totalCount,
   itemLabel = 'records',
+  editedCount = 0,
+  onResetEdits,
   onDeleteSelected,
   onClearSelection,
   onRestoreAll,
 }: RowSelectionBarProps) {
-  if (selectedCount === 0 && deletedCount === 0) return null;
+  if (selectedCount === 0 && deletedCount === 0 && editedCount === 0) return null;
   const activeCount = Math.max(0, totalCount - deletedCount);
 
   return (
@@ -55,24 +59,44 @@ export default function RowSelectionBar({
         )}
       </div>
 
-      {deletedCount > 0 && (
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-rose-700 dark:text-rose-300 tabular-nums">
-            {deletedCount.toLocaleString()} deleted · Active:{' '}
-            <strong>{activeCount.toLocaleString()}</strong> / {totalCount.toLocaleString()} {itemLabel}
-          </span>
-          <HoverTip side="bottom" text="Restore all deleted records so every row is included on export.">
-            <button
-              type="button"
-              onClick={onRestoreAll}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/60 dark:border-emerald-700 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-medium cursor-pointer"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Restore All</span>
-            </button>
-          </HoverTip>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-3">
+        {editedCount > 0 && (
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 font-mono text-[#0F4C81] dark:text-blue-300 tabular-nums">
+              <Pencil className="h-3 w-3" />
+              <strong>{editedCount.toLocaleString()}</strong> inline edit{editedCount === 1 ? '' : 's'}
+            </span>
+            {onResetEdits && (
+              <button
+                type="button"
+                onClick={onResetEdits}
+                className="px-1.5 py-0.5 rounded border border-[#0F4C81]/40 dark:border-blue-500/40 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] font-medium cursor-pointer"
+              >
+                Reset Edits
+              </button>
+            )}
+          </div>
+        )}
+
+        {deletedCount > 0 && (
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-rose-700 dark:text-rose-300 tabular-nums">
+              {deletedCount.toLocaleString()} deleted · Active:{' '}
+              <strong>{activeCount.toLocaleString()}</strong> / {totalCount.toLocaleString()} {itemLabel}
+            </span>
+            <HoverTip side="bottom" text="Restore all deleted records so every row is included on export.">
+              <button
+                type="button"
+                onClick={onRestoreAll}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/60 dark:border-emerald-700 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-medium cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Restore All</span>
+              </button>
+            </HoverTip>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

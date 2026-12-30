@@ -1,4 +1,4 @@
-import { AlertCircle, BookPlus, Download, FileCode2, FolderOpen } from 'lucide-react';
+import { AlertCircle, BookPlus, Download, FileCode2, FilePlus2, FolderOpen } from 'lucide-react';
 import {
   createSampleFile,
   downloadSampleFile,
@@ -19,6 +19,7 @@ interface MarcEmptyStateProps {
   onLoadSample: (file: File) => void;
   onOpenFilePicker: () => void;
   onOpenCopyCatalog?: () => void;
+  onCreateBlankRecord?: () => void;
   limits: ServerLimits;
   error: string | null;
 }
@@ -29,6 +30,7 @@ export default function MarcEmptyState({
   onLoadSample,
   onOpenFilePicker,
   onOpenCopyCatalog,
+  onCreateBlankRecord,
   limits,
   error,
 }: MarcEmptyStateProps) {
@@ -59,6 +61,22 @@ export default function MarcEmptyState({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onCreateBlankRecord && (
+              <HoverTip
+                side="bottom"
+                heading="Original Cataloging — New Blank Record"
+                text="Creates a brand-new Koha & RDA-ready MARC21 template record (Leader, 008, 020, 100, 245, 264, 300, 336–338, 650, 942, 952) so you can catalog local books, theses, or reports from scratch."
+              >
+                <button
+                  type="button"
+                  onClick={onCreateBlankRecord}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                >
+                  <FilePlus2 className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
+                  <span>+ New Record</span>
+                </button>
+              </HoverTip>
+            )}
             {onOpenCopyCatalog && (
               <HoverTip
                 side="bottom"

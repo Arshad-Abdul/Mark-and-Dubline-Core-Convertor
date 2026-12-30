@@ -1,9 +1,9 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
-import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { assertRecordLimit } from './httpUtils.js';
 import {
   applyDublinCoreDeduplication,
+  applyDublinCoreUserTransforms,
   buildLookup,
   detectDublinCoreDuplicates,
   formatIssn,
@@ -11,6 +11,7 @@ import {
   normalizeDoi,
   stripLineBreaks,
   toIso,
+  validateDublinCoreGrid,
 } from './dublinCoreUtils.js';
 
 // Exact DC fields registered in DSpace — order matches the required DSpace CSV layout.
@@ -139,6 +140,13 @@ export async function scopusCsvToDublinCoreCsv(
     dedupMatchBy = 'smart',
     dedupStrategy = 'richest',
     deletedIndices = null,
+    retractedIndices = null,
+    yearFrom = '',
+    yearTo = '',
+    customColumns = null,
+    bulkFill = null,
+    cellEdits = null,
+    includeColumns = null,
   } = {},
 ) {
   const records = await loadTabularRecords(buffer, filename);
@@ -174,29 +182,39 @@ export async function scopusCsvToDublinCoreCsv(
       }).rows
     : allMapped;
 
+  const baseRows = activeMapped.map((mapped) => [
+    '+',
+    collectionHandle,
+    ...DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
+  ]);
+
   if (previewLimit > 0) {
-    const q = String(searchQuery || '').trim().toLowerCase();
-    const indexed = activeMapped.map((mapped, idx) => ({ mapped, idx }));
-    const filtered = q
-      ? indexed.filter(({ mapped }) =>
-          DC_ELEMENTS.some((el) => String(mapped[el] || '').toLowerCase().includes(q)),
-        )
-      : indexed;
-    const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
-    const slice = filtered.slice(safeOffset, safeOffset + previewLimit);
-    const rows = slice.map(({ mapped }) => [
-      '+',
+    const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
       collectionHandle,
-      ...DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
-    ]);
+      customColumns,
+      bulkFill,
+      cellEdits,
+      searchQuery,
+      yearFrom,
+      yearTo,
+      filterRows: true,
+      applyColumnFilter: false,
+    });
+    const qa = validateDublinCoreGrid(transformed.allHeader, transformed.allRows, {
+      deletedIndices,
+      retractedIndices,
+    });
+    const safeOffset = Math.max(0, Math.min(transformed.rows.length, previewOffset || 0));
+    const sliceRows = transformed.rows.slice(safeOffset, safeOffset + previewLimit);
+    const sliceIndices = transformed.rowIndices.slice(safeOffset, safeOffset + previewLimit);
     return {
       csv: '',
-      header: HEADER,
-      rows,
-      rowIndices: slice.map((s) => s.idx),
+      header: transformed.allHeader,
+      rows: sliceRows,
+      rowIndices: sliceIndices,
       offset: safeOffset,
       limit: previewLimit,
-      filteredCount: filtered.length,
+      filteredCount: transformed.rows.length,
       recordCount: activeMapped.length,
       originalRecordCount: records.length,
       duplicateCount: dupInfo.duplicateCount,
@@ -206,37 +224,42 @@ export async function scopusCsvToDublinCoreCsv(
       truncatedGroups: dupInfo.truncatedGroups,
       truncatedAuthorCount,
       detectedColumns,
+      qaSummary: qa.summary,
+      qaIssues: qa.issues,
+      qaTruncated: qa.truncated,
     };
   }
 
-  const deletedSet = parseDeletedIndices(deletedIndices);
-  const exportMapped =
-    deletedSet.size > 0
-      ? activeMapped.filter((_, idx) => !deletedSet.has(idx))
-      : activeMapped;
+  const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
+    collectionHandle,
+    customColumns,
+    bulkFill,
+    cellEdits,
+    includeColumns,
+    deletedIndices,
+    searchQuery,
+    yearFrom,
+    yearTo,
+    filterRows: true,
+    applyColumnFilter: true,
+  });
 
-  if (exportMapped.length === 0) {
+  if (transformed.rows.length === 0) {
     const err = new Error(
-      'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+      'No records remain to export (all records were deleted or filtered out). Restore records or clear filters before exporting.',
     );
     err.status = 400;
     throw err;
   }
 
-  const rows = exportMapped.map((mapped) => [
-    '+',
-    collectionHandle,
-    ...DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
-  ]);
-
   // Windows CRLF for Excel compatibility.
-  const csv = stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
+  const csv = stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
 
   return {
     csv,
-    header: HEADER,
-    rows,
-    recordCount: exportMapped.length,
+    header: transformed.header,
+    rows: transformed.rows,
+    recordCount: transformed.rows.length,
     originalRecordCount: records.length,
     duplicateCount: dupInfo.duplicateCount,
     duplicates: dupInfo.duplicates.slice(0, 100),

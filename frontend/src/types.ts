@@ -77,7 +77,10 @@ export interface LinkAuditItem {
 export interface LinkAuditResponse {
   summary: {
     totalUniqueUrls: number;
+    offset?: number;
     checked: number;
+    nextOffset?: number;
+    hasMore?: boolean;
     ok: number;
     restricted: number;
     broken: number;
@@ -261,6 +264,78 @@ export interface DublinCoreDuplicate {
   reason: string;
   key: string;
   title: string;
+}
+
+export type DcQaIssueKind =
+  | 'missingTitle'
+  | 'missingAuthor'
+  | 'invalidYear'
+  | 'missingDoi'
+  | 'missingAbstract'
+  | 'oversizedField'
+  | 'retracted';
+
+export interface DcQaSummary {
+  totalActive: number;
+  cleanRows: number;
+  missingTitle: number;
+  missingAuthor: number;
+  invalidYear: number;
+  missingDoi: number;
+  missingAbstract: number;
+  oversizedField: number;
+  retracted: number;
+  totalIssues: number;
+}
+
+export interface DcQaIssue {
+  rowIndex: number;
+  kind: DcQaIssueKind;
+  severity: 'error' | 'warning' | 'info';
+  field: string;
+  message: string;
+  title: string;
+}
+
+export interface DcCustomColumn {
+  name: string;
+  value: string;
+}
+
+export interface DcBulkFillRule {
+  value: string;
+  onlyIfEmpty: boolean;
+}
+
+export type DcBulkFillMap = Record<string, DcBulkFillRule>;
+export type DcCellEditsMap = Record<number, Record<string, string>>;
+
+export interface DefaultKoha952Config {
+  enabled: boolean;
+  homeBranch: string;
+  holdingBranch: string;
+  location: string;
+  itemType: string;
+  callNumberSource: 'auto' | '050' | '082' | 'none';
+  barcodePrefix: string;
+  barcodeStart: string;
+  onlyIfMissing: boolean;
+}
+
+export interface DelimitedMappingPreset {
+  id: string;
+  name: string;
+  description?: string;
+  builtIn?: boolean;
+  rules: Array<{
+    columnPattern: string;
+    tag: string;
+    ind1: string;
+    ind2: string;
+    subfield: string;
+    splitDelimiter: string;
+    enabled: boolean;
+  }>;
 }
 
 export interface PreviewResult {

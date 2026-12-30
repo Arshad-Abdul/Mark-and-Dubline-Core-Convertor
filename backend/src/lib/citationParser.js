@@ -2,12 +2,16 @@ import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { decodeTextBuffer } from './csvEncoding.js';
 import {
   applyDublinCoreDeduplication,
+  applyDublinCoreUserTransforms,
   detectDublinCoreDuplicates,
   formatIssn,
+  matchesYearRange,
   multiJoin,
   normalizeDoi,
+  parseJsonSafe,
   stripLineBreaks,
   toIso,
+  validateDublinCoreGrid,
 } from './dublinCoreUtils.js';
 import { applyMarcOperations } from './marcOperations.js';
 import { parseDeletedIndices } from './dublinCoreToMarc.js';
@@ -391,9 +395,16 @@ export function citationsToDublinCore(
     dedupMatchBy = 'smart',
     dedupStrategy = 'richest',
     deletedIndices = null,
+    retractedIndices = null,
     previewLimit = 0,
     previewOffset = 0,
     searchQuery = '',
+    yearFrom = '',
+    yearTo = '',
+    customColumns = null,
+    bulkFill = null,
+    cellEdits = null,
+    includeColumns = null,
   } = {},
 ) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
@@ -408,30 +419,40 @@ export function citationsToDublinCore(
       }).rows
     : allMapped;
 
+  const baseRows = activeMapped.map((mapped) => [
+    '+',
+    collectionHandle,
+    ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
+  ]);
+
   if (previewLimit > 0) {
-    const q = String(searchQuery || '').trim().toLowerCase();
-    const indexed = activeMapped.map((mapped, idx) => ({ mapped, idx }));
-    const filtered = q
-      ? indexed.filter(({ mapped }) =>
-          CITATION_DC_ELEMENTS.some((el) => String(mapped[el] || '').toLowerCase().includes(q)),
-        )
-      : indexed;
-    const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
-    const slice = filtered.slice(safeOffset, safeOffset + previewLimit);
-    const rows = slice.map(({ mapped }) => [
-      '+',
+    const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
       collectionHandle,
-      ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
-    ]);
+      customColumns,
+      bulkFill,
+      cellEdits,
+      searchQuery,
+      yearFrom,
+      yearTo,
+      filterRows: true,
+      applyColumnFilter: false,
+    });
+    const qa = validateDublinCoreGrid(transformed.allHeader, transformed.allRows, {
+      deletedIndices,
+      retractedIndices,
+    });
+    const safeOffset = Math.max(0, Math.min(transformed.rows.length, previewOffset || 0));
+    const sliceRows = transformed.rows.slice(safeOffset, safeOffset + previewLimit);
+    const sliceIndices = transformed.rowIndices.slice(safeOffset, safeOffset + previewLimit);
     return {
       detectedFormat,
       csv: '',
-      header: HEADER,
-      rows,
-      rowIndices: slice.map((s) => s.idx),
+      header: transformed.allHeader,
+      rows: sliceRows,
+      rowIndices: sliceIndices,
       offset: safeOffset,
       limit: previewLimit,
-      filteredCount: filtered.length,
+      filteredCount: transformed.rows.length,
       recordCount: activeMapped.length,
       originalRecordCount: entries.length,
       duplicateCount: dupInfo.duplicateCount,
@@ -439,37 +460,42 @@ export function citationsToDublinCore(
       duplicateReasons: dupInfo.duplicateReasons,
       duplicateGroups: dupInfo.duplicateGroups,
       truncatedGroups: dupInfo.truncatedGroups,
+      qaSummary: qa.summary,
+      qaIssues: qa.issues,
+      qaTruncated: qa.truncated,
     };
   }
 
-  const deletedSet = parseDeletedIndices(deletedIndices);
-  const exportMapped =
-    deletedSet.size > 0
-      ? activeMapped.filter((_, idx) => !deletedSet.has(idx))
-      : activeMapped;
+  const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
+    collectionHandle,
+    customColumns,
+    bulkFill,
+    cellEdits,
+    includeColumns,
+    deletedIndices,
+    searchQuery,
+    yearFrom,
+    yearTo,
+    filterRows: true,
+    applyColumnFilter: true,
+  });
 
-  if (exportMapped.length === 0) {
+  if (transformed.rows.length === 0) {
     const err = new Error(
-      'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+      'No records remain to export (all records were deleted or filtered out). Restore records or clear filters before exporting.',
     );
     err.status = 400;
     throw err;
   }
 
-  const rows = exportMapped.map((mapped) => [
-    '+',
-    collectionHandle,
-    ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
-  ]);
-
-  const csv = stringifyCsv([HEADER, ...rows], { record_delimiter: '\r\n' });
+  const csv = stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
 
   return {
     detectedFormat,
     csv,
-    header: HEADER,
-    rows,
-    recordCount: exportMapped.length,
+    header: transformed.header,
+    rows: transformed.rows,
+    recordCount: transformed.rows.length,
     originalRecordCount: entries.length,
     duplicateCount: dupInfo.duplicateCount,
     duplicates: dupInfo.duplicates.slice(0, 100),
@@ -576,6 +602,59 @@ function deduplicateCitationEntries(entries, mappedForDedup, { matchBy = 'smart'
   return kept;
 }
 
+function applyUserEditsToCitations(entries, { bulkFill = null, cellEdits = null } = {}) {
+  const parsedBulk = parseJsonSafe(bulkFill, {});
+  const parsedEdits = parseJsonSafe(cellEdits, {});
+  const hasBulk = parsedBulk && typeof parsedBulk === 'object' && Object.keys(parsedBulk).length > 0;
+  const hasEdits = parsedEdits && typeof parsedEdits === 'object' && Object.keys(parsedEdits).length > 0;
+  if (!hasBulk && !hasEdits) return entries;
+
+  const applyField = (entry, colName, rawVal, onlyIfEmpty = false) => {
+    const val = String(rawVal ?? '').trim();
+    const setStr = (prop) => {
+      if (!onlyIfEmpty || !entry[prop]) entry[prop] = val;
+    };
+    if (colName === 'dc.title') setStr('title');
+    else if (colName === 'dc.date.issued') setStr('year');
+    else if (colName === 'dc.publisher') setStr('publisher');
+    else if (colName === 'dc.description.abstract') setStr('abstract');
+    else if (colName === 'dc.identifier.doi') {
+      if (!onlyIfEmpty || !entry.doi) entry.doi = normalizeDoi(val);
+    } else if (colName === 'dc.identifier.isbn') setStr('isbn');
+    else if (colName === 'dc.identifier.issn') setStr('issn');
+    else if (colName === 'dc.identifier.uri') setStr('url');
+    else if (colName === 'dc.rights') setStr('rights');
+    else if (colName === 'dc.rights.uri') setStr('rightsUri');
+    else if (colName === 'dc.contributor.author') {
+      if (!onlyIfEmpty || entry.authors.length === 0) {
+        entry.authors = val.split('||').map((s) => s.trim()).filter(Boolean);
+      }
+    } else if (colName === 'dc.subject') {
+      if (!onlyIfEmpty || entry.keywords.length === 0) {
+        entry.keywords = val.split('||').map((s) => s.trim()).filter(Boolean);
+      }
+    }
+  };
+
+  return entries.map((orig, idx) => {
+    const next = { ...orig, authors: [...(orig.authors || [])], keywords: [...(orig.keywords || [])] };
+    if (hasBulk) {
+      for (const [colName, spec] of Object.entries(parsedBulk)) {
+        const val = typeof spec === 'string' ? spec : spec?.value ?? '';
+        const onlyEmpty = typeof spec === 'object' && spec !== null ? Boolean(spec.onlyIfEmpty) : false;
+        applyField(next, colName, val, onlyEmpty);
+      }
+    }
+    const rowEdit = hasEdits ? parsedEdits[String(idx)] : null;
+    if (rowEdit && typeof rowEdit === 'object') {
+      for (const [colName, val] of Object.entries(rowEdit)) {
+        applyField(next, colName, val, false);
+      }
+    }
+    return next;
+  });
+}
+
 export function citationsToMarcRecords(
   buffer,
   {
@@ -585,10 +664,14 @@ export function citationsToMarcRecords(
     dedupStrategy = 'richest',
     enrichedHeader = [],
     patches = {},
+    bulkFill = null,
+    cellEdits = null,
     deletedIndices = null,
     previewLimit = 0,
     previewOffset = 0,
     searchQuery = '',
+    yearFrom = '',
+    yearTo = '',
   } = {},
 ) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
@@ -599,31 +682,37 @@ export function citationsToMarcRecords(
         strategy: dedupStrategy,
       })
     : entries;
-  const activeAll = applyDcPatchesToCitations(baseActive, enrichedHeader, patches);
+  const patchedAll = applyDcPatchesToCitations(baseActive, enrichedHeader, patches);
+  const activeAll = applyUserEditsToCitations(patchedAll, { bulkFill, cellEdits });
+
+  const q = String(searchQuery || '').trim().toLowerCase();
+  const hasYearFilter =
+    Boolean(String(yearFrom || '').trim()) || Boolean(String(yearTo || '').trim());
+  const matchesFilter = (e) => {
+    if (hasYearFilter && !matchesYearRange(e.year, yearFrom, yearTo)) return false;
+    if (!q) return true;
+    return [
+      e.title,
+      ...(e.authors || []),
+      e.journal,
+      e.year,
+      e.doi,
+      e.isbn,
+      e.issn,
+      e.abstract,
+      e.publisher,
+      ...(e.keywords || []),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(q);
+  };
 
   let activeSlice;
   let rowIndices;
   if (previewLimit > 0) {
-    const q = String(searchQuery || '').trim().toLowerCase();
     const indexed = activeAll.map((entry, idx) => ({ entry, idx }));
-    const filtered = q
-      ? indexed.filter(({ entry: e }) =>
-          [
-            e.title,
-            ...(e.authors || []),
-            e.journal,
-            e.year,
-            e.doi,
-            e.isbn,
-            e.issn,
-            e.abstract,
-            ...(e.keywords || []),
-          ]
-            .join(' ')
-            .toLowerCase()
-            .includes(q),
-        )
-      : indexed;
+    const filtered = q || hasYearFilter ? indexed.filter(({ entry }) => matchesFilter(entry)) : indexed;
     const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
     const sliced = filtered.slice(safeOffset, safeOffset + previewLimit);
     activeSlice = sliced.map((s) => s.entry);
@@ -634,12 +723,13 @@ export function citationsToMarcRecords(
     const keptIdx = [];
     for (let i = 0; i < activeAll.length; i += 1) {
       if (deletedSet.has(i)) continue;
+      if ((q || hasYearFilter) && !matchesFilter(activeAll[i])) continue;
       kept.push(activeAll[i]);
       keptIdx.push(i);
     }
     if (kept.length === 0) {
       const err = new Error(
-        'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+        'No records remain to export (all records were deleted or filtered out). Restore records or clear filters before exporting.',
       );
       err.status = 400;
       throw err;

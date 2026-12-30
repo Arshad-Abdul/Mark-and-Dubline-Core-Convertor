@@ -311,10 +311,10 @@ async function probeSingleUrl(url, timeoutMs = 6000) {
 }
 
 /**
- * Extracts and probes unique `856$u` links across MARC records with bounded concurrency
- * and SSRF protection (max 50 unique URLs per run).
+ * Extracts and probes unique `856$u` links across MARC records with bounded concurrency,
+ * SSRF protection, and resumable batch pagination (`offset` + `maxUrls` up to 200 per batch).
  */
-export async function checkRecordLinks(records, { maxUrls = 50, concurrency = 6 } = {}) {
+export async function checkRecordLinks(records, { maxUrls = 50, offset = 0, concurrency = 6 } = {}) {
   const urlMap = new Map(); // url -> { url, recordIndices: number[], title: string }
 
   records.forEach((rec, idx) => {
@@ -331,14 +331,16 @@ export async function checkRecordLinks(records, { maxUrls = 50, concurrency = 6 
           urlMap.set(cleanUrl, { url: cleanUrl, recordIndices: [idx], title, ind2: field.ind2 || ' ' });
         } else {
           const entry = urlMap.get(cleanUrl);
-          if (entry.recordIndices.length < 10) entry.recordIndices.push(idx);
+          if (entry.recordIndices.length < 50) entry.recordIndices.push(idx);
         }
       }
     }
   });
 
   const allUrls = [...urlMap.values()];
-  const toCheck = allUrls.slice(0, Math.min(50, Math.max(1, maxUrls)));
+  const safeOffset = Math.max(0, Math.min(allUrls.length, parseInt(String(offset || 0), 10) || 0));
+  const safeMax = Math.min(200, Math.max(1, parseInt(String(maxUrls || 50), 10) || 50));
+  const toCheck = allUrls.slice(safeOffset, safeOffset + safeMax);
   const results = new Array(toCheck.length);
   let cursor = 0;
 
@@ -354,9 +356,13 @@ export async function checkRecordLinks(records, { maxUrls = 50, concurrency = 6 
 
   await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, toCheck.length)) }, () => worker()));
 
+  const nextOffset = safeOffset + results.length;
   const summary = {
     totalUniqueUrls: allUrls.length,
+    offset: safeOffset,
     checked: results.length,
+    nextOffset,
+    hasMore: nextOffset < allUrls.length,
     ok: results.filter((r) => r.state === 'ok' || r.state === 'redirect').length,
     restricted: results.filter((r) => r.state === 'restricted').length,
     broken: results.filter((r) => r.state === 'broken' || r.state === 'timeout' || r.state === 'blocked').length,

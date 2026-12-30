@@ -1,6 +1,7 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import { citationsToDublinCore, citationsToMarcRecords } from '../lib/citationParser.js';
+import { buildDublinCoreXlsxBuffer } from '../lib/dublinCoreUtils.js';
 import {
   parseEnrichedOverlay,
   summarizeMarcRecordsForPreview,
@@ -15,7 +16,7 @@ import { EXTENSIONS, MIME_TYPES } from './convert.js';
 const router = express.Router();
 const upload = createUpload({ maxFiles: 1 });
 const ALLOWED_EXTS = new Set(['bib', 'bibtex', 'ris', 'txt']);
-const ALLOWED_TARGETS = new Set(['dspace-csv', 'mrc', 'mrk', 'marcxml']);
+const ALLOWED_TARGETS = new Set(['dspace-csv', 'dspace-xlsx', 'mrc', 'mrk', 'marcxml']);
 
 async function resolveCitationInput(req, storeNewSession = false) {
   if (req.file) {
@@ -63,6 +64,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
     const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
     const query = String(req.body.query || '').trim();
+    const yearFrom = String(req.body.yearFrom || '').trim();
+    const yearTo = String(req.body.yearTo || '').trim();
 
     const { enrichedHeader, patches } = parseEnrichedOverlay(
       req.body.enrichedHeader,
@@ -76,9 +79,16 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       deduplicate,
       dedupMatchBy,
       dedupStrategy,
+      deletedIndices: req.body.deletedIndices,
+      retractedIndices: req.body.retractedIndices,
+      customColumns: req.body.customColumns,
+      bulkFill: req.body.bulkFill,
+      cellEdits: req.body.cellEdits,
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
+      yearFrom,
+      yearTo,
     });
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
@@ -87,9 +97,13 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       dedupStrategy,
       enrichedHeader,
       patches,
+      bulkFill: req.body.bulkFill,
+      cellEdits: req.body.cellEdits,
       previewLimit: Math.min(limit, 50),
       previewOffset: offset,
       searchQuery: query,
+      yearFrom,
+      yearTo,
     });
 
     res.json({
@@ -106,6 +120,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       duplicateReasons: dc.duplicateReasons,
       duplicateGroups: dc.duplicateGroups,
       truncatedGroups: dc.truncatedGroups,
+      qaSummary: dc.qaSummary,
+      qaIssues: dc.qaIssues,
+      qaTruncated: dc.qaTruncated,
       header: dc.header,
       rows: dc.rows,
       previewCount: dc.rows.length,
@@ -139,9 +156,13 @@ router.post('/convert', upload.single('file'), async (req, res) => {
       req.body.enrichedHeader,
       req.body.patches,
     );
+    const filterQuery = String(req.body.filterQuery || '').trim();
+    const yearFrom = String(req.body.yearFrom || '').trim();
+    const yearTo = String(req.body.yearTo || '').trim();
     const baseName = originalname.replace(/\.[^.]+$/, '') || 'citations';
+    const filterSuffix = filterQuery || yearFrom || yearTo ? '_filtered' : '';
 
-    if (target === 'dspace-csv') {
+    if (target === 'dspace-csv' || target === 'dspace-xlsx') {
       const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
       const dc = citationsToDublinCore(buffer, {
         filename: originalname,
@@ -151,8 +172,25 @@ router.post('/convert', upload.single('file'), async (req, res) => {
         dedupMatchBy,
         dedupStrategy,
         deletedIndices: req.body.deletedIndices,
+        customColumns: req.body.customColumns,
+        bulkFill: req.body.bulkFill,
+        cellEdits: req.body.cellEdits,
+        includeColumns: req.body.includeColumns,
+        searchQuery: filterQuery,
+        yearFrom,
+        yearTo,
       });
-      setDownloadHeaders(res, `${baseName}_dublin_core.csv`, getCsvContentType(csvEncoding));
+      if (target === 'dspace-xlsx') {
+        const xlsxBuf = await buildDublinCoreXlsxBuffer(dc.header, dc.rows, 'Citations Dublin Core');
+        setDownloadHeaders(
+          res,
+          `${baseName}${filterSuffix}_dublin_core.xlsx`,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader('X-Record-Count', String(dc.recordCount));
+        return res.send(xlsxBuf);
+      }
+      setDownloadHeaders(res, `${baseName}${filterSuffix}_dublin_core.csv`, getCsvContentType(csvEncoding));
       res.setHeader('X-Record-Count', String(dc.recordCount));
       return res.send(encodeCsvBuffer(dc.csv, csvEncoding));
     }
@@ -164,11 +202,20 @@ router.post('/convert', upload.single('file'), async (req, res) => {
       dedupStrategy,
       enrichedHeader,
       patches,
+      bulkFill: req.body.bulkFill,
+      cellEdits: req.body.cellEdits,
       deletedIndices: req.body.deletedIndices,
+      searchQuery: filterQuery,
+      yearFrom,
+      yearTo,
     });
     const output = await writeOutput(marc.records, target, {});
     const enrichedSuffix = Object.keys(patches).length > 0 ? '_enriched' : '';
-    setDownloadHeaders(res, `${baseName}${enrichedSuffix}.${EXTENSIONS[target]}`, MIME_TYPES[target]);
+    setDownloadHeaders(
+      res,
+      `${baseName}${filterSuffix}${enrichedSuffix}.${EXTENSIONS[target]}`,
+      MIME_TYPES[target],
+    );
     res.setHeader('X-Record-Count', String(marc.records.length));
     return res.send(output);
   } catch (err) {

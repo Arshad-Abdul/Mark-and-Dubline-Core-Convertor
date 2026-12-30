@@ -163,7 +163,7 @@ export default function MarcBatchToolsPanel({
   onClearOperations,
   onJumpToDiff,
 }: MarcBatchToolsPanelProps) {
-  const [openSection, setOpenSection] = useState<ToolSection | null>('presets');
+  const [openSection, setOpenSection] = useState<ToolSection | null>(null);
   const [libraryDefaults, setLibraryDefaults] = useState<LibraryDefaults>(loadLibraryDefaults);
 
   // Targeted Subfield & Indicator Ops form
@@ -668,16 +668,6 @@ export default function MarcBatchToolsPanel({
           </>
         )}
       </div>
-
-      {/* 0. Saved Task Presets / Recipes (MarcEdit Task Lists) */}
-      <MarcPresetsSection
-        isOpen={openSection === 'presets'}
-        onToggle={() => toggleSection('presets')}
-        operations={operations}
-        libraryDefaults={libraryDefaults}
-        onChangeLibraryDefaults={handleChangeLibraryDefaults}
-        onApplyPreset={onApplyPreset}
-      />
 
       {/* 1. Subfield & Indicator Ops (Occurrence & Condition Targeted) */}
       <div>
@@ -1736,6 +1726,16 @@ export default function MarcBatchToolsPanel({
           </div>
         )}
       </div>
+
+      {/* 7. Saved Task Presets / Recipes (MarcEdit Task Lists) */}
+      <MarcPresetsSection
+        isOpen={openSection === 'presets'}
+        onToggle={() => toggleSection('presets')}
+        operations={operations}
+        libraryDefaults={libraryDefaults}
+        onChangeLibraryDefaults={handleChangeLibraryDefaults}
+        onApplyPreset={onApplyPreset}
+      />
     </div>
   );
 }
