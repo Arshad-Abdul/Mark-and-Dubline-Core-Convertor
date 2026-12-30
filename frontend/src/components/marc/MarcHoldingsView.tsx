@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Loader2,
+  Pencil,
   RefreshCw,
   Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type {
   HoldingsFilterMode,
@@ -14,6 +18,15 @@ import type {
   KohaHoldingsSummary,
 } from '../../types';
 import HoverTip from '../HoverTip';
+
+export interface HoldingItemPatch {
+  homeBranch?: string;
+  location?: string;
+  itemType?: string;
+  callNumber?: string;
+  barcode?: string;
+  publicNote?: string;
+}
 
 interface MarcHoldingsViewProps {
   data: HoldingsRegisterResponse | null;
@@ -28,6 +41,17 @@ interface MarcHoldingsViewProps {
   onRefresh: () => void;
   onExport: (format: 'csv' | 'xlsx') => void;
   onInspectBib: (bibIndex: number) => void;
+  onUpdateHoldingItem?: (
+    bibIndex: number,
+    origIndex: number,
+    itemOccurrence: number,
+    patch: HoldingItemPatch,
+  ) => Promise<void> | void;
+  onDeleteHoldingItem?: (
+    bibIndex: number,
+    origIndex: number,
+    itemOccurrence: number,
+  ) => Promise<void> | void;
 }
 
 export default function MarcHoldingsView({
@@ -43,15 +67,31 @@ export default function MarcHoldingsView({
   onRefresh,
   onExport,
   onInspectBib,
+  onUpdateHoldingItem,
+  onDeleteHoldingItem,
 }: MarcHoldingsViewProps) {
+  const [syncedQuery, setSyncedQuery] = useState(query);
   const [searchDraft, setSearchDraft] = useState(query);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<HoldingItemPatch>({});
+  const [savingItemKey, setSavingItemKey] = useState<string | null>(null);
+
+  if (query !== syncedQuery) {
+    setSyncedQuery(query);
+    setSearchDraft(query);
+  }
+
   const summary = data?.holdingsSummary || fallbackSummary;
   const rows = data?.rows || [];
   const totalRows = data?.totalRows ?? 0;
   const offset = data?.offset ?? 0;
   const limit = data?.limit ?? 100;
 
-  const filterPills: { id: HoldingsFilterMode; label: string; count: number; tone?: string }[] = [
+  const duplicateCollidingRowsCount = summary?.duplicateBarcodes
+    ? summary.duplicateBarcodes.reduce((sum, d) => sum + d.count, 0)
+    : summary?.duplicateBarcodesCount ?? 0;
+
+  const filterPills: { id: HoldingsFilterMode; label: string; count: number; suffix?: string; tone?: string }[] = [
     { id: 'all', label: 'All Items (952)', count: summary?.totalItems ?? 0 },
     {
       id: 'missing952',
@@ -68,13 +108,15 @@ export default function MarcHoldingsView({
     {
       id: 'duplicateBarcode',
       label: 'Duplicate $p',
-      count: summary?.duplicateBarcodesCount ?? 0,
+      count: duplicateCollidingRowsCount,
+      suffix: summary?.duplicateBarcodesCount ? ` items` : '',
       tone: (summary?.duplicateBarcodesCount ?? 0) > 0 ? 'rose' : undefined,
     },
     {
       id: 'multiItem',
       label: 'Multi-Item Bibs',
       count: summary?.multiItemBibs ?? 0,
+      suffix: ' bibs',
     },
   ];
 
@@ -115,7 +157,7 @@ export default function MarcHoldingsView({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <HoverTip side="bottom" text="Export the active Holdings Register view as UTF-8 BOM CSV for Koha stock verification.">
+          <HoverTip side="bottom" text="Export the active Holdings Register view as CSV (using your selected Export CSV encoding) for Koha stock verification.">
             <button
               type="button"
               disabled={isExporting || totalRows === 0}
@@ -171,7 +213,10 @@ export default function MarcHoldingsView({
                 onClick={() => onChangeFilter(p.id)}
                 className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer ${toneCls}`}
               >
-                {p.label} <span className="font-mono opacity-80">({p.count.toLocaleString()})</span>
+                {p.label}{' '}
+                <span className="font-mono opacity-80">
+                  ({p.count.toLocaleString()}{p.suffix || ''})
+                </span>
               </button>
             );
           })}
@@ -272,11 +317,14 @@ export default function MarcHoldingsView({
                 <th className="py-1.5 px-2 font-mono">$p Barcode</th>
                 <th className="py-1.5 px-2 font-mono">$t/$8/$d/$g</th>
                 <th className="py-1.5 px-2 font-mono">$z Note / Extra</th>
-                <th className="py-1.5 px-2 w-14"></th>
+                <th className="py-1.5 px-2 w-28 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
               {rows.map((r) => {
+                const rowKey = `${r.bibIndex}-${r.itemOccurrence}`;
+                const isEditingThis = editingKey === rowKey;
+                const isSavingThis = savingItemKey === rowKey;
                 const branchLabel =
                   r.homeBranch && r.holdingBranch && r.homeBranch !== r.holdingBranch
                     ? `${r.homeBranch}/${r.holdingBranch}`
@@ -288,9 +336,11 @@ export default function MarcHoldingsView({
                   r.price ? `₹/$ ${r.price}` : '',
                 ].filter(Boolean);
                 const noteBits = [r.publicNote, r.source ? `[${r.source}]` : '', r.extraSubfields].filter(Boolean);
+                const cellInp =
+                  'w-full px-1 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100';
                 return (
                   <tr
-                    key={`${r.bibIndex}-${r.itemOccurrence}`}
+                    key={rowKey}
                     className={`hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26] ${
                       r.isDuplicateBarcode ? 'bg-rose-50/40 dark:bg-rose-950/20' : ''
                     }`}
@@ -324,19 +374,67 @@ export default function MarcHoldingsView({
                       )}
                     </td>
                     <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
-                      {branchLabel}
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          value={editDraft.homeBranch ?? ''}
+                          onChange={(e) => setEditDraft((p) => ({ ...p, homeBranch: e.target.value }))}
+                          aria-label="Edit $a branch"
+                          className={`${cellInp} w-20`}
+                        />
+                      ) : (
+                        branchLabel
+                      )}
                     </td>
                     <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
-                      {r.location || '—'}
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          value={editDraft.location ?? ''}
+                          onChange={(e) => setEditDraft((p) => ({ ...p, location: e.target.value }))}
+                          aria-label="Edit $c location"
+                          className={`${cellInp} w-16`}
+                        />
+                      ) : (
+                        r.location || '—'
+                      )}
                     </td>
                     <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
-                      {r.itemType || '—'}
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          value={editDraft.itemType ?? ''}
+                          onChange={(e) => setEditDraft((p) => ({ ...p, itemType: e.target.value }))}
+                          aria-label="Edit $y item type"
+                          className={`${cellInp} w-14`}
+                        />
+                      ) : (
+                        r.itemType || '—'
+                      )}
                     </td>
                     <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 max-w-[140px] truncate" title={r.callNumber}>
-                      {r.callNumber || '—'}
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          value={editDraft.callNumber ?? ''}
+                          onChange={(e) => setEditDraft((p) => ({ ...p, callNumber: e.target.value }))}
+                          aria-label="Edit $o call number"
+                          className={`${cellInp} w-28`}
+                        />
+                      ) : (
+                        r.callNumber || '—'
+                      )}
                     </td>
                     <td className="py-1.5 px-2 font-mono whitespace-nowrap">
-                      {r.itemsInBib === 0 ? (
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          value={editDraft.barcode ?? ''}
+                          onChange={(e) => setEditDraft((p) => ({ ...p, barcode: e.target.value }))}
+                          aria-label="Edit $p barcode"
+                          className={`${cellInp} w-28`}
+                        />
+                      ) : r.itemsInBib === 0 ? (
                         <span className="text-zinc-400">—</span>
                       ) : r.barcode ? (
                         <span
@@ -358,17 +456,100 @@ export default function MarcHoldingsView({
                       {metaBits.join(' · ') || '—'}
                     </td>
                     <td className="py-1.5 px-2 text-zinc-600 dark:text-zinc-400 max-w-[180px] truncate" title={noteBits.join(' · ')}>
-                      {noteBits.join(' · ') || '—'}
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          value={editDraft.publicNote ?? ''}
+                          onChange={(e) => setEditDraft((p) => ({ ...p, publicNote: e.target.value }))}
+                          aria-label="Edit $z note"
+                          className={`${cellInp} w-32`}
+                        />
+                      ) : (
+                        noteBits.join(' · ') || '—'
+                      )}
                     </td>
-                    <td className="py-1.5 px-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onInspectBib(r.bibIndex)}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[10px] cursor-pointer"
-                      >
-                        <ExternalLink className="h-2.5 w-2.5" />
-                        <span>Edit</span>
-                      </button>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                      {isEditingThis ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isSavingThis}
+                            onClick={async () => {
+                              if (!onUpdateHoldingItem) return;
+                              setSavingItemKey(rowKey);
+                              try {
+                                await onUpdateHoldingItem(r.bibIndex, r.origIndex, r.itemOccurrence, editDraft);
+                                setEditingKey(null);
+                              } finally {
+                                setSavingItemKey(null);
+                              }
+                            }}
+                            title="Save 952 item edit"
+                            className="p-1 rounded bg-[#0F4C81] text-white hover:bg-[#0B3B66] disabled:opacity-40 cursor-pointer"
+                          >
+                            {isSavingThis ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingKey(null)}
+                            title="Cancel"
+                            className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1">
+                          {r.itemsInBib > 0 && onUpdateHoldingItem && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingKey(rowKey);
+                                setEditDraft({
+                                  homeBranch: r.homeBranch,
+                                  location: r.location,
+                                  itemType: r.itemType,
+                                  callNumber: r.callNumber,
+                                  barcode: r.barcode,
+                                  publicNote: r.publicNote,
+                                });
+                              }}
+                              title="Inline-edit this 952 item"
+                              className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                          {r.itemsInBib > 0 && onDeleteHoldingItem && (
+                            <button
+                              type="button"
+                              disabled={isSavingThis}
+                              onClick={async () => {
+                                if (!window.confirm(`Remove 952 item #${r.itemOccurrence} (${r.barcode || 'no barcode'}) from Bib #${r.bibIndex + 1}?`)) return;
+                                setSavingItemKey(rowKey);
+                                try {
+                                  await onDeleteHoldingItem(r.bibIndex, r.origIndex, r.itemOccurrence);
+                                } finally {
+                                  setSavingItemKey(null);
+                                }
+                              }}
+                              title="Delete this single 952 item copy"
+                              className="p-1 rounded border border-rose-200 dark:border-rose-900 bg-white dark:bg-[#20242B] hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onInspectBib(r.bibIndex)}
+                            title="Open full bib record in Breaker"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[10px] cursor-pointer"
+                          >
+                            <ExternalLink className="h-2.5 w-2.5" />
+                            <span>Bib</span>
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );

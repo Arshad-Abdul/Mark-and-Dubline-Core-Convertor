@@ -23,12 +23,34 @@ function decodeBytes(buf, isUtf8Leader) {
   }
 }
 
+const DEFAULT_ISO2709_LEADER = '00000nam a2200000 i 4500';
+
 function sanitizeAsciiLeader(raw) {
-  return String(raw || '')
+  const cleaned = String(raw || '')
     .replace(/\\/g, ' ')
-    .replace(/[^\x20-\x7e]/g, ' ')
-    .padEnd(24, ' ')
-    .slice(0, 24);
+    .replace(/[^\x20-\x7e]/g, ' ');
+  if (!cleaned.trim()) return DEFAULT_ISO2709_LEADER;
+  const chars = cleaned.padEnd(24, ' ').slice(0, 24).split('');
+  // Ensure mandatory ISO 2709 structural positions so Koha/MarcEdit/pymarc never reject binary .mrc
+  if (chars.slice(5, 9).join('').trim() === '') {
+    chars[5] = 'n';
+    chars[6] = 'a';
+    chars[7] = 'm';
+    chars[8] = ' ';
+  }
+  if (chars[10] !== '2') chars[10] = '2';
+  if (chars[11] !== '2') chars[11] = '2';
+  if (chars.slice(20, 24).join('') !== '4500') {
+    chars[20] = '4';
+    chars[21] = '5';
+    chars[22] = '0';
+    chars[23] = '0';
+  }
+  return chars.join('');
+}
+
+function stripIsoControlDelimiters(val) {
+  return String(val ?? '').replace(/[\x1d\x1e\x1f]/g, ' ');
 }
 
 // Parses a buffer containing one or more ISO 2709 MARC21 records (.mrc) into
@@ -149,12 +171,12 @@ function writeOneRecord(record, index) {
   for (const field of record.fields || []) {
     let fieldText;
     if (field.value !== undefined) {
-      fieldText = `${field.value}${FIELD_TERMINATOR_CHAR}`;
+      fieldText = `${stripIsoControlDelimiters(field.value)}${FIELD_TERMINATOR_CHAR}`;
     } else {
-      const ind1 = field.ind1 ?? ' ';
-      const ind2 = field.ind2 ?? ' ';
+      const ind1 = field.ind1 && String(field.ind1).length > 0 ? String(field.ind1)[0] : ' ';
+      const ind2 = field.ind2 && String(field.ind2).length > 0 ? String(field.ind2)[0] : ' ';
       const subfieldsText = (field.subfields || [])
-        .map((sf) => `${SUBFIELD_DELIMITER}${sf.code}${sf.value ?? ''}`)
+        .map((sf) => `${SUBFIELD_DELIMITER}${sf.code}${stripIsoControlDelimiters(sf.value)}`)
         .join('');
       fieldText = `${ind1}${ind2}${subfieldsText}${FIELD_TERMINATOR_CHAR}`;
     }

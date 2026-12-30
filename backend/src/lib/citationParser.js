@@ -14,7 +14,7 @@ import {
   validateDublinCoreGrid,
 } from './dublinCoreUtils.js';
 import { applyMarcOperations } from './marcOperations.js';
-import { parseDeletedIndices } from './dublinCoreToMarc.js';
+import { applyEnrichedPatchesToGrid, parseDeletedIndices } from './dublinCoreToMarc.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 export const CITATION_DC_ELEMENTS = [
@@ -80,8 +80,37 @@ const RIS_TYPE_LABELS = {
   CPAPER: 'Conference Paper',
   THES: 'Thesis',
   RPRT: 'Technical Report',
+  DATA: 'Dataset',
   GEN: 'Other',
 };
+
+/**
+ * Splits a BibTeX author field on top-level `and` while preserving brace-protected
+ * corporate/institutional names like `{Research and Development Lab}`.
+ */
+function splitBibtexAuthors(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return [];
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let idx = 0; idx < s.length; idx += 1) {
+    const ch = s[idx];
+    if (ch === '{') depth += 1;
+    else if (ch === '}' && depth > 0) depth -= 1;
+    else if (depth === 0 && /\s/.test(ch)) {
+      const rest = s.slice(idx);
+      const m = rest.match(/^\s+and\s+/i);
+      if (m) {
+        parts.push(s.slice(start, idx));
+        idx += m[0].length - 1;
+        start = idx + 1;
+      }
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map((p) => cleanLatex(p)).filter(Boolean);
+}
 
 /**
  * Parses BibTeX (.bib) text into normalized citation objects.
@@ -114,13 +143,23 @@ export function parseBibtex(text) {
       continue;
     }
 
-    // Read balanced entry body
+    // Read balanced entry body (handles inner `()` inside `@article(...)` and quotes)
     const bodyStart = i;
-    let depth = 1;
-    while (i < len && depth > 0) {
-      if (src[i] === '{') depth += 1;
-      else if (src[i] === '}') depth -= 1;
-      else if (openChar === '(' && src[i] === ')') depth -= 1;
+    let braceDepth = openChar === '{' ? 1 : 0;
+    let parenDepth = openChar === '(' ? 1 : 0;
+    let inQuotes = false;
+    while (i < len && (openChar === '{' ? braceDepth > 0 : parenDepth > 0)) {
+      const ch = src[i];
+      if (ch === '"' && src[i - 1] !== '\\' && braceDepth === (openChar === '{' ? 1 : 0)) {
+        inQuotes = !inQuotes;
+      } else if (!inQuotes) {
+        if (ch === '{') braceDepth += 1;
+        else if (ch === '}' && braceDepth > 0) braceDepth -= 1;
+        else if (openChar === '(' && braceDepth === 0) {
+          if (ch === '(') parenDepth += 1;
+          else if (ch === ')') parenDepth -= 1;
+        }
+      }
       i += 1;
     }
     const body = src.slice(bodyStart, Math.max(bodyStart, i - 1));
@@ -130,6 +169,7 @@ export function parseBibtex(text) {
     const citationKey = body.slice(0, commaIdx).trim();
     const fieldsStr = body.slice(commaIdx + 1);
     const fields = {};
+    const rawFields = {};
 
     // Parse key = {value} | "value" | bareword
     let p = 0;
@@ -170,40 +210,39 @@ export function parseBibtex(text) {
         while (p < fieldsStr.length && fieldsStr[p] !== ',' && fieldsStr[p] !== '\n') p += 1;
         value = fieldsStr.slice(start, p).trim();
       }
+      rawFields[key] = value;
       fields[key] = cleanLatex(value);
     }
 
-    const authorsRaw = fields.author || fields.editor || '';
-    const authors = authorsRaw
-      .split(/\s+and\s+/i)
-      .map((a) => a.trim())
-      .filter(Boolean);
+    const authorsRaw = rawFields.author || rawFields.editor || '';
+    const authors = splitBibtexAuthors(authorsRaw);
 
     const keywords = (fields.keywords || '')
       .split(/[;,]/)
       .map((k) => k.trim())
       .filter(Boolean);
 
+    const yearSource = fields.year || fields.date || '';
     entries.push({
       format: 'bibtex',
       id: citationKey,
       type: BIBTEX_TYPE_LABELS[entryType] || entryType,
       title: fields.title || '',
       authors,
-      journal: fields.journal || fields.booktitle || '',
+      journal: fields.journal || fields.journaltitle || fields.booktitle || '',
       volume: fields.volume || '',
       issue: fields.number || '',
       pages: fields.pages || '',
-      year: (fields.year || '').match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || fields.year || '',
+      year: yearSource.match(/\b(1[5-9]\d{2}|20\d{2}|2100)\b/)?.[1] || fields.year || '',
       publisher: fields.publisher || '',
-      place: fields.address || '',
+      place: fields.address || fields.location || '',
       doi: normalizeDoi(fields.doi || ''),
       isbn: fields.isbn || '',
       issn: formatIssn(fields.issn || ''),
       url: fields.url || '',
       abstract: fields.abstract || '',
       keywords,
-      language: toIso(fields.language || 'en'),
+      language: toIso(fields.language || ''),
     });
   }
 
@@ -245,9 +284,9 @@ export function parseRis(text) {
       isbn: current.isbn,
       issn: formatIssn(current.issns.join(';')),
       url: current.url,
-      abstract: current.abstract,
+      abstract: current.abstract || current.noteFallback || '',
       keywords: current.keywords,
-      language: toIso(current.language || 'en'),
+      language: toIso(current.language || ''),
     });
     current = null;
   };
@@ -257,8 +296,10 @@ export function parseRis(text) {
     const match = rawLine.match(/^([A-Z0-9]{2})\s{1,2}-\s?(.*)$/);
     if (!match) {
       // Continuation lines in RIS abstracts / titles
-      if (current && rawLine.trim() && (lastTag === 'AB' || lastTag === 'N2' || lastTag === 'N1')) {
+      if (current && rawLine.trim() && (lastTag === 'AB' || lastTag === 'N2')) {
         current.abstract = `${current.abstract} ${rawLine.trim()}`.trim();
+      } else if (current && rawLine.trim() && lastTag === 'N1') {
+        current.noteFallback = `${current.noteFallback} ${rawLine.trim()}`.trim();
       } else if (current && rawLine.trim() && (lastTag === 'TI' || lastTag === 'T1')) {
         current.title = `${current.title} ${rawLine.trim()}`.trim();
       }
@@ -276,6 +317,7 @@ export function parseRis(text) {
         title: '',
         authors: [],
         journal: '',
+        journalIsFull: false,
         volume: '',
         issue: '',
         sp: '',
@@ -288,6 +330,7 @@ export function parseRis(text) {
         issns: [],
         url: '',
         abstract: '',
+        noteFallback: '',
         keywords: [],
         language: '',
       };
@@ -305,13 +348,20 @@ export function parseRis(text) {
     if ((tag === 'TI' || tag === 'T1') && !current.title) current.title = val;
     else if (tag === 'AU' || tag === 'A1' || tag === 'A2') {
       if (val) current.authors.push(val);
-    } else if ((tag === 'JO' || tag === 'JF' || tag === 'T2') && !current.journal) current.journal = val;
-    else if (tag === 'VL' && !current.volume) current.volume = val;
+    } else if (tag === 'JF' || tag === 'T2') {
+      // Prefer full journal title (JF/T2) over abbreviated JO
+      if (val && (!current.journal || !current.journalIsFull)) {
+        current.journal = val;
+        current.journalIsFull = true;
+      }
+    } else if (tag === 'JO' && !current.journal) {
+      current.journal = val;
+    } else if (tag === 'VL' && !current.volume) current.volume = val;
     else if (tag === 'IS' && !current.issue) current.issue = val;
     else if (tag === 'SP' && !current.sp) current.sp = val;
     else if (tag === 'EP' && !current.ep) current.ep = val;
     else if ((tag === 'PY' || tag === 'Y1' || tag === 'DA') && !current.year) {
-      current.year = val.match(/\b(1[789]\d{2}|20\d{2})\b/)?.[1] || val.slice(0, 4);
+      current.year = val.match(/\b(1[5-9]\d{2}|20\d{2}|2100)\b/)?.[1] || val.slice(0, 4);
     } else if (tag === 'PB' && !current.publisher) current.publisher = val;
     else if (tag === 'CY' && !current.place) current.place = val;
     else if ((tag === 'DO' || tag === 'DI') && !current.doi) current.doi = val;
@@ -323,7 +373,8 @@ export function parseRis(text) {
         current.issns.push(val);
       }
     } else if ((tag === 'UR' || tag === 'L2') && !current.url) current.url = val;
-    else if ((tag === 'AB' || tag === 'N2' || tag === 'N1') && !current.abstract) current.abstract = val;
+    else if ((tag === 'AB' || tag === 'N2') && !current.abstract) current.abstract = val;
+    else if (tag === 'N1' && !current.noteFallback) current.noteFallback = val;
     else if (tag === 'KW' && val) current.keywords.push(val);
     else if (tag === 'LA' && !current.language) current.language = val;
     else if (tag === 'ID' && !current.id) current.id = val;
@@ -338,7 +389,12 @@ export function parseCitationBuffer(buffer, filename = '') {
   const ext = String(filename || '').split('.').pop()?.toLowerCase();
 
   let detectedFormat = 'bibtex';
-  if (ext === 'ris' || /^TY\s{1,2}-/m.test(text)) {
+  if (ext === 'ris') {
+    detectedFormat = 'ris';
+  } else if (ext === 'bib' || ext === 'bibtex') {
+    // Respect explicit .bib extension unless no BibTeX entry exists and valid RIS does
+    detectedFormat = /@[a-zA-Z]+\s*[{(]/.test(text) ? 'bibtex' : /^TY\s{1,2}-/m.test(text) ? 'ris' : 'bibtex';
+  } else if (/^TY\s{1,2}-/m.test(text) && !/^\s*@[a-zA-Z]+\s*[{(]/m.test(text)) {
     detectedFormat = 'ris';
   }
 
@@ -405,6 +461,9 @@ export function citationsToDublinCore(
     bulkFill = null,
     cellEdits = null,
     includeColumns = null,
+    enrichedHeader = [],
+    patches = {},
+    skipCsv = false,
   } = {},
 ) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
@@ -412,12 +471,27 @@ export function citationsToDublinCore(
   const allMapped = entries.map((e) => citationToDcMap(e, maxAuthors));
   const dupInfo = detectDublinCoreDuplicates(allMapped, { matchBy: dedupMatchBy });
 
-  const activeMapped = deduplicate
+  const deduped = deduplicate
     ? applyDublinCoreDeduplication(allMapped, {
         matchBy: dedupMatchBy,
         strategy: dedupStrategy,
-      }).rows
-    : allMapped;
+      })
+    : null;
+  const activeMapped = deduped ? deduped.rows : allMapped;
+
+  // Remap duplicate group item indices to surviving deduplicated indices so View jumps accurately
+  if (deduped && Array.isArray(dupInfo.duplicateGroups)) {
+    const workingByOrig = new Map(deduped.keptIndices.map((orig, wIdx) => [orig, wIdx]));
+    for (const grp of dupInfo.duplicateGroups) {
+      const survivor = grp.items.find((it) => workingByOrig.has(it.rowIndex));
+      const survivorWIdx = survivor ? workingByOrig.get(survivor.rowIndex) : 0;
+      for (const it of grp.items) {
+        const mapped = workingByOrig.get(it.rowIndex);
+        it.rowIndex = mapped !== undefined ? mapped : survivorWIdx;
+      }
+      grp.recommendedKeepIndex = survivorWIdx;
+    }
+  }
 
   const baseRows = activeMapped.map((mapped) => [
     '+',
@@ -425,8 +499,22 @@ export function citationsToDublinCore(
     ...CITATION_DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
   ]);
 
+  // Apply Open API enrichment patches BEFORE transforms, search, and QA so QA & Search stay 100% synced!
+  const hasEnrichedPatches =
+    Array.isArray(enrichedHeader) &&
+    enrichedHeader.length > 0 &&
+    patches &&
+    Object.keys(patches).length > 0;
+  const effectiveGrid = hasEnrichedPatches
+    ? applyEnrichedPatchesToGrid(HEADER, baseRows, {
+        enrichedHeader,
+        patches,
+        collectionHandle,
+      })
+    : { header: HEADER, rows: baseRows };
+
   if (previewLimit > 0) {
-    const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
+    const transformed = applyDublinCoreUserTransforms(effectiveGrid.header, effectiveGrid.rows, {
       collectionHandle,
       customColumns,
       bulkFill,
@@ -437,6 +525,8 @@ export function citationsToDublinCore(
       filterRows: true,
       applyColumnFilter: false,
     });
+    const delSet = parseDeletedIndices(deletedIndices);
+    const activeFilteredCount = transformed.rowIndices.filter((idx) => !delSet.has(idx)).length;
     const qa = validateDublinCoreGrid(transformed.allHeader, transformed.allRows, {
       deletedIndices,
       retractedIndices,
@@ -453,6 +543,7 @@ export function citationsToDublinCore(
       offset: safeOffset,
       limit: previewLimit,
       filteredCount: transformed.rows.length,
+      activeFilteredCount,
       recordCount: activeMapped.length,
       originalRecordCount: entries.length,
       duplicateCount: dupInfo.duplicateCount,
@@ -466,7 +557,7 @@ export function citationsToDublinCore(
     };
   }
 
-  const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
+  const transformed = applyDublinCoreUserTransforms(effectiveGrid.header, effectiveGrid.rows, {
     collectionHandle,
     customColumns,
     bulkFill,
@@ -488,7 +579,9 @@ export function citationsToDublinCore(
     throw err;
   }
 
-  const csv = stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
+  const csv = skipCsv
+    ? ''
+    : stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
 
   return {
     detectedFormat,
@@ -584,8 +677,24 @@ function deduplicateCitationEntries(entries, mappedForDedup, { matchBy = 'smart'
         winner.abstract = other.abstract;
       }
       if (!winner.doi && other.doi) winner.doi = other.doi;
-      if (!winner.issn && other.issn) winner.issn = other.issn;
+      if (other.issn) {
+        const mergedIssns = new Set(
+          String(winner.issn || '')
+            .split('||')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+        for (const sn of String(other.issn).split('||').map((s) => s.trim()).filter(Boolean)) {
+          mergedIssns.add(sn);
+        }
+        winner.issn = [...mergedIssns].join('||');
+      }
       if (!winner.isbn && other.isbn) winner.isbn = other.isbn;
+      if (!winner.journal && other.journal) winner.journal = other.journal;
+      if (!winner.volume && other.volume) winner.volume = other.volume;
+      if (!winner.issue && other.issue) winner.issue = other.issue;
+      if (!winner.year && other.year) winner.year = other.year;
+      if (!winner.language && other.language) winner.language = other.language;
       if (!winner.publisher && other.publisher) winner.publisher = other.publisher;
       if (!winner.place && other.place) winner.place = other.place;
       if (!winner.pages && other.pages) winner.pages = other.pages;
@@ -623,6 +732,17 @@ function applyUserEditsToCitations(entries, { bulkFill = null, cellEdits = null 
     } else if (colName === 'dc.identifier.isbn') setStr('isbn');
     else if (colName === 'dc.identifier.issn') setStr('issn');
     else if (colName === 'dc.identifier.uri') setStr('url');
+    else if (colName === 'dc.source') {
+      if (!onlyIfEmpty || !entry.journal) {
+        entry.journal = val;
+        // Clear parsed vol/issue/pages if user overrode the formatted source string directly
+        entry.volume = '';
+        entry.issue = '';
+      }
+    } else if (colName === 'dc.type') setStr('type');
+    else if (colName === 'dc.language.iso') {
+      if (!onlyIfEmpty || !entry.language) entry.language = toIso(val);
+    } else if (colName === 'oa_pdf_url') setStr('oaPdfUrl');
     else if (colName === 'dc.rights') setStr('rights');
     else if (colName === 'dc.rights.uri') setStr('rightsUri');
     else if (colName === 'dc.contributor.author') {
@@ -710,10 +830,14 @@ export function citationsToMarcRecords(
 
   let activeSlice;
   let rowIndices;
+  let filteredCount = activeAll.length;
+  let safeOffset = 0;
+  let safeLimit = previewLimit || activeAll.length;
   if (previewLimit > 0) {
     const indexed = activeAll.map((entry, idx) => ({ entry, idx }));
     const filtered = q || hasYearFilter ? indexed.filter(({ entry }) => matchesFilter(entry)) : indexed;
-    const safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
+    filteredCount = filtered.length;
+    safeOffset = Math.max(0, Math.min(filtered.length, previewOffset || 0));
     const sliced = filtered.slice(safeOffset, safeOffset + previewLimit);
     activeSlice = sliced.map((s) => s.entry);
     rowIndices = sliced.map((s) => s.idx);
@@ -736,13 +860,28 @@ export function citationsToMarcRecords(
     }
     activeSlice = kept;
     rowIndices = keptIdx;
+    filteredCount = kept.length;
   }
 
   const rawRecords = activeSlice.map((entry) => {
     const fields = [];
     if (entry.id) fields.push({ tag: '001', value: entry.id });
-    if (entry.isbn) fields.push({ tag: '020', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.isbn }] });
-    if (entry.issn) fields.push({ tag: '022', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: entry.issn.split('||')[0] }] });
+    if (entry.isbn) {
+      for (const isbnPart of String(entry.isbn).split(/\|\||[;,]/).map((s) => s.trim()).filter(Boolean)) {
+        fields.push({ tag: '020', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: isbnPart }] });
+      }
+    }
+    if (entry.issn) {
+      for (const issnPart of String(entry.issn).split(/\|\||[;,]/).map((s) => s.trim()).filter(Boolean)) {
+        fields.push({ tag: '022', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: issnPart }] });
+      }
+    }
+    if (entry.language) {
+      const firstLang = String(entry.language).split('||')[0].trim();
+      if (firstLang) {
+        fields.push({ tag: '041', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: firstLang }] });
+      }
+    }
     if (entry.doi) {
       fields.push({
         tag: '024',
@@ -848,5 +987,12 @@ export function citationsToMarcRecords(
     { type: 'generateRda' },
   ]);
 
-  return { detectedFormat, records, rowIndices };
+  return {
+    detectedFormat,
+    records,
+    rowIndices,
+    filteredCount,
+    offset: safeOffset,
+    limit: safeLimit,
+  };
 }

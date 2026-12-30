@@ -77,6 +77,7 @@ interface PreviewData {
   recordCount: number;
   originalRecordCount?: number;
   filteredCount?: number;
+  activeFilteredCount?: number;
   offset?: number;
   limit?: number;
   rowIndices?: number[];
@@ -166,6 +167,7 @@ interface PreviewFetchOverrides {
   cellEdits?: DcCellEditsMap;
   deletedIndices?: Set<number>;
   retractedIndices?: number[];
+  enrichedOverlay?: { header: string[]; patches: Record<number, string[]> } | null;
   useCachedSession?: boolean;
 }
 
@@ -247,6 +249,7 @@ export default function WosConverter({
     cellEdits,
     deletedIndices,
     retractedIndices,
+    enrichedOverlay,
   });
   useEffect(() => {
     latestRef.current = {
@@ -267,8 +270,26 @@ export default function WosConverter({
       cellEdits,
       deletedIndices,
       retractedIndices,
+      enrichedOverlay,
     };
   });
+
+  const hasPendingWork =
+    deletedIndices.size > 0 ||
+    Object.keys(cellEdits).length > 0 ||
+    Object.keys(bulkFill).length > 0 ||
+    customColumns.length > 0 ||
+    Boolean(enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0);
+
+  useEffect(() => {
+    if (!file || !hasPendingWork) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [file, hasPendingWork]);
 
   useEffect(() => {
     return () => {
@@ -307,6 +328,8 @@ export default function WosConverter({
     const effEdits = overrides.cellEdits ?? cur.cellEdits;
     const effDeleted = overrides.deletedIndices ?? cur.deletedIndices;
     const effRetracted = overrides.retractedIndices ?? cur.retractedIndices;
+    const effOverlay =
+      overrides.enrichedOverlay !== undefined ? overrides.enrichedOverlay : cur.enrichedOverlay;
     const useCachedSession = overrides.useCachedSession ?? true;
 
     const controller = new AbortController();
@@ -334,6 +357,14 @@ export default function WosConverter({
       if (Object.keys(effEdits).length > 0) form.append('cellEdits', JSON.stringify(effEdits));
       if (effDeleted.size > 0) form.append('deletedIndices', JSON.stringify(Array.from(effDeleted)));
       if (effRetracted.length > 0) form.append('retractedIndices', JSON.stringify(effRetracted));
+      if (
+        effOverlay &&
+        effOverlay.header.length > 0 &&
+        Object.keys(effOverlay.patches).length > 0
+      ) {
+        form.append('enrichedHeader', JSON.stringify(effOverlay.header));
+        form.append('patches', JSON.stringify(effOverlay.patches));
+      }
       return fetch(apiUrl('/api/wos-to-dc/preview'), {
         method: 'POST',
         body: form,
@@ -361,7 +392,7 @@ export default function WosConverter({
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setPreview(null);
+          if (!useCachedSession) setPreview(null);
           setPreviewError(err instanceof Error ? err.message : 'Unable to read Web of Science file.');
         }
       })
@@ -415,6 +446,7 @@ export default function WosConverter({
         cellEdits: {},
         deletedIndices: new Set(),
         retractedIndices: [],
+        enrichedOverlay: null,
         useCachedSession: false,
       });
     },
@@ -454,6 +486,17 @@ export default function WosConverter({
   const handleIncomingFiles = useCallback(
     async (incomingList: File[], append = false) => {
       if (!incomingList || incomingList.length === 0) return;
+      if (
+        file &&
+        hasPendingWork &&
+        !window.confirm(
+          append
+            ? 'Merging additional files resets your inline edits, deleted rows, custom columns, and Open APIs enrichment. Continue?'
+            : 'Replacing the loaded file will discard your inline edits, deleted rows, custom columns, and Open APIs enrichment. Continue?',
+        )
+      ) {
+        return;
+      }
       const combined = append ? [...sourceFiles, ...incomingList] : [...incomingList];
       if (combined.length === 1) {
         handleSelectFile(combined[0]);
@@ -480,20 +523,51 @@ export default function WosConverter({
         setIsMergingFiles(false);
       }
     },
-    [handleSelectFile, limits, loadResolvedFile, sourceFiles],
+    [file, handleSelectFile, hasPendingWork, limits, loadResolvedFile, sourceFiles],
   );
 
   const handleMaxAuthorsChange = (n: number) => {
+    if (
+      n !== maxAuthors &&
+      enrichedOverlay &&
+      Object.keys(enrichedOverlay.patches).length > 0 &&
+      !window.confirm('Changing Max Authors resets Open APIs enrichment patches. Continue?')
+    ) {
+      return;
+    }
     setMaxAuthors(n);
     setPageOffset(0);
     setEnrichedOverlay(null);
-    if (file) fetchPreview({ maxAuthors: n, offset: 0 });
+    setRetractedIndices([]);
+    if (file) {
+      fetchPreview({
+        maxAuthors: n,
+        offset: 0,
+        enrichedOverlay: null,
+        retractedIndices: [],
+      });
+    }
   };
 
   const handleWosIdFieldChange = (val: 'dc.identifier.wos' | 'dc.identifier.other') => {
+    if (
+      val !== wosIdField &&
+      enrichedOverlay &&
+      Object.keys(enrichedOverlay.patches).length > 0 &&
+      !window.confirm('Changing Accession Field resets Open APIs enrichment patches. Continue?')
+    ) {
+      return;
+    }
     setWosIdField(val);
     setEnrichedOverlay(null);
-    if (file) fetchPreview({ wosIdField: val });
+    setRetractedIndices([]);
+    if (file) {
+      fetchPreview({
+        wosIdField: val,
+        enrichedOverlay: null,
+        retractedIndices: [],
+      });
+    }
   };
 
   const handleDeduplicateChange = (
@@ -501,6 +575,18 @@ export default function WosConverter({
     nextMatchBy: DcDedupMatchBy = dedupMatchBy,
     nextStrategy: DcDedupStrategy = dedupStrategy,
   ) => {
+    const hasDedupAffectedWork =
+      deletedIndices.size > 0 ||
+      Object.keys(cellEdits).length > 0 ||
+      Boolean(enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0);
+    if (
+      hasDedupAffectedWork &&
+      !window.confirm(
+        'Changing deduplication settings resets row indices (clearing inline edits, manual deletions, and Open APIs enrichment). Continue?',
+      )
+    ) {
+      return;
+    }
     setDeduplicate(checked);
     setDedupMatchBy(nextMatchBy);
     setDedupStrategy(nextStrategy);
@@ -518,6 +604,7 @@ export default function WosConverter({
         offset: 0,
         deletedIndices: new Set(),
         retractedIndices: [],
+        enrichedOverlay: null,
         cellEdits: {},
       });
     }
@@ -533,7 +620,7 @@ export default function WosConverter({
       for (const idx of indices) cleaned.delete(idx);
       return cleaned;
     });
-    if (file && activeView === 'qa') fetchPreview({ deletedIndices: next });
+    if (file) fetchPreview({ deletedIndices: next });
   };
 
   const handleRestoreBatch = (indices: number[]) => {
@@ -541,7 +628,21 @@ export default function WosConverter({
     const next = new Set(deletedIndices);
     for (const idx of indices) next.delete(idx);
     setDeletedIndices(next);
-    if (file && activeView === 'qa') fetchPreview({ deletedIndices: next });
+    if (file) fetchPreview({ deletedIndices: next });
+  };
+
+  const handleKeepOnlyIndex = (keepIdx: number, allIndices: number[]) => {
+    const next = new Set(deletedIndices);
+    next.delete(keepIdx);
+    const toRemove = allIndices.filter((i) => i !== keepIdx);
+    for (const idx of toRemove) next.add(idx);
+    setDeletedIndices(next);
+    setSelectedIndices((prev) => {
+      const cleaned = new Set(prev);
+      for (const idx of toRemove) cleaned.delete(idx);
+      return cleaned;
+    });
+    if (file) fetchPreview({ deletedIndices: next });
   };
 
   const toggleSelectRow = (idx: number) => {
@@ -564,6 +665,7 @@ export default function WosConverter({
       cleaned.delete(idx);
       return cleaned;
     });
+    if (file) fetchPreview({ deletedIndices: next });
   };
 
   const handleDeleteSelected = () => {
@@ -571,11 +673,24 @@ export default function WosConverter({
     handleDeleteBatch(Array.from(selectedIndices));
   };
 
+  const handleResetEdits = () => {
+    setCellEdits({});
+    if (file) fetchPreview({ cellEdits: {} });
+  };
+
+  const handleRestoreAllDeleted = () => {
+    const empty = new Set<number>();
+    setDeletedIndices(empty);
+    if (file) fetchPreview({ deletedIndices: empty });
+  };
+
   const handleEditCell = (rowIdx: number, colName: string, nextValue: string) => {
-    setCellEdits((prev) => ({
-      ...prev,
-      [rowIdx]: { ...(prev[rowIdx] || {}), [colName]: nextValue },
-    }));
+    const nextEdits: DcCellEditsMap = {
+      ...cellEdits,
+      [rowIdx]: { ...(cellEdits[rowIdx] || {}), [colName]: nextValue },
+    };
+    setCellEdits(nextEdits);
+    if (file) fetchPreview({ cellEdits: nextEdits });
   };
 
   const editedCellsCount = useMemo(() => {
@@ -654,6 +769,9 @@ export default function WosConverter({
         bulkFill,
         cellEdits,
         outputFormat: 'mrk',
+        onSessionExpired: () => {
+          sessionIdRef.current = null;
+        },
       });
       const mrkFile = new File([res.blob], res.filename, {
         type: 'text/plain;charset=utf-8',
@@ -744,6 +862,9 @@ export default function WosConverter({
           filterQuery: activeFilterQuery,
           yearFrom: activeYearFrom,
           yearTo: activeYearTo,
+          onSessionExpired: () => {
+            sessionIdRef.current = null;
+          },
         });
         downloadBlob(res.blob, res.filename);
         setState({
@@ -833,8 +954,12 @@ export default function WosConverter({
     }
   };
 
+  const hasEnrichedActive = Boolean(
+    enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0,
+  );
+  const hasFilterActive = Boolean(searchQuery.trim() || yearFrom.trim() || yearTo.trim());
   const outputFilename = file
-    ? `${file.name.replace(/\.[^.]+$/, '')}_dublin_core.csv`
+    ? `${file.name.replace(/\.[^.]+$/, '')}${hasFilterActive ? '_filtered' : ''}${hasEnrichedActive ? '_enriched' : ''}_dublin_core.csv`
     : 'wos_export_dublin_core.csv';
   const cliCommand = `dspace metadata-import -f "${outputFilename}" -e admin@yourdomain.edu`;
 
@@ -868,6 +993,9 @@ export default function WosConverter({
   const retractedSet = useMemo(() => new Set(retractedIndices), [retractedIndices]);
   const qaIssueCount = preview?.qaSummary?.totalIssues ?? 0;
   const activeCountForExport = Math.max(0, (preview?.recordCount ?? 0) - deletedIndices.size);
+  const includedColumnsCount = allOutputColumns.filter((c) => !excludedColumns.has(c)).length;
+  const activeFilteredExportCount =
+    preview?.activeFilteredCount ?? preview?.filteredCount ?? preview?.recordCount ?? 0;
 
   return (
     <div
@@ -1050,7 +1178,7 @@ export default function WosConverter({
                     ],
                     [
                       'columns',
-                      `Columns (${allOutputColumns.length - excludedColumns.size}/${allOutputColumns.length})`,
+                      `Columns (${includedColumnsCount}/${allOutputColumns.length})`,
                       'Choose which DSpace columns to export, add custom constant fields, bulk-fill blank cells, and inspect detected WoS tags.',
                     ],
                     [
@@ -1132,9 +1260,18 @@ export default function WosConverter({
               )}
 
               {previewError && (
-                <div className="p-4 m-4 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{previewError}</span>
+                <div className="p-3 m-3 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{previewError}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => fetchPreview({})}
+                    className="px-2 py-0.5 rounded border border-rose-400 text-[11px] font-medium cursor-pointer shrink-0"
+                  >
+                    Retry
+                  </button>
                 </div>
               )}
 
@@ -1145,6 +1282,7 @@ export default function WosConverter({
                     limit={preview.limit ?? pageLimit}
                     totalCount={preview.recordCount}
                     filteredCount={preview.filteredCount ?? preview.recordCount}
+                    exportFilteredCount={activeFilteredExportCount}
                     query={searchQuery}
                     placeholder="Filter title, author, DOI, WoS UT, year…"
                     isLoading={isPreviewLoading}
@@ -1155,17 +1293,17 @@ export default function WosConverter({
                     onYearRangeChange={handleYearRangeChange}
                     onExportFiltered={() => handleConvert(true)}
                     isExportingFiltered={state.status === 'converting'}
-                    exportFilteredLabel={`Export ${(preview.filteredCount ?? preview.recordCount).toLocaleString()} Matches (${outputFormat.toUpperCase()})`}
+                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} Matches (${outputFormat.toUpperCase()})`}
                   />
                   <RowSelectionBar
                     selectedCount={selectedIndices.size}
                     deletedCount={deletedIndices.size}
                     totalCount={preview.recordCount}
                     editedCount={editedCellsCount}
-                    onResetEdits={() => setCellEdits({})}
+                    onResetEdits={handleResetEdits}
                     onDeleteSelected={handleDeleteSelected}
                     onClearSelection={() => setSelectedIndices(new Set())}
-                    onRestoreAll={() => setDeletedIndices(new Set())}
+                    onRestoreAll={handleRestoreAllDeleted}
                   />
                   <DublinCoreDataGrid
                     baseHeader={preview.header}
@@ -1242,6 +1380,7 @@ export default function WosConverter({
                   deletedIndices={deletedIndices}
                   onDeleteIndices={handleDeleteBatch}
                   onRestoreIndices={handleRestoreBatch}
+                  onKeepOnlyIndex={handleKeepOnlyIndex}
                   onInspectRecord={jumpToRowInGrid}
                   filename={file.name}
                 />
@@ -1526,11 +1665,14 @@ export default function WosConverter({
               )}
 
               <ScholarlyEnrichPanel
-                key={`${file.name}-${file.size}-${maxAuthors}-${wosIdField}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
+                key={`${file.name}-${file.size}-${file.lastModified}-${maxAuthors}-${wosIdField}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
                 module="wos"
                 file={file}
                 totalRows={preview?.recordCount ?? 0}
                 getSessionId={() => sessionIdRef.current}
+                onSessionExpired={() => {
+                  sessionIdRef.current = null;
+                }}
                 collectionHandle={collectionHandle}
                 maxAuthors={maxAuthors}
                 deduplicate={deduplicate}
@@ -1544,12 +1686,19 @@ export default function WosConverter({
                 bulkFill={bulkFill}
                 cellEdits={cellEdits}
                 includeColumns={includedColumnsList}
-                onEnrichedPatches={(header, patches) => {
-                  setEnrichedOverlay(
+                onEnrichedPatches={(header, patches, retractedRows) => {
+                  const nextOverlay =
                     header.length > 0 && Object.keys(patches).length > 0
                       ? { header, patches }
-                      : null,
-                  );
+                      : null;
+                  setEnrichedOverlay(nextOverlay);
+                  setRetractedIndices(retractedRows);
+                  if (file) {
+                    fetchPreview({
+                      enrichedOverlay: nextOverlay,
+                      retractedIndices: retractedRows,
+                    });
+                  }
                 }}
                 onRetractedChange={(rows) => {
                   setRetractedIndices(rows);

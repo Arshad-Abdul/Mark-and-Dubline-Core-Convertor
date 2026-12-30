@@ -273,6 +273,7 @@ export type MarcOperation =
       actionMode?: Koha952ActionMode;
       targetScope?: Koha952TargetScope;
       targetIndices?: number[];
+      targetOrigIndices?: number[];
       rangeStart?: number;
       rangeEnd?: number;
       itemFilter?: Koha952ItemFilter;
@@ -428,6 +429,7 @@ export type DcCellEditsMap = Record<number, Record<string, string>>;
 
 export interface DefaultKoha952Config {
   enabled: boolean;
+  actionMode?: Koha952ActionMode;
   homeBranch: string;
   holdingBranch: string;
   location: string;
@@ -439,6 +441,7 @@ export interface DefaultKoha952Config {
   barcodeStart: string;
   barcodeStep?: string;
   barcodePadDigits?: number;
+  barcodeCopySeparator?: string;
   copiesPerRecord?: number;
   autoCopyNumber?: boolean;
   autoPriceFrom020c?: boolean;
@@ -509,6 +512,8 @@ export interface AllRecordsPageResult {
   items: AllRecordItem[];
 }
 
+export type MarcRecordEditEntry = string | { mrk: string; appliedOpIds?: string[] };
+
 export interface ConvertOptions {
   includeLabels: boolean;
   includeIndicators?: boolean;
@@ -517,5 +522,5 @@ export interface ConvertOptions {
   csvEncoding?: CsvEncoding;
   includeTags?: string[];
   operations?: MarcOperation[];
-  recordEdits?: Record<number, string>;
+  recordEdits?: Record<number, MarcRecordEditEntry>;
 }

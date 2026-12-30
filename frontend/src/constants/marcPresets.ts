@@ -28,9 +28,12 @@ export function loadLibraryDefaults(): LibraryDefaults {
   }
 }
 
+export const LIBRARY_DEFAULTS_EVENT = 'marc-wb-library-defaults-updated';
+
 export function saveLibraryDefaults(defaults: LibraryDefaults): void {
   try {
     localStorage.setItem(LIBRARY_DEFAULTS_STORAGE_KEY, JSON.stringify(defaults));
+    window.dispatchEvent(new CustomEvent<LibraryDefaults>(LIBRARY_DEFAULTS_EVENT, { detail: defaults }));
   } catch {
     // Ignore storage errors
   }

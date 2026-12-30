@@ -1,6 +1,6 @@
 import express from 'express';
 import { promises as fs } from 'fs';
-import { parseInput, detectFormatFromFilename, listTags } from '../lib/convert.js';
+import { parseInput, detectFormatFromFilename, filterFields, listTags } from '../lib/convert.js';
 import { recordsToGrid } from '../lib/tabular.js';
 import { computeKohaReadiness, validateRecordsDetailed } from '../lib/validate.js';
 import { detectMarcDuplicates } from '../lib/marcDedup.js';
@@ -108,7 +108,12 @@ router.post('/', upload.single('file'), async (req, res) => {
     const dupInfo = detectMarcDuplicates(records, { matchBy: dedupMatchBy, origIndices });
     const warnings = detailedWarnings.map((w) => w.message);
     const tags = listTags(records);
-    const { header, labelRow, rows } = recordsToGrid(records.slice(0, TABLE_PREVIEW_LIMIT));
+    const tableSlice = filterFields(records.slice(0, TABLE_PREVIEW_LIMIT), options.includeTags);
+    const { header, labelRow, rows } = recordsToGrid(tableSlice, {
+      includeLabels: options.includeLabels !== false,
+      includeIndicators: Boolean(options.includeIndicators),
+      repeatColumns: Boolean(options.repeatColumns),
+    });
     const summaries = skipSummaries ? null : buildRecordSummaries(records, detailedWarnings, origIndices);
 
     const safeIndex = records.length > 0 ? Math.min(requestedIndex, records.length - 1) : 0;

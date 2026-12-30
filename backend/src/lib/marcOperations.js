@@ -160,11 +160,11 @@ function matchesFieldTarget(field, occIndex, occTotal, op, compiledWhereRegex) {
   const subfields = Array.isArray(field.subfields) ? field.subfields : [];
 
   if (whereOp === 'missingSubfield') {
-    if (!subFilter) return true;
+    if (!subFilter) return false;
     return !subfields.some((sf) => sf.code === subFilter && String(sf.value ?? '').trim() !== '');
   }
   if (whereOp === 'hasSubfield') {
-    if (!subFilter) return true;
+    if (!subFilter) return false;
     return subfields.some((sf) => sf.code === subFilter && String(sf.value ?? '').trim() !== '');
   }
 
@@ -180,12 +180,12 @@ function matchesFieldTarget(field, occIndex, occTotal, op, compiledWhereRegex) {
   }
 
   if (whereOp === 'contains' || whereOp === 'regex') {
-    if (!compiledWhereRegex) return true;
+    if (!compiledWhereRegex) return false;
     compiledWhereRegex.lastIndex = 0;
     return compiledWhereRegex.test(haystack);
   }
   if (whereOp === 'notContains') {
-    if (!compiledWhereRegex) return true;
+    if (!compiledWhereRegex) return false;
     compiledWhereRegex.lastIndex = 0;
     return !compiledWhereRegex.test(haystack);
   }
@@ -214,26 +214,6 @@ function countMatchingTag(fields, targetTag) {
     if (targetTag === '*' || f.tag === targetTag) count += 1;
   }
   return count;
-}
-
-function buildDedupKey(record, by) {
-  const fields = record.fields || [];
-  if (by === '001') {
-    const f = fields.find((x) => x.tag === '001');
-    return f?.value ? String(f.value).trim().toLowerCase() : '';
-  }
-  if (by === '020') {
-    const f = fields.find((x) => x.tag === '020' && Array.isArray(x.subfields));
-    const raw = f?.subfields.find((sf) => sf.code === 'a')?.value || '';
-    const match = raw.match(/(97[89][\d-]{10,14}|\d[\d-]{8,12}[\dXx])/);
-    return match ? match[1].replace(/[^0-9Xx]/g, '').toUpperCase() : '';
-  }
-  if (by === '245') {
-    const f = fields.find((x) => x.tag === '245' && Array.isArray(x.subfields));
-    const a = f?.subfields.find((sf) => sf.code === 'a')?.value || '';
-    return a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  }
-  return '';
 }
 
 function isbn10To13(clean10) {
@@ -316,15 +296,98 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
   // Track modified records by original index so deduplication never corrupts stats
   const modifiedOrigSet = new Set();
 
-  // 1. Apply ordered batch operations
-  for (const op of Array.isArray(operations) ? operations : []) {
-    if (!op || op.enabled === false || !op.type) continue;
+  // Build list of active batch operations (preserving user order)
+  const activeOps = (Array.isArray(operations) ? operations : []).filter(
+    (op) => op && op.enabled !== false && op.type,
+  );
+  const opIndexById = new Map();
+  activeOps.forEach((op, idx) => {
+    if (op.id) opIndexById.set(String(op.id), idx);
+  });
+
+  // Partition manual recordEdits into:
+  //   (a) deletions (applied BEFORE ops so deleted records never consume sequential barcodes or win dedup)
+  //   (b) manual/enriched .mrk edits scheduled right after the last active op already baked into them
+  //       (or stage -1 BEFORE all ops so batch ops queued afterward apply cleanly ON TOP of edited/enriched records!)
+  const scheduledEdits = new Map(); // stageIdx (-1 .. activeOps.length - 1) -> Array<{ origIdx, mrkText }>
+  const preDeletedOrigSet = new Set();
+
+  if (recordEdits && typeof recordEdits === 'object') {
+    for (const [idxStr, rawEntry] of Object.entries(recordEdits)) {
+      const targetOrigIdx = parseInt(idxStr, 10);
+      if (Number.isNaN(targetOrigIdx) || targetOrigIdx < 0) continue;
+
+      if (rawEntry === DELETED_RECORD_SENTINEL) {
+        preDeletedOrigSet.add(targetOrigIdx);
+        continue;
+      }
+
+      let mrkText = '';
+      let appliedOpIds = [];
+      if (typeof rawEntry === 'string') {
+        mrkText = rawEntry;
+      } else if (rawEntry && typeof rawEntry === 'object' && typeof rawEntry.mrk === 'string') {
+        if (rawEntry.mrk === DELETED_RECORD_SENTINEL) {
+          preDeletedOrigSet.add(targetOrigIdx);
+          continue;
+        }
+        mrkText = rawEntry.mrk;
+        if (Array.isArray(rawEntry.appliedOpIds)) {
+          appliedOpIds = rawEntry.appliedOpIds.map((id) => String(id));
+        }
+      } else {
+        continue;
+      }
+
+      // Find the latest active op index already baked into this edit snapshot
+      let stage = -1;
+      for (const opId of appliedOpIds) {
+        if (opIndexById.has(opId)) {
+          const idx = opIndexById.get(opId);
+          if (idx > stage) stage = idx;
+        }
+      }
+      if (!scheduledEdits.has(stage)) scheduledEdits.set(stage, []);
+      scheduledEdits.get(stage).push({ origIdx: targetOrigIdx, mrkText });
+    }
+  }
+
+  // Step 0a: Remove manually deleted records before batch rules execute
+  if (preDeletedOrigSet.size > 0) {
+    const beforeCount = items.length;
+    items = items.filter((item) => !preDeletedOrigSet.has(item.origIdx));
+    stats.recordsDeleted += beforeCount - items.length;
+  }
+
+  const applyEditsAtStage = (stage) => {
+    const list = scheduledEdits.get(stage);
+    if (!list || list.length === 0) return;
+    const byOrigIdx = new Map(items.map((item) => [item.origIdx, item]));
+    for (const { origIdx, mrkText } of list) {
+      const targetItem = byOrigIdx.get(origIdx);
+      if (!targetItem) continue;
+      const parsed = parseMarcMnemonic(mrkText, { singleRecord: true });
+      if (parsed.length > 0) {
+        targetItem.rec = parsed[0];
+        modifiedOrigSet.add(targetItem.origIdx);
+        stats.manualEditsApplied += 1;
+      }
+    }
+  };
+
+  // Step 0b: Apply pre-batch edits & enrichments (stage -1) so subsequent batch rules apply ON TOP of them
+  applyEditsAtStage(-1);
+
+  // 1. Apply ordered batch operations (interleaving any post-op manual edits at their exact capture point)
+  for (let opIdx = 0; opIdx < activeOps.length; opIdx += 1) {
+    const op = activeOps[opIdx];
 
     switch (op.type) {
       case 'addField': {
         const tag = normalizeTag(op.tag);
-        const rawContent = String(op.content || '').trim();
-        if (!rawContent) break;
+        const rawStr = String(op.content ?? '');
+        const rawContent = isControlTag(tag) ? rawStr : rawStr.trim();
+        if (!rawContent.trim()) break;
         const ind1 = normalizeIndicator(op.ind1);
         const ind2 = normalizeIndicator(op.ind2);
 
@@ -506,7 +569,8 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
               if (action === 'set') return valStr;
               if (action === 'prepend') return `${valStr}${str}`;
               if (action === 'append') return `${str}${valStr}`;
-              return matcher ? str.replace(matcher, replaceStr) : str;
+              if (!matcher) return str;
+              return op.useRegex ? str.replace(matcher, replaceStr) : str.replace(matcher, () => replaceStr);
             };
 
             if (field.value !== undefined) {
@@ -788,16 +852,20 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
       }
 
       case 'koha952': {
-        const homeBranch = String(op.homeBranch || '').trim();
-        const holdingBranch = String(op.holdingBranch || homeBranch).trim();
-        const location = String(op.location || '').trim();
-        const itemType = String(op.itemType || '').trim();
-        const callNumberSource = op.callNumberSource || 'auto';
-
         // Action mode: 'add' (new 952 item(s)) | 'fillMissing' (fill blank subfields in existing 952s) | 'overwrite' (replace chosen subfields in existing 952s)
         const actionMode = ['add', 'fillMissing', 'overwrite'].includes(op.actionMode)
           ? op.actionMode
           : 'add';
+
+        const homeBranch = String(op.homeBranch || '').trim();
+        // In 'add' mode, default blank $b to $a; in 'fillMissing'/'overwrite' mode, keep blank so existing $b is untouched!
+        const holdingBranch =
+          actionMode === 'add'
+            ? String(op.holdingBranch || homeBranch).trim()
+            : String(op.holdingBranch || '').trim();
+        const location = String(op.location || '').trim();
+        const itemType = String(op.itemType || '').trim();
+        const callNumberSource = op.callNumberSource || 'auto';
 
         // Target scope: backward-compatible with legacy `onlyIfMissing` boolean
         const targetScope = ['all', 'missing952', 'current', 'selected', 'range'].includes(op.targetScope)
@@ -805,6 +873,9 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
           : op.onlyIfMissing
             ? 'missing952'
             : 'all';
+        const targetOrigIndexSet = Array.isArray(op.targetOrigIndices)
+          ? new Set(op.targetOrigIndices.map((n) => parseInt(String(n), 10)).filter((n) => !Number.isNaN(n)))
+          : null;
         const targetIndexSet = Array.isArray(op.targetIndices)
           ? new Set(op.targetIndices.map((n) => parseInt(String(n), 10)).filter((n) => !Number.isNaN(n)))
           : null;
@@ -835,7 +906,8 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
               ? 5
               : 0;
         const barcodeStep = Math.max(1, parseInt(String(op.barcodeStep || '1'), 10) || 1);
-        let barcodeCounter = Math.max(0, parseInt(String(op.barcodeStart ?? '1'), 10) || 1);
+        const parsedStart = parseInt(String(op.barcodeStart ?? '1'), 10);
+        let barcodeCounter = Number.isNaN(parsedStart) ? 1 : Math.max(0, parsedStart);
         const barcodeCopySeparator = String(op.barcodeCopySeparator ?? '-C');
         const barcodeFixedValue = String(op.barcodeFixedValue ?? '').trim();
         const barcodeSourceField = ['001', '020a', '024a'].includes(op.barcodeSourceField)
@@ -932,11 +1004,15 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
         };
 
         items.forEach(({ rec, origIdx }, recIdx) => {
-          // 1. Check record target scope
+          // 1. Check record target scope (prefer stable origIdx over mutable visible recIdx)
           const existing952s = rec.fields.filter((f) => f.tag === '952' && Array.isArray(f.subfields));
           if (targetScope === 'missing952' && existing952s.length > 0) return;
-          if ((targetScope === 'current' || targetScope === 'selected') && targetIndexSet && !targetIndexSet.has(recIdx)) {
-            return;
+          if (targetScope === 'current' || targetScope === 'selected') {
+            if (targetOrigIndexSet) {
+              if (!targetOrigIndexSet.has(origIdx)) return;
+            } else if (targetIndexSet && !targetIndexSet.has(recIdx)) {
+              return;
+            }
           }
           if (targetScope === 'range' && (recIdx + 1 < rangeStart || recIdx + 1 > rangeEnd)) {
             return;
@@ -986,15 +1062,22 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
           });
           if (matching952s.length === 0) return;
 
+          const willWriteAnyBarcode =
+            barcodeMode !== 'none' &&
+            matching952s.some((field) => {
+              if (actionMode === 'overwrite') return true;
+              return !field.subfields.some((s) => s.code === 'p' && String(s.value || '').trim() !== '');
+            });
+
           const baseRecordBarcode =
-            barcodeMode === 'perRecordCopy'
+            barcodeMode === 'perRecordCopy' && willWriteAnyBarcode
               ? formatSequentialBarcode(barcodeCounter, {
                   prefix: barcodePrefix,
                   suffix: barcodeSuffix,
                   padDigits: barcodePadDigits,
                 })
               : '';
-          if (barcodeMode === 'perRecordCopy') {
+          if (barcodeMode === 'perRecordCopy' && willWriteAnyBarcode) {
             barcodeCounter += barcodeStep;
           }
 
@@ -1075,6 +1158,11 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
             const subA = field.subfields.find((sf) => sf.code === 'a')?.value || '';
             const expected = expectedNonFilingIndicator(subA, lang);
             const current = field.ind2 && field.ind2 !== ' ' ? field.ind2 : '0';
+            const startsWithQuoteOrBracket = /^["'‘“«„(\[]/.test(subA.trimStart());
+            // Match validate.js: do not clobber valid non-filing indicators on quoted/bracketed titles
+            if (expected === '0' && /^[1-9]$/.test(current) && startsWithQuoteOrBracket) {
+              continue;
+            }
             if (current !== expected) {
               field.ind2 = expected;
               stats.fieldsModified += 1;
@@ -1277,37 +1365,9 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
       default:
         break;
     }
-  }
 
-  // 2. Apply per-record manual `.mrk` edits & manual deletions keyed by ORIGINAL record index (`origIdx`)
-  // so adding or removing a Deduplicate rule never shifts manual edits/deletions onto the wrong book.
-  if (recordEdits && typeof recordEdits === 'object') {
-    const deletedOrigSet = new Set();
-    const byOrigIdx = new Map(items.map((item) => [item.origIdx, item]));
-    for (const [idxStr, mrkText] of Object.entries(recordEdits)) {
-      const targetOrigIdx = parseInt(idxStr, 10);
-      if (Number.isNaN(targetOrigIdx) || targetOrigIdx < 0 || typeof mrkText !== 'string') {
-        continue;
-      }
-      if (mrkText === DELETED_RECORD_SENTINEL) {
-        if (byOrigIdx.has(targetOrigIdx)) {
-          deletedOrigSet.add(targetOrigIdx);
-        }
-        continue;
-      }
-      const targetItem = byOrigIdx.get(targetOrigIdx);
-      if (!targetItem) continue;
-      const parsed = parseMarcMnemonic(mrkText);
-      if (parsed.length > 0) {
-        targetItem.rec = parsed[0];
-        modifiedOrigSet.add(targetItem.origIdx);
-        stats.manualEditsApplied += 1;
-      }
-    }
-    if (deletedOrigSet.size > 0) {
-      items = items.filter((item) => !deletedOrigSet.has(item.origIdx));
-      stats.recordsDeleted += deletedOrigSet.size;
-    }
+    // Apply any manual edits that were captured right after this op
+    applyEditsAtStage(opIdx);
   }
 
   const survivingOrigSet = new Set(items.map((it) => it.origIdx));
@@ -1347,38 +1407,73 @@ export function computeRecordDiffs(beforeRecords, afterRecords, limit = 25, orig
 
     const beforeLines = beforeText.split('\n');
     const afterLines = afterText.split('\n');
-    const beforeSet = new Set(beforeLines);
-    const afterSet = new Set(afterLines);
-
     const lines = [];
-    const maxLen = Math.max(beforeLines.length, afterLines.length);
-    let bi = 0;
-    let ai = 0;
 
-    while (bi < beforeLines.length || ai < afterLines.length) {
-      const bLine = beforeLines[bi];
-      const aLine = afterLines[ai];
-      if (bLine === aLine) {
-        lines.push({ kind: 'same', text: bLine });
-        bi += 1;
-        ai += 1;
-      } else if (bLine !== undefined && !afterSet.has(bLine)) {
-        lines.push({ kind: 'removed', text: bLine });
-        bi += 1;
-      } else if (aLine !== undefined && !beforeSet.has(aLine)) {
-        lines.push({ kind: 'added', text: aLine });
-        ai += 1;
-      } else {
-        if (bLine !== undefined) {
-          lines.push({ kind: 'removed', text: bLine });
-          bi += 1;
+    // True LCS diff handles repeated identical lines accurately (fallback for massive >400-line records)
+    const m = beforeLines.length;
+    const n = afterLines.length;
+    if (m <= 400 && n <= 400) {
+      const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+      for (let r = m - 1; r >= 0; r -= 1) {
+        for (let c = n - 1; c >= 0; c -= 1) {
+          dp[r][c] =
+            beforeLines[r] === afterLines[c]
+              ? dp[r + 1][c + 1] + 1
+              : Math.max(dp[r + 1][c], dp[r][c + 1]);
         }
-        if (aLine !== undefined) {
-          lines.push({ kind: 'added', text: aLine });
+      }
+      let bi = 0;
+      let ai = 0;
+      while (bi < m && ai < n) {
+        if (beforeLines[bi] === afterLines[ai]) {
+          lines.push({ kind: 'same', text: beforeLines[bi] });
+          bi += 1;
+          ai += 1;
+        } else if (dp[bi + 1][ai] >= dp[bi][ai + 1]) {
+          lines.push({ kind: 'removed', text: beforeLines[bi] });
+          bi += 1;
+        } else {
+          lines.push({ kind: 'added', text: afterLines[ai] });
           ai += 1;
         }
       }
-      if (lines.length > maxLen * 2 + 20) break;
+      while (bi < m) {
+        lines.push({ kind: 'removed', text: beforeLines[bi] });
+        bi += 1;
+      }
+      while (ai < n) {
+        lines.push({ kind: 'added', text: afterLines[ai] });
+        ai += 1;
+      }
+    } else {
+      const beforeSet = new Set(beforeLines);
+      const afterSet = new Set(afterLines);
+      let bi = 0;
+      let ai = 0;
+      while (bi < m || ai < n) {
+        const bLine = beforeLines[bi];
+        const aLine = afterLines[ai];
+        if (bLine === aLine) {
+          lines.push({ kind: 'same', text: bLine });
+          bi += 1;
+          ai += 1;
+        } else if (bLine !== undefined && !afterSet.has(bLine)) {
+          lines.push({ kind: 'removed', text: bLine });
+          bi += 1;
+        } else if (aLine !== undefined && !beforeSet.has(aLine)) {
+          lines.push({ kind: 'added', text: aLine });
+          ai += 1;
+        } else {
+          if (bLine !== undefined) {
+            lines.push({ kind: 'removed', text: bLine });
+            bi += 1;
+          }
+          if (aLine !== undefined) {
+            lines.push({ kind: 'added', text: aLine });
+            ai += 1;
+          }
+        }
+      }
     }
 
     const titleField = (afterRec.fields || []).find((f) => f.tag === '245');

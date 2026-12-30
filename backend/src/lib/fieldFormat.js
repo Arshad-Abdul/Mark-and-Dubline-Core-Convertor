@@ -45,11 +45,19 @@ export function parseFieldContent(tag, content) {
       const ch = rest[i];
       const next = rest[i + 1];
 
+      // Allow literal currency like `$c$49.99` or `$c$5` right at the start of a subfield,
+      // while NEVER swallowing real empty-to-next subfield boundaries like `$a$eauthor.` or `$a$b$c2026.`
+      const isCurrencyLiteral =
+        current &&
+        current.value.length === 0 &&
+        /[0-9]/.test(next) &&
+        (current.code === 'c' || /^[0-9.,]/.test(rest[i + 2] || ''));
+
       const isSubfieldStart =
         ch === '$' &&
         next !== undefined &&
         /[0-9A-Za-z]/.test(next) &&
-        !(current && current.value.length === 0);
+        !isCurrencyLiteral;
 
       if (isSubfieldStart) {
         if (current) {

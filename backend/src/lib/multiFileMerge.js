@@ -1,6 +1,7 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
 import { parseCitationBuffer } from './citationParser.js';
+import { decodeTextBuffer } from './csvEncoding.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 function mapEntryTypeToRis(type) {
@@ -71,11 +72,27 @@ export async function mergeModuleFiles(moduleName, files) {
   if (moduleName === 'citations') {
     const allEntries = [];
     const perFile = [];
+    let allBibtex = true;
+    const rawBibBlocks = [];
     for (const f of files) {
-      const { entries } = parseCitationBuffer(f.buffer, f.originalname);
+      const { detectedFormat, entries } = parseCitationBuffer(f.buffer, f.originalname);
+      if (detectedFormat !== 'bibtex') allBibtex = false;
+      else rawBibBlocks.push(decodeTextBuffer(f.buffer).trim());
       perFile.push({ filename: f.originalname, records: entries.length });
       allEntries.push(...entries);
       assertRecordLimit(allEntries.length, { max: MAX_RECORDS });
+    }
+    // Preserve native BibTeX format & types (phdthesis/mastersthesis/misc) when all merged files are BibTeX!
+    if (allBibtex && rawBibBlocks.length > 0) {
+      const mergedBib = `${rawBibBlocks.filter(Boolean).join('\r\n\r\n')}\r\n`;
+      return {
+        buffer: Buffer.from(mergedBib, 'utf8'),
+        filename: `merged_${files.length}_citation_files.bib`,
+        mimeType: 'application/x-bibtex; charset=utf-8',
+        fileCount: files.length,
+        totalRecords: allEntries.length,
+        perFile,
+      };
     }
     const risText = entriesToRisText(allEntries);
     return {
@@ -88,9 +105,10 @@ export async function mergeModuleFiles(moduleName, files) {
     };
   }
 
-  // Tabular merge (Scopus, WoS, Excel/CSV -> MARC): union columns in order & append all rows
+  // Tabular merge (Scopus, WoS, Excel/CSV -> MARC): case-insensitive union of columns
+  // so File 1 ("DOI") and File 2 ("doi") merge into one column instead of blanking File 2!
   const allHeaders = [];
-  const headerSet = new Set();
+  const headerByLower = new Map(); // lower -> canonical header name
   const allRows = [];
   const perFile = [];
 
@@ -98,13 +116,25 @@ export async function mergeModuleFiles(moduleName, files) {
     const rows = await loadTabularRecords(f.buffer, f.originalname);
     perFile.push({ filename: f.originalname, records: rows.length });
     if (rows.length === 0) continue;
+    const keyMap = new Map(); // original key in this file -> canonical header
     for (const key of Object.keys(rows[0] || {})) {
-      if (!headerSet.has(key)) {
-        headerSet.add(key);
+      const lower = key.trim().toLowerCase();
+      if (!headerByLower.has(lower)) {
+        headerByLower.set(lower, key);
         allHeaders.push(key);
       }
+      keyMap.set(key, headerByLower.get(lower));
     }
-    allRows.push(...rows);
+    for (const row of rows) {
+      const normalized = {};
+      for (const [origKey, val] of Object.entries(row)) {
+        const canonical = keyMap.get(origKey) || origKey;
+        if (normalized[canonical] === undefined || normalized[canonical] === '') {
+          normalized[canonical] = val;
+        }
+      }
+      allRows.push(normalized);
+    }
     assertRecordLimit(allRows.length, { max: MAX_RECORDS });
   }
 

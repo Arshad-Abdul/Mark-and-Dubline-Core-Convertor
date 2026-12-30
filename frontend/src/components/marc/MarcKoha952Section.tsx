@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Barcode,
@@ -36,7 +36,9 @@ interface MarcKoha952SectionProps {
   holdingsSummary?: KohaHoldingsSummary | null;
   totalRecords: number;
   activeRecordIndex: number;
+  activeRecordOrigIndex?: number;
   selectedRecordIndices: number[];
+  selectedRecordOrigIndices?: number[];
   onAddOperation: (op: MarcOperation) => void;
   onQuickFilterHoldings?: (mode: 'has952' | 'missing952' | 'multi952' | 'missingBarcode' | 'duplicateBarcode') => void;
   onOpenHoldingsTab?: (filter?: HoldingsFilterMode) => void;
@@ -52,7 +54,9 @@ export default function MarcKoha952Section({
   holdingsSummary,
   totalRecords,
   activeRecordIndex,
+  activeRecordOrigIndex,
   selectedRecordIndices,
+  selectedRecordOrigIndices,
   onAddOperation,
   onQuickFilterHoldings,
   onOpenHoldingsTab,
@@ -65,11 +69,20 @@ export default function MarcKoha952Section({
   const [itemFilter, setItemFilter] = useState<Koha952ItemFilter>('all');
   const [copiesPerRecord, setCopiesPerRecord] = useState('1');
 
-  // Core holdings fields (synced with libraryDefaults until manually edited)
+  // Core holdings fields (softly synced with libraryDefaults when unchanged — never wipes barcode settings!)
   const [homeBranch, setHomeBranch] = useState(libraryDefaults.homeBranch);
   const [holdingBranch, setHoldingBranch] = useState(libraryDefaults.homeBranch);
   const [location, setLocation] = useState(libraryDefaults.location);
   const [itemType, setItemType] = useState(libraryDefaults.printItemType);
+  const prevLibRef = useRef(libraryDefaults);
+  useEffect(() => {
+    const prev = prevLibRef.current;
+    prevLibRef.current = libraryDefaults;
+    setHomeBranch((cur) => (cur === prev.homeBranch ? libraryDefaults.homeBranch : cur));
+    setHoldingBranch((cur) => (cur === prev.homeBranch ? libraryDefaults.homeBranch : cur));
+    setLocation((cur) => (cur === prev.location ? libraryDefaults.location : cur));
+    setItemType((cur) => (cur === prev.printItemType ? libraryDefaults.printItemType : cur));
+  }, [libraryDefaults]);
   const [callNumberSource, setCallNumberSource] = useState<'auto' | '050' | '082' | 'none'>('auto');
 
   // Smart barcode ($p) engine
@@ -152,7 +165,8 @@ export default function MarcKoha952Section({
     setNewSubValue('');
   };
 
-  const startNum = Math.max(0, parseInt(barcodeStart, 10) || 1);
+  const parsedStart = parseInt(barcodeStart, 10);
+  const startNum = Number.isNaN(parsedStart) ? 1 : Math.max(0, parsedStart);
   const stepNum = Math.max(1, parseInt(barcodeStep, 10) || 1);
   const copiesNum = Math.min(50, Math.max(1, parseInt(copiesPerRecord, 10) || 1));
 
@@ -160,8 +174,10 @@ export default function MarcKoha952Section({
   const livePreview = useMemo(() => {
     const parts: string[] = [];
     if (homeBranch.trim()) parts.push(`$a${homeBranch.trim()}`);
-    if (holdingBranch.trim() || homeBranch.trim()) {
-      parts.push(`$b${holdingBranch.trim() || homeBranch.trim()}`);
+    if (holdingBranch.trim()) {
+      parts.push(`$b${holdingBranch.trim()}`);
+    } else if (actionMode === 'add' && homeBranch.trim()) {
+      parts.push(`$b${homeBranch.trim()}`);
     }
     if (location.trim()) parts.push(`$c${location.trim()}`);
     if (callNumberSource !== 'none') parts.push(`$o[${callNumberSource.toUpperCase()}]`);
@@ -202,6 +218,7 @@ export default function MarcKoha952Section({
       nextBarcodes: sampleBarcodes.slice(1),
     };
   }, [
+    actionMode,
     autoCopyNumber,
     autoPriceFrom020c,
     autoUrlFrom856u,
@@ -237,18 +254,37 @@ export default function MarcKoha952Section({
     autoCopyNumber ||
     autoPriceFrom020c ||
     autoUrlFrom856u ||
-    extraSubfields.length > 0;
+    extraSubfields.length > 0 ||
+    (Boolean(newSubValue.trim()) && /^[0-9A-Za-z]$/.test(newSubCode.trim().replace(/^\$/, '').slice(0, 1)));
 
   const scopeBlocked = targetScope === 'selected' && selectedRecordIndices.length === 0;
 
   const handleQueueRule = () => {
     if (!hasValidPayload || scopeBlocked) return;
 
+    // Auto-include any pending typed extra subfield even if user didn't click '+' first
+    const pendingCode = newSubCode.trim().replace(/^\$/, '').slice(0, 1);
+    const pendingVal = newSubValue.trim();
+    const effectiveExtra =
+      pendingVal && /^[0-9A-Za-z]$/.test(pendingCode)
+        ? [...extraSubfields.filter((sf) => sf.code !== pendingCode), { code: pendingCode, value: pendingVal }]
+        : extraSubfields;
+    if (pendingVal && /^[0-9A-Za-z]$/.test(pendingCode)) {
+      setExtraSubfields(effectiveExtra);
+      setNewSubValue('');
+    }
+
     const targetIndices =
       targetScope === 'current'
         ? [activeRecordIndex]
         : targetScope === 'selected'
           ? [...selectedRecordIndices]
+          : undefined;
+    const targetOrigIndices =
+      targetScope === 'current' && activeRecordOrigIndex !== undefined
+        ? [activeRecordOrigIndex]
+        : targetScope === 'selected' && selectedRecordOrigIndices && selectedRecordOrigIndices.length > 0
+          ? [...selectedRecordOrigIndices]
           : undefined;
 
     const actionVerb =
@@ -285,7 +321,7 @@ export default function MarcKoha952Section({
                 ? `$p from ${barcodeSourceField}`
                 : `$p ${barcodeFixed.trim()}`
         : '',
-      extraSubfields.length > 0 ? `+${extraSubfields.map((e) => `$${e.code}`).join('')}` : '',
+      effectiveExtra.length > 0 ? `+${effectiveExtra.map((e) => `$${e.code}`).join('')}` : '',
     ].filter(Boolean);
 
     onAddOperation({
@@ -295,6 +331,7 @@ export default function MarcKoha952Section({
       actionMode,
       targetScope,
       targetIndices,
+      targetOrigIndices,
       rangeStart: targetScope === 'range' ? Math.max(1, parseInt(rangeStart, 10) || 1) : undefined,
       rangeEnd:
         targetScope === 'range'
@@ -303,7 +340,10 @@ export default function MarcKoha952Section({
       itemFilter: actionMode !== 'add' ? itemFilter : undefined,
       copiesPerRecord: actionMode === 'add' ? copiesNum : undefined,
       homeBranch: homeBranch.trim(),
-      holdingBranch: holdingBranch.trim() || (homeBranch.trim() ? homeBranch.trim() : ''),
+      holdingBranch:
+        actionMode === 'add'
+          ? holdingBranch.trim() || (homeBranch.trim() ? homeBranch.trim() : '')
+          : holdingBranch.trim(),
       location: location.trim(),
       itemType: itemType.trim(),
       callNumberSource,
@@ -320,7 +360,7 @@ export default function MarcKoha952Section({
       autoCopyNumber: autoCopyNumber || undefined,
       autoPriceFrom020c: autoPriceFrom020c || undefined,
       autoUrlFrom856u: autoUrlFrom856u || undefined,
-      extraSubfields: extraSubfields.length > 0 ? extraSubfields : undefined,
+      extraSubfields: effectiveExtra.length > 0 ? effectiveExtra : undefined,
       onlyIfMissing: targetScope === 'missing952',
       label: `${actionVerb} (${detailParts.join(' · ') || 'Holdings'})${scopeTag}`,
     });

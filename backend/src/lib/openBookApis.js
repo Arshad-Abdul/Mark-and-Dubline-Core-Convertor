@@ -104,9 +104,26 @@ function extractYear(raw) {
   return m ? m[1] : '';
 }
 
+function decodeHtmlEntities(str) {
+  return str
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#39;|&#x27;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    });
+}
+
 function stripHtml(raw) {
-  return String(raw || '')
-    .replace(/<[^>]+>/g, ' ')
+  return decodeHtmlEntities(String(raw || '').replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -164,9 +181,11 @@ function extractMetadataFromMarcRecord(rec, source = 'Library of Congress') {
     .filter(Boolean)
     .slice(0, 8);
 
+  const isbn = cleanIsbn(getSf('020', 'a'));
   return {
     source,
     marcRecord: rec,
+    isbn,
     title,
     authors,
     place,
@@ -914,22 +933,28 @@ export function buildMarcRecordFromBookMeta(meta, isbn = '') {
       rec.fields.push({ tag: '520', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.abstract.slice(0, 1200) }] });
     }
     if (meta.isOpenAccess && !rec.fields.some((f) => f.tag === '506')) {
-      rec.fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: 'Open access (DOAB verified)' }] });
+      const oaTag = meta.oaSource || (meta.source && /doab|oapen/i.test(meta.source) ? meta.source : 'Open Access verified');
+      rec.fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: `Open access (${oaTag})` }] });
     }
     if (meta.license && !rec.fields.some((f) => f.tag === '540')) {
       rec.fields.push({ tag: '540', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.license }] });
     }
-    if (meta.openAccessUrl && !rec.fields.some((f) => f.tag === '856')) {
+    if (meta.openAccessUrl && !rec.fields.some((f) => f.tag === '856' && f.ind2 !== '2')) {
       rec.fields.push({
         tag: '856',
         ind1: '4',
         ind2: '0',
         subfields: [
           { code: 'u', value: meta.openAccessUrl },
-          { code: 'z', value: 'Open Access eBook (DOAB)' },
+          { code: 'z', value: 'Open Access eBook' },
         ],
       });
     }
+    rec.fields.sort((a, b) => {
+      const na = parseInt(a.tag, 10);
+      const nb = parseInt(b.tag, 10);
+      return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
+    });
     return applyMarcOperations([rec], [
       { type: 'normalizeLeader' },
       { type: 'generate008' },
@@ -973,7 +998,8 @@ export function buildMarcRecordFromBookMeta(meta, isbn = '') {
   if (meta.pages) fields.push({ tag: '300', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.pages }] });
   if (meta.toc) fields.push({ tag: '505', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: meta.toc.slice(0, 1500) }] });
   if (meta.isOpenAccess) {
-    fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: 'Open access (DOAB verified)' }] });
+    const oaTag = meta.oaSource || (meta.source && /doab|oapen/i.test(meta.source) ? meta.source : 'Open Access verified');
+    fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: `Open access (${oaTag})` }] });
   }
   if (meta.abstract) {
     fields.push({ tag: '520', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: meta.abstract.slice(0, 1200) }] });
@@ -995,6 +1021,12 @@ export function buildMarcRecordFromBookMeta(meta, isbn = '') {
       ],
     });
   }
+
+  fields.sort((a, b) => {
+    const na = parseInt(a.tag, 10);
+    const nb = parseInt(b.tag, 10);
+    return (Number.isNaN(na) ? 999 : na) - (Number.isNaN(nb) ? 999 : nb);
+  });
 
   const raw = { leader: '00000nam a2200000 i 4500', fields };
   return applyMarcOperations([raw], [

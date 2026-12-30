@@ -139,6 +139,17 @@ export default function GuidePage({
     item.badge.toLowerCase().includes(needle) ||
     item.points.some((p) => p.toLowerCase().includes(needle));
 
+  const filteredWorkflows = useMemo(() => {
+    if (!q) return GUIDE_WORKFLOWS;
+    return GUIDE_WORKFLOWS.filter(
+      (wf) =>
+        wf.title.toLowerCase().includes(q) ||
+        wf.summary.toLowerCase().includes(q) ||
+        wf.badge.toLowerCase().includes(q) ||
+        wf.steps.some((s) => s.toLowerCase().includes(q)),
+    );
+  }, [q]);
+
   const filteredModules = useMemo(() => {
     if (!q) return GUIDE_MODULES;
     return GUIDE_MODULES.filter(
@@ -226,7 +237,7 @@ export default function GuidePage({
   }, [faqCategory, q]);
 
   const sectionCounts: Record<GuideSectionId, number> = {
-    overview: GUIDE_WORKFLOWS.length,
+    overview: filteredWorkflows.length,
     modules: filteredModules.length,
     koha: filteredKoha.length,
     dspace: filteredDspace.length,
@@ -591,12 +602,12 @@ export default function GuidePage({
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                      Step-by-Step Library Workflow Recipes
+                      Step-by-Step Library Workflow Recipes ({filteredWorkflows.length})
                     </h2>
                     <div className="flex items-center gap-2 text-[11px]">
                       <button
                         type="button"
-                        onClick={() => setOpenWorkflowIds(new Set(GUIDE_WORKFLOWS.map((w) => w.id)))}
+                        onClick={() => setOpenWorkflowIds(new Set(filteredWorkflows.map((w) => w.id)))}
                         className="text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
                       >
                         Expand all
@@ -612,8 +623,8 @@ export default function GuidePage({
                     </div>
                   </div>
 
-                  {GUIDE_WORKFLOWS.map((wf) => {
-                    const open = openWorkflowIds.has(wf.id);
+                  {filteredWorkflows.map((wf) => {
+                    const open = openWorkflowIds.has(wf.id) || Boolean(q);
                     return (
                       <div
                         key={wf.id}

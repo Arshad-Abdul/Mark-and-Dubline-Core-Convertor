@@ -1,6 +1,7 @@
 import { loadTabularRecords } from './tabularLoader.js';
 import { isControlTag } from './fieldFormat.js';
 import { applyMarcOperations } from './marcOperations.js';
+import { sortKoha952Subfields } from './kohaHoldings.js';
 import { expectedNonFilingIndicator } from './validate.js';
 import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { deduplicateMarcItems, detectMarcDuplicates } from './marcDedup.js';
@@ -245,6 +246,9 @@ export async function buildMarcFromDelimitedMapping(
     }
 
     targetGroup.seenCodes.add(subCode);
+    // Preserve non-blank indicators supplied on subsequent columns of the same tag group
+    if (targetGroup.ind1 === ' ' && ind1 !== ' ') targetGroup.ind1 = ind1;
+    if (targetGroup.ind2 === ' ' && ind2 !== ' ') targetGroup.ind2 = ind2;
     targetGroup.cols.push({ m, subCode });
   }
 
@@ -271,6 +275,8 @@ export async function buildMarcFromDelimitedMapping(
       const tagSplits = splitByTag.get(tag) || [];
       const mergeSplitIntoHoldings =
         (tag === '952' || tag === '852') && groups.length === 1 && tagSplits.length === 1;
+      // Combine ISBN (020$a split by ';') with Price (020$c grouped) into unified =020 fields instead of emitting two separate =020s!
+      const mergeSplitInto020 = tag === '020' && groups.length === 1 && tagSplits.length === 1;
 
       for (const group of groups) {
         const subfields = [];
@@ -304,7 +310,7 @@ export async function buildMarcFromDelimitedMapping(
           subfields.push({ code: subCode, value: rawVal });
         }
 
-        if (mergeSplitIntoHoldings) {
+        if (mergeSplitIntoHoldings || mergeSplitInto020) {
           const sm = tagSplits[0];
           const splitRaw = String(row[sm.m.sourceColumn] ?? '').trim();
           const parts = splitRaw
@@ -316,44 +322,61 @@ export async function buildMarcFromDelimitedMapping(
 
           if (parts.length > 0) {
             consumedSplitTags.add(tag);
-            for (const part of parts) {
-              const itemSubfields = [
-                ...subfields.map((s) => ({ ...s })),
-                { code: sm.subCode, value: part },
-              ];
+            parts.forEach((part, partIdx) => {
+              let itemSubfields;
+              if (mergeSplitInto020) {
+                // Attach $c Price (and other grouped 020 subfields) to the first ISBN cleanly
+                itemSubfields = [
+                  { code: sm.subCode, value: part },
+                  ...(partIdx === 0 ? subfields.map((s) => ({ ...s })) : []),
+                ];
+              } else {
+                itemSubfields = [
+                  ...subfields.map((s) => ({ ...s })),
+                  { code: sm.subCode, value: part },
+                ];
+              }
               if (tag === '952') {
                 const hasA = itemSubfields.find((s) => s.code === 'a');
                 const hasB = itemSubfields.some((s) => s.code === 'b');
                 if (hasA && !hasB) {
-                  itemSubfields.splice(1, 0, { code: 'b', value: hasA.value });
+                  itemSubfields.push({ code: 'b', value: hasA.value });
                 }
+                itemSubfields = sortKoha952Subfields(itemSubfields);
               }
               fields.push({ tag, ind1: group.ind1, ind2: group.ind2, subfields: itemSubfields });
-            }
+            });
             continue;
           }
         }
 
         if (subfields.length === 0) continue;
 
-        // Auto-populate 952$b holding branch from 952$a if user only mapped home branch
+        let finalSubfields = subfields;
+        // Auto-populate 952$b holding branch from 952$a if user only mapped home branch & sort subfields
         if (tag === '952') {
-          const hasA = subfields.find((s) => s.code === 'a');
-          const hasB = subfields.some((s) => s.code === 'b');
+          const hasA = finalSubfields.find((s) => s.code === 'a');
+          const hasB = finalSubfields.some((s) => s.code === 'b');
           if (hasA && !hasB) {
-            subfields.splice(1, 0, { code: 'b', value: hasA.value });
+            finalSubfields = [...finalSubfields, { code: 'b', value: hasA.value }];
           }
+          finalSubfields = sortKoha952Subfields(finalSubfields);
+        }
+
+        // MARC21 validity: 024 Ind1='7' requires $2 source code (e.g. $2doi)
+        if (tag === '024' && group.ind1 === '7' && !finalSubfields.some((s) => s.code === '2')) {
+          finalSubfields = [...finalSubfields, { code: '2', value: 'doi' }];
         }
 
         let ind1 = group.ind1;
         let ind2 = group.ind2;
         if (handledMulti100 && tag === '100' && ind1 === ' ') ind1 = '1';
         if (tag === '245' && fix245Indicators) {
-          const titleA = subfields.find((s) => s.code === 'a')?.value || '';
+          const titleA = finalSubfields.find((s) => s.code === 'a')?.value || '';
           ind2 = expectedNonFilingIndicator(titleA);
         }
 
-        fields.push({ tag, ind1, ind2, subfields });
+        fields.push({ tag, ind1, ind2, subfields: finalSubfields });
       }
     }
 
@@ -366,14 +389,18 @@ export async function buildMarcFromDelimitedMapping(
         .split(sm.delim)
         .map((p) => p.trim())
         .filter(Boolean);
-      for (const part of parts) {
+      parts.forEach((part, partIdx) => {
+        // Never emit invalid repeated 100 main entries when user sets Split by on 100$a -> put 2nd+ in 700
+        const effTag = sm.tag === '100' && partIdx > 0 ? '700' : sm.tag;
+        const sfs = [{ code: sm.subCode, value: part }];
+        if (effTag === '024' && sm.ind1 === '7') sfs.push({ code: '2', value: 'doi' });
         fields.push({
-          tag: sm.tag,
+          tag: effTag,
           ind1: sm.ind1,
           ind2: sm.ind2,
-          subfields: [{ code: sm.subCode, value: part }],
+          subfields: sfs,
         });
-      }
+      });
     }
 
     if (kohaItemType942c && String(kohaItemType942c).trim()) {
@@ -409,6 +436,23 @@ export async function buildMarcFromDelimitedMapping(
       }).items
     : allRawItems;
 
+  // Map duplicate group items' rowIndex to the surviving working list index when deduplicate is ON
+  // so clicking "View" in Duplicates Inspector never jumps out-of-bounds or onto the wrong record!
+  if (deduplicate && Array.isArray(dupInfo.duplicateGroups)) {
+    const workingIdxByOrig = new Map(workingItems.map((it, wIdx) => [it.origIdx, wIdx]));
+    for (const grp of dupInfo.duplicateGroups) {
+      const survivorItem = grp.items.find((it) => workingIdxByOrig.has(it.origIndex ?? it.rowIndex));
+      const survivorWorkingIdx = survivorItem
+        ? workingIdxByOrig.get(survivorItem.origIndex ?? survivorItem.rowIndex)
+        : 0;
+      for (const it of grp.items) {
+        const mapped = workingIdxByOrig.get(it.origIndex ?? it.rowIndex);
+        it.rowIndex = mapped !== undefined ? mapped : survivorWorkingIdx;
+      }
+      grp.recommendedKeepIndex = survivorWorkingIdx;
+    }
+  }
+
   const q = String(searchQuery || '').trim().toLowerCase();
   const hasYearFilter =
     Boolean(String(yearFrom || '').trim()) || Boolean(String(yearTo || '').trim());
@@ -442,16 +486,20 @@ export async function buildMarcFromDelimitedMapping(
     );
   };
 
+  const deletedSet = parseDeletedIndices(deletedIndices);
   let filteredItems;
+  let activeFilteredRecords = 0;
   if (previewLimit > 0) {
     filteredItems = q || hasYearFilter ? workingItems.filter(matchesFilters) : workingItems;
+    const workingIdxTmp = new Map(workingItems.map((it, i) => [it, i]));
+    activeFilteredRecords = filteredItems.filter((it) => !deletedSet.has(workingIdxTmp.get(it))).length;
   } else {
-    const deletedSet = parseDeletedIndices(deletedIndices);
     filteredItems = workingItems.filter((item, idx) => {
       if (deletedSet.has(idx)) return false;
       if (q || hasYearFilter) return matchesFilters(item);
       return true;
     });
+    activeFilteredRecords = filteredItems.length;
     if (filteredItems.length === 0) {
       const err = new Error(
         'No records remain to export (all records were deleted or filtered out). Restore records or clear filters before exporting.',
@@ -494,21 +542,54 @@ export async function buildMarcFromDelimitedMapping(
   // Optional Default Koha 952 holdings builder (using library defaults + upgraded barcode/subfield options)
   const koha952Cfg = parseJsonSafe(defaultKoha952, null);
   if (koha952Cfg && typeof koha952Cfg === 'object' && koha952Cfg.enabled) {
+    const actionMode = ['add', 'fillMissing', 'overwrite'].includes(koha952Cfg.actionMode)
+      ? koha952Cfg.actionMode
+      : 'add';
     const homeBranch = String(koha952Cfg.homeBranch || '').trim();
-    const holdingBranch = String(koha952Cfg.holdingBranch || homeBranch).trim();
+    const holdingBranch =
+      actionMode === 'add'
+        ? String(koha952Cfg.holdingBranch || homeBranch).trim()
+        : String(koha952Cfg.holdingBranch || '').trim();
     const location = String(koha952Cfg.location || '').trim();
     const itemType = String(koha952Cfg.itemType || '').trim();
     const barcodePrefix = String(koha952Cfg.barcodePrefix || '').trim();
     const barcodeSuffix = String(koha952Cfg.barcodeSuffix || '').trim();
     const barcodeMode = koha952Cfg.barcodeMode || (barcodePrefix ? 'sequential' : 'none');
     const barcodeStep = Math.max(1, parseInt(String(koha952Cfg.barcodeStep || '1'), 10) || 1);
-    const baseStart = Math.max(0, parseInt(String(koha952Cfg.barcodeStart || '1'), 10) || 1);
+    const parsedBaseStart = parseInt(String(koha952Cfg.barcodeStart ?? '1'), 10);
+    const baseStart = Number.isNaN(parsedBaseStart) ? 1 : Math.max(0, parsedBaseStart);
     const copiesPerRecord = Math.min(50, Math.max(1, parseInt(String(koha952Cfg.copiesPerRecord || '1'), 10) || 1));
-    // Keep preview sequential barcodes consistent across pages (page 2 continues from offset!)
-    const effectiveStart =
-      previewLimit > 0 && (barcodeMode === 'sequential' || barcodeMode === 'perRecordCopy')
-        ? baseStart + safeOffset * (barcodeMode === 'sequential' ? copiesPerRecord : 1) * barcodeStep
-        : baseStart;
+    const onlyIfMissing = koha952Cfg.onlyIfMissing !== false;
+
+    // Count exact prior barcode consumptions across surviving workingItems before this page's first item
+    // so Page 2+ preview barcodes match export 1:1 even when onlyIfMissing skips rows or filters are active!
+    let effectiveStart = baseStart;
+    if (previewLimit > 0 && (barcodeMode === 'sequential' || barcodeMode === 'perRecordCopy') && sliceItems.length > 0) {
+      const firstWorkingIdx = rowIndices[0] ?? 0;
+      let consumedPrior = 0;
+      for (let wi = 0; wi < firstWorkingIdx; wi += 1) {
+        if (deletedSet.has(wi)) continue;
+        const f952s = (workingItems[wi]?.rec?.fields || []).filter((f) => f.tag === '952');
+        if (actionMode === 'add') {
+          if (onlyIfMissing && f952s.length > 0) continue;
+          consumedPrior += barcodeMode === 'sequential' ? copiesPerRecord : 1;
+        } else {
+          if (f952s.length === 0) continue;
+          if (barcodeMode === 'perRecordCopy') {
+            const needsAny =
+              actionMode === 'overwrite' ||
+              f952s.some((f) => !f.subfields?.some((s) => s.code === 'p' && String(s.value || '').trim()));
+            if (needsAny) consumedPrior += 1;
+          } else {
+            for (const f of f952s) {
+              const hasP = f.subfields?.some((s) => s.code === 'p' && String(s.value || '').trim());
+              if (actionMode === 'overwrite' || !hasP) consumedPrior += 1;
+            }
+          }
+        }
+      }
+      effectiveStart = baseStart + consumedPrior * barcodeStep;
+    }
     const extraSubfields = Array.isArray(koha952Cfg.extraSubfields) ? koha952Cfg.extraSubfields : [];
 
     if (
@@ -521,7 +602,7 @@ export async function buildMarcFromDelimitedMapping(
     ) {
       postOps.push({
         type: 'koha952',
-        actionMode: koha952Cfg.actionMode || 'add',
+        actionMode,
         homeBranch,
         holdingBranch,
         location,
@@ -544,7 +625,7 @@ export async function buildMarcFromDelimitedMapping(
         autoPriceFrom020c: Boolean(koha952Cfg.autoPriceFrom020c),
         autoUrlFrom856u: Boolean(koha952Cfg.autoUrlFrom856u),
         extraSubfields,
-        onlyIfMissing: koha952Cfg.onlyIfMissing !== false,
+        onlyIfMissing,
       });
     }
   }
@@ -557,6 +638,7 @@ export async function buildMarcFromDelimitedMapping(
     totalRecords: workingItems.length,
     originalRecords: rows.length,
     filteredRecords: filteredItems.length,
+    activeFilteredRecords,
     offset: safeOffset,
     limit: previewLimit || workingItems.length,
     duplicateCount: dupInfo.duplicateCount,

@@ -8,6 +8,20 @@ import { getFieldLabel, getSubfieldLabel } from './marcDictionary.js';
 const VALUE_SEPARATOR = ' | ';
 const MAX_REPEAT_COLUMNS = 50;
 
+function escapePipeSeparator(val) {
+  return String(val ?? '').replace(/ \| /g, ' \\| ');
+}
+
+function splitPipeSeparator(cell) {
+  const str = String(cell ?? '');
+  if (!str.includes(' | ')) return [str.replace(/ \\\| /g, ' | ')];
+  const SENTINEL = '\u0000ESC_PIPE\u0000';
+  return str
+    .replace(/ \\\| /g, SENTINEL)
+    .split(VALUE_SEPARATOR)
+    .map((part) => part.replaceAll(SENTINEL, ' | '));
+}
+
 // Marks the optional label row so it can be reliably skipped when reading a
 // grid back in, instead of being mistaken for a data row.
 const LABEL_ROW_MARKER = '↳ field name (for reference only)';
@@ -139,7 +153,7 @@ export function recordsToGrid(
     const dataFieldsByTag = new Map();
     for (const field of record.fields) {
       if (isControlTag(field.tag)) {
-        push(columnKey(field.tag, null), field.value ?? '');
+        push(columnKey(field.tag, null), escapePipeSeparator(field.value ?? ''));
       } else {
         if (!dataFieldsByTag.has(field.tag)) dataFieldsByTag.set(field.tag, []);
         dataFieldsByTag.get(field.tag).push(field);
@@ -163,8 +177,14 @@ export function recordsToGrid(
       }
 
       if (occs.length === 1) {
-        for (const sf of occs[0].subfields || []) {
-          push(columnKey(tag, sf.code), sf.value ?? '');
+        for (const code of tagSubCodes) {
+          const matched = (occs[0].subfields || []).filter((sf) => sf.code === code);
+          if (matched.length > 0) {
+            push(
+              columnKey(tag, code),
+              matched.map((sf) => escapePipeSeparator(sf.value ?? '')).join(' ; '),
+            );
+          }
         }
       } else {
         // Pad missing subfield occurrences with '' so occurrence index i aligns across all columns of this tag
@@ -172,7 +192,9 @@ export function recordsToGrid(
           const key = columnKey(tag, code);
           const slots = occs.map((field) => {
             const matched = (field.subfields || []).filter((sf) => sf.code === code);
-            return matched.length > 0 ? matched.map((sf) => sf.value ?? '').join(' ; ') : '';
+            return matched.length > 0
+              ? matched.map((sf) => escapePipeSeparator(sf.value ?? '')).join(' ; ')
+              : '';
           });
           // Trim trailing empty slots so `650$x` on occurrence 0 only doesn't add unnecessary trailing separators
           while (slots.length > 0 && slots[slots.length - 1] === '') {
@@ -377,7 +399,7 @@ export function gridToRecords({ header, rows }) {
         for (const colIndex of colIndices) {
           const cell = row[colIndex];
           if (cell === undefined || cell === null || cell === '') continue;
-          for (const value of String(cell).split(VALUE_SEPARATOR)) {
+          for (const value of splitPipeSeparator(cell)) {
             if (value !== '') record.fields.push({ tag, value });
           }
         }
@@ -390,7 +412,7 @@ export function gridToRecords({ header, rows }) {
         for (const { colIndex, code } of group.cols) {
           const cell = row[colIndex];
           if (cell === undefined || cell === null || cell === '') continue;
-          codeValues.set(code, String(cell).split(VALUE_SEPARATOR));
+          codeValues.set(code, splitPipeSeparator(cell));
         }
         if (codeValues.size === 0) continue;
 
@@ -451,7 +473,7 @@ export function csvToGrid(text) {
       relax_column_count: true,
       relax_quotes: true,
       skip_empty_lines: true,
-      quote: delimiter === '\t' ? null : '"',
+      quote: '"',
     });
   } catch {
     rows = parseCsv(clean, {

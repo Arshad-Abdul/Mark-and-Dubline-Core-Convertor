@@ -43,15 +43,20 @@ export default function DublinCoreDataGrid({
   onToggleDeleteRow,
   onEditCell,
 }: DublinCoreDataGridProps) {
-  const [editingCell, setEditingCell] = useState<{ rowIdx: number; col: string } | null>(null);
+  const [editingCell, setEditingCell] = useState<{
+    rowIdx: number;
+    col: string;
+    initialVal: string;
+  } | null>(null);
   const [draftVal, setDraftVal] = useState('');
 
   // Merge base header + enriched extra columns + custom constant columns in deterministic order
   const combinedHeader: string[] = [];
   const seenCols = new Set<string>();
   const pushCol = (c: string) => {
-    if (!seenCols.has(c)) {
-      seenCols.add(c);
+    const key = c.toLowerCase();
+    if (!seenCols.has(key)) {
+      seenCols.add(key);
       combinedHeader.push(c);
     }
   };
@@ -68,7 +73,7 @@ export default function DublinCoreDataGrid({
   const enrichedColMap = visibleHeader.map((col) =>
     enrichedOverlay ? enrichedOverlay.header.indexOf(col) : -1,
   );
-  const customValByName = new Map(customColumns.map((c) => [c.name.trim(), c.value]));
+  const customValByName = new Map(customColumns.map((c) => [c.name.trim().toLowerCase(), c.value]));
 
   const pageTrueIndices = rows.map((_, rIdx) => rowIndices?.[rIdx] ?? pageOffset + rIdx);
   const activePageIndices = pageTrueIndices.filter((idx) => !deletedIndices.has(idx));
@@ -77,13 +82,15 @@ export default function DublinCoreDataGrid({
 
   const startEdit = (rowIdx: number, col: string, currentVal: string) => {
     if (READONLY_COLS.has(col) || deletedIndices.has(rowIdx)) return;
-    setEditingCell({ rowIdx, col });
+    setEditingCell({ rowIdx, col, initialVal: currentVal });
     setDraftVal(currentVal);
   };
 
   const commitEdit = () => {
     if (!editingCell) return;
-    onEditCell(editingCell.rowIdx, editingCell.col, draftVal);
+    if (draftVal !== editingCell.initialVal) {
+      onEditCell(editingCell.rowIdx, editingCell.col, draftVal);
+    }
     setEditingCell(null);
   };
 
@@ -206,7 +213,7 @@ export default function DublinCoreDataGrid({
                       ? (patchedRow[enrichedIdx] ?? '')
                       : baseIdx >= 0
                         ? (row[baseIdx] ?? '')
-                        : customValByName.get(col) ?? '';
+                        : customValByName.get(col.toLowerCase()) ?? '';
 
                   if (col === 'collection') {
                     computed = collectionHandle.trim();

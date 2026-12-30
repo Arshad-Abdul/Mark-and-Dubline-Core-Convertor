@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AllRecordItem } from '../types';
+import type { AllRecordItem, MarcRecordEditEntry } from '../types';
 import { copyToClipboard } from '../utils';
 import { renderMarcLine } from '../utils/marcHighlight';
 import HoverTip from './HoverTip';
@@ -28,7 +28,7 @@ interface MarcAllRecordsViewProps {
   isLoading: boolean;
   error?: string | null;
   isActive?: boolean;
-  editedIndices: Record<number, string>;
+  editedIndices: Record<number, MarcRecordEditEntry>;
   onSearchChange: (nextQuery: string) => void;
   onPageChange: (nextOffset: number, nextLimit?: number) => void;
   onEditRecord: (recordIndex: number) => void;
@@ -82,10 +82,16 @@ export default function MarcAllRecordsView({
   outputFormatLabel = 'MRC',
   onDeleteRecord,
 }: MarcAllRecordsViewProps) {
+  const [syncedQuery, setSyncedQuery] = useState(globalQuery);
   const [searchInput, setSearchInput] = useState(globalQuery);
   const [jumpValue, setJumpValue] = useState('');
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+
+  if (globalQuery !== syncedQuery) {
+    setSyncedQuery(globalQuery);
+    setSearchInput(globalQuery);
+  }
 
   // MarcEditor-style inline raw bulk editor for all records on current page
   const [bulkEditMode, setBulkEditMode] = useState(false);
@@ -128,6 +134,23 @@ export default function MarcAllRecordsView({
         `Record count mismatch: this page has ${items.length} records, but editor contains ${blocks.length} blank-line-separated blocks. Keep one blank line between records.`,
       );
       return;
+    }
+    for (let i = 0; i < blocks.length; i += 1) {
+      const bLines = blocks[i].split(/\r?\n/);
+      const hasValidTag = bLines.some((l) => /^=[0-9A-Za-z]{3}(?:\s|$)/.test(l.trimEnd()));
+      if (!hasValidTag) {
+        setBulkError(
+          `Block #${i + 1} does not contain any valid MARC field line starting with =TAG (e.g. =LDR or =245).`,
+        );
+        return;
+      }
+      const ldrLines = bLines.filter((l) => /^=LDR(?:\s|$)/.test(l.trimEnd())).length;
+      if (ldrLines > 1) {
+        setBulkError(
+          `Block #${i + 1} contains ${ldrLines} =LDR headers without a blank line between them.`,
+        );
+        return;
+      }
     }
     const edits: Record<number, string> = {};
     items.forEach((item, i) => {

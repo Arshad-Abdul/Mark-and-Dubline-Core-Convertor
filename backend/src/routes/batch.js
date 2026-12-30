@@ -51,6 +51,7 @@ router.post('/', upload.array('files', MAX_BATCH_FILES), async (req, res) => {
         perFileEdits = {};
       }
     }
+    const activeFileName = String(req.body.activeFileName || '').trim();
     const zip = new JSZip();
     const report = [];
     const usedNames = new Set(['conversion-report.json']);
@@ -65,8 +66,19 @@ router.post('/', upload.array('files', MAX_BATCH_FILES), async (req, res) => {
       try {
         const fileBuffer = await fs.readFile(file.path);
         const fileEdits = perFileEdits[file.originalname] || options.recordEdits;
+        // Guard single-file-targeted Koha 952 scopes ('current'/'selected'/'range') so they don't hit unintended files in bulk ZIP conversion
+        const fileOps = Array.isArray(options.operations)
+          ? options.operations.filter((op) => {
+              if (!op || op.type !== 'koha952') return true;
+              if (['current', 'selected', 'range'].includes(op.targetScope)) {
+                return Boolean(activeFileName && file.originalname === activeFileName);
+              }
+              return true;
+            })
+          : options.operations;
         const { output, recordCount, warnings } = await convert(fileBuffer, inputFormat, outputFormat, {
           ...options,
+          operations: fileOps,
           recordEdits: fileEdits,
         });
         const baseName = file.originalname.replace(/\.[^.]+$/, '') || 'converted';

@@ -10,6 +10,11 @@ const MAX_CACHE_ENTRIES = Math.max(
   100,
   parseInt(process.env.API_CACHE_MAX_ENTRIES || '1000', 10) || 1000,
 );
+const MAX_CACHE_BYTES = Math.max(
+  2 * 1024 * 1024,
+  (parseInt(process.env.API_CACHE_MAX_MB || '40', 10) || 40) * 1024 * 1024,
+);
+const MAX_SINGLE_ENTRY_BYTES = 512 * 1024;
 const CACHE_TTL_MS = Math.max(
   60_000,
   parseInt(process.env.API_CACHE_TTL_MS || String(60 * 60 * 1000), 10) || 60 * 60 * 1000,
@@ -46,10 +51,21 @@ export function getPoliteHeaders(extra = {}) {
   };
 }
 
-// Simple Map-based LRU cache (Map preserves insertion order in JS)
-const cache = new Map(); // key -> { value, expiresAt }
+// Simple Map-based LRU cache with BOTH entry-count and total-byte caps (4 GB VPS safe)
+const cache = new Map(); // key -> { value, bytes, expiresAt }
+let cacheBytes = 0;
 let cacheHits = 0;
 let cacheMisses = 0;
+
+function estimateBytes(value) {
+  if (value === null || value === undefined) return 64;
+  if (typeof value === 'string') return value.length * 2 + 64;
+  try {
+    return JSON.stringify(value).length * 2 + 64;
+  } catch {
+    return 1024;
+  }
+}
 
 export function getCached(key) {
   const entry = cache.get(key);
@@ -59,6 +75,7 @@ export function getCached(key) {
   }
   if (Date.now() > entry.expiresAt) {
     cache.delete(key);
+    cacheBytes = Math.max(0, cacheBytes - (entry.bytes || 0));
     cacheMisses += 1;
     return { hit: false, value: undefined };
   }
@@ -70,16 +87,27 @@ export function getCached(key) {
 }
 
 export function setCached(key, value, ttlMs = CACHE_TTL_MS) {
-  if (cache.has(key)) cache.delete(key);
-  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
-  while (cache.size > MAX_CACHE_ENTRIES) {
+  const bytes = estimateBytes(value);
+  if (bytes > MAX_SINGLE_ENTRY_BYTES) return; // Never pin huge OpenAlex payloads in RAM
+  const existing = cache.get(key);
+  if (existing) {
+    cacheBytes = Math.max(0, cacheBytes - (existing.bytes || 0));
+    cache.delete(key);
+  }
+  cache.set(key, { value, bytes, expiresAt: Date.now() + ttlMs });
+  cacheBytes += bytes;
+  while (cache.size > MAX_CACHE_ENTRIES || cacheBytes > MAX_CACHE_BYTES) {
     const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = cache.get(oldestKey);
     cache.delete(oldestKey);
+    cacheBytes = Math.max(0, cacheBytes - (oldest?.bytes || 0));
   }
 }
 
 export function clearApiCache() {
   cache.clear();
+  cacheBytes = 0;
   cacheHits = 0;
   cacheMisses = 0;
 }
@@ -88,6 +116,8 @@ export function getApiCacheStats() {
   return {
     entries: cache.size,
     maxEntries: MAX_CACHE_ENTRIES,
+    cacheMb: Number((cacheBytes / (1024 * 1024)).toFixed(2)),
+    maxCacheMb: Math.round(MAX_CACHE_BYTES / (1024 * 1024)),
     ttlMinutes: Math.round(CACHE_TTL_MS / 60_000),
     hits: cacheHits,
     misses: cacheMisses,

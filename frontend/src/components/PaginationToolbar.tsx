@@ -7,6 +7,7 @@ interface PaginationToolbarProps {
   limit: number;
   totalCount: number;
   filteredCount: number;
+  exportFilteredCount?: number;
   query: string;
   placeholder?: string;
   pageSizes?: number[];
@@ -28,6 +29,7 @@ export default function PaginationToolbar({
   limit,
   totalCount,
   filteredCount,
+  exportFilteredCount,
   query,
   placeholder = 'Filter records…',
   pageSizes = [25, 50, 100, 200],
@@ -45,11 +47,23 @@ export default function PaginationToolbar({
 }: PaginationToolbarProps) {
   const [syncedQuery, setSyncedQuery] = useState(query);
   const [draftQuery, setDraftQuery] = useState(query);
+  const [syncedYearFrom, setSyncedYearFrom] = useState(yearFrom);
+  const [syncedYearTo, setSyncedYearTo] = useState(yearTo);
+  const [draftYearFrom, setDraftYearFrom] = useState(yearFrom);
+  const [draftYearTo, setDraftYearTo] = useState(yearTo);
   const [jumpInput, setJumpInput] = useState('');
 
   if (query !== syncedQuery) {
     setSyncedQuery(query);
     setDraftQuery(query);
+  }
+  if (yearFrom !== syncedYearFrom) {
+    setSyncedYearFrom(yearFrom);
+    setDraftYearFrom(yearFrom);
+  }
+  if (yearTo !== syncedYearTo) {
+    setSyncedYearTo(yearTo);
+    setDraftYearTo(yearTo);
   }
 
   // Debounced live search when user pauses typing
@@ -61,11 +75,41 @@ export default function PaginationToolbar({
     return () => clearTimeout(timer);
   }, [draftQuery, onSearch, query]);
 
+  // Debounced year range filter with automatic swap when inverted (e.g. 2026–2024 → 2024–2026)
+  useEffect(() => {
+    if (!onYearRangeChange) return;
+    if (draftYearFrom === yearFrom && draftYearTo === yearTo) return;
+    const timer = setTimeout(() => {
+      let nextFrom = draftYearFrom;
+      let nextTo = draftYearTo;
+      if (nextFrom.length === 4 && nextTo.length === 4 && Number(nextFrom) > Number(nextTo)) {
+        [nextFrom, nextTo] = [nextTo, nextFrom];
+        setDraftYearFrom(nextFrom);
+        setDraftYearTo(nextTo);
+      }
+      onYearRangeChange(nextFrom, nextTo);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [draftYearFrom, draftYearTo, onYearRangeChange, yearFrom, yearTo]);
+
+  const commitYearsNow = () => {
+    if (!onYearRangeChange) return;
+    let nextFrom = draftYearFrom;
+    let nextTo = draftYearTo;
+    if (nextFrom.length === 4 && nextTo.length === 4 && Number(nextFrom) > Number(nextTo)) {
+      [nextFrom, nextTo] = [nextTo, nextFrom];
+      setDraftYearFrom(nextFrom);
+      setDraftYearTo(nextTo);
+    }
+    onYearRangeChange(nextFrom, nextTo);
+  };
+
   const startNum = filteredCount === 0 ? 0 : offset + 1;
   const endNum = Math.min(filteredCount, offset + limit);
   const hasPrev = offset > 0;
   const hasNext = offset + limit < filteredCount;
   const hasActiveFilter = Boolean(query.trim() || yearFrom.trim() || yearTo.trim());
+  const effectiveExportCount = exportFilteredCount ?? filteredCount;
 
   const handleJump = () => {
     const n = parseInt(jumpInput.trim(), 10);
@@ -114,10 +158,13 @@ export default function PaginationToolbar({
               type="text"
               inputMode="numeric"
               maxLength={4}
-              value={yearFrom}
+              value={draftYearFrom}
               onChange={(e) =>
-                onYearRangeChange(e.target.value.replace(/[^\d]/g, '').slice(0, 4), yearTo)
+                setDraftYearFrom(e.target.value.replace(/[^\d]/g, '').slice(0, 4))
               }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitYearsNow();
+              }}
               placeholder="From yr"
               aria-label="Filter from year"
               className="w-16 px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
@@ -127,18 +174,25 @@ export default function PaginationToolbar({
               type="text"
               inputMode="numeric"
               maxLength={4}
-              value={yearTo}
+              value={draftYearTo}
               onChange={(e) =>
-                onYearRangeChange(yearFrom, e.target.value.replace(/[^\d]/g, '').slice(0, 4))
+                setDraftYearTo(e.target.value.replace(/[^\d]/g, '').slice(0, 4))
               }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitYearsNow();
+              }}
               placeholder="To yr"
               aria-label="Filter to year"
               className="w-16 px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
-            {(yearFrom || yearTo) && (
+            {(draftYearFrom || draftYearTo || yearFrom || yearTo) && (
               <button
                 type="button"
-                onClick={() => onYearRangeChange('', '')}
+                onClick={() => {
+                  setDraftYearFrom('');
+                  setDraftYearTo('');
+                  onYearRangeChange('', '');
+                }}
                 aria-label="Clear year filter"
                 className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer p-0.5"
               >
@@ -148,7 +202,7 @@ export default function PaginationToolbar({
           </div>
         )}
 
-        {onExportFiltered && hasActiveFilter && filteredCount > 0 && (
+        {onExportFiltered && hasActiveFilter && effectiveExportCount > 0 && (
           <button
             type="button"
             disabled={isExportingFiltered || isLoading}
@@ -161,7 +215,7 @@ export default function PaginationToolbar({
               <Download className="h-3 w-3" />
             )}
             <span>
-              {exportFilteredLabel || `Export ${filteredCount.toLocaleString()} Matches`}
+              {exportFilteredLabel || `Export ${effectiveExportCount.toLocaleString()} Matches`}
             </span>
           </button>
         )}

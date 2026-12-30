@@ -36,7 +36,7 @@ interface MarcValidationViewProps {
   onToggleKohaMode: (checked: boolean) => void;
   onEnrichBatch: (
     indices: number[],
-    flags?: { doabOnly?: boolean; standardizeAuthors?: boolean },
+    flags?: { includeCoverLink?: boolean; doabOnly?: boolean; standardizeAuthors?: boolean },
   ) => void;
   onResetEnrichCursor: () => void;
   onCancelEnrich: () => void;
@@ -62,6 +62,7 @@ export default function MarcValidationView({
   onQuickFix,
 }: MarcValidationViewProps) {
   const [batchSize, setBatchSize] = useState<'10' | '25' | '50' | '100' | 'all'>('25');
+  const [includeCoverLink, setIncludeCoverLink] = useState(false);
 
   const computeRange = (cursorStart: number) => {
     const total = preview.recordCount;
@@ -154,13 +155,30 @@ export default function MarcValidationView({
 
           <HoverTip
             side="bottom"
+            heading="Include Book Cover Link (856 42)"
+            text="Also adds a verified OpenLibrary / Google Books cover URL in =856 42$u alongside bibliographic enrichment."
+          >
+            <label className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeCoverLink}
+                disabled={isEnriching}
+                onChange={(e) => setIncludeCoverLink(e.target.checked)}
+                className="accent-[#0F4C81]"
+              />
+              <span>+ Cover 856</span>
+            </label>
+          </HoverTip>
+
+          <HoverTip
+            side="bottom"
             heading="7-API Book & DOI Enrichment (Resumable)"
             text="Looks up ISBN/DOI across Library of Congress SRU, Harvard LibraryCloud, OpenLibrary, Google Books, DOAB, CrossRef & DataCite — fills missing 050/082 call numbers, 264 publisher, 300 pages, 505 TOC, 506/540 OA license, 520 abstract & 650 subjects. Automatically advances to the next batch on each click."
           >
             <button
               type="button"
               disabled={isEnriching || preview.recordCount === 0}
-              onClick={() => onEnrichBatch(fullRange.indices)}
+              onClick={() => onEnrichBatch(fullRange.indices, { includeCoverLink })}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
             >
               {isEnriching ? (

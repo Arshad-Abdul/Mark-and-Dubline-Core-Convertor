@@ -16,9 +16,23 @@ export const LANGUAGE_ISO = {
 
 export function toIso(language) {
   if (!language) return '';
-  const clean = String(language).trim().toLowerCase();
-  if (/^[a-z]{2,3}$/.test(clean)) return clean;
-  return LANGUAGE_ISO[clean] || String(language).trim();
+  const raw = String(language).trim();
+  if (!raw) return '';
+  const parts = raw
+    .split(/[;,|]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const mapped = [];
+  const seen = new Set();
+  for (const part of parts) {
+    const clean = part.toLowerCase();
+    const iso = /^[a-z]{2,3}$/.test(clean) ? clean : LANGUAGE_ISO[clean] || part;
+    if (iso && !seen.has(iso.toLowerCase())) {
+      seen.add(iso.toLowerCase());
+      mapped.push(iso);
+    }
+  }
+  return mapped.join('||');
 }
 
 export function buildLookup(row) {
@@ -55,17 +69,17 @@ export function multiJoin(values) {
 
 export function formatIssn(value) {
   if (!value) return '';
-  const parts = String(value)
-    .split(/[;,|]+/)
+  // Split on semicolons, commas, pipes, OR whitespace between multiple ISSNs (e.g. Scopus "12345678 87654321")
+  const rawStr = String(value).replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  const parts = rawStr
+    .split(/[;,|\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
   const seen = new Set();
   const formatted = [];
 
-  for (const rawPart of parts) {
-    // Strip parenthetical qualifiers like "(print)" or "(electronic)"
-    const stripped = rawPart.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  for (const stripped of parts) {
     let result = stripped;
 
     const hyphenMatch = stripped.match(/\b([0-9]{4}-[0-9]{3}[0-9Xx])\b/);
@@ -113,9 +127,10 @@ const MULTI_VALUE_DC_KEYS = new Set([
 
 export function normalizeTitleForDedup(raw) {
   return String(raw || '')
+    .normalize('NFKC')
     .toLowerCase()
     .replace(/^(?:the|an|a)\s+/i, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
@@ -178,16 +193,34 @@ function normalizeDoiForDedup(raw) {
 
 function buildClusterInfo(mappedRows, { idKey = '', idLabel = 'ID', matchBy = 'smart' } = {}) {
   const mode = ALLOWED_DC_MATCH_BY.includes(matchBy) ? matchBy : 'smart';
+  const n = mappedRows.length;
+  // Disjoint Set Union (Union-Find) guarantees transitive duplicate chains (A<->B on Title, B<->C on DOI)
+  // are always merged into one unified cluster regardless of row order.
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => {
+    let r = x;
+    while (parent[r] !== r) r = parent[r];
+    let curr = x;
+    while (parent[curr] !== r) {
+      const next = parent[curr];
+      parent[curr] = r;
+      curr = next;
+    }
+    return r;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    if (ra < rb) parent[rb] = ra;
+    else parent[ra] = rb;
+  };
+
   const seenDoi = new Map();
   const seenId = new Map();
   const seenTitleYear = new Map();
   const seenTitle = new Map();
-
-  // Map primaryIndex -> { reason, key, memberIndices: number[] }
-  const clusterMap = new Map();
-  const flatDuplicates = [];
-  const uniqueFirstIndices = [];
-  const reasonCounts = {};
+  const edgeMeta = new Map(); // idx -> { firstIndex, reason, key, title }
 
   mappedRows.forEach((mapped, idx) => {
     const doiRaw = String(mapped['dc.identifier.doi'] || '').trim();
@@ -199,47 +232,78 @@ function buildClusterInfo(mappedRows, { idKey = '', idLabel = 'ID', matchBy = 's
     const year = String(mapped['dc.date.issued'] || '').trim().slice(0, 4);
     const titleYearKey = titleKey.length >= 8 && year ? `${titleKey}::${year}` : '';
 
-    let match = null;
-    if ((mode === 'smart' || mode === 'doi') && doi && seenDoi.has(doi)) {
-      match = { firstIndex: seenDoi.get(doi), reason: 'DOI', key: doiRaw };
-    } else if ((mode === 'smart' || mode === 'id') && accId && seenId.has(accId)) {
-      match = { firstIndex: seenId.get(accId), reason: idLabel, key: accRaw };
-    } else if (mode === 'title-year' && titleYearKey && seenTitleYear.has(titleYearKey)) {
-      match = {
-        firstIndex: seenTitleYear.get(titleYearKey),
-        reason: 'Title + Year',
-        key: `${titleRaw.slice(0, 70)} (${year})`,
-      };
-    } else if ((mode === 'smart' || mode === 'title') && titleKey.length >= 12 && seenTitle.has(titleKey)) {
-      match = { firstIndex: seenTitle.get(titleKey), reason: 'Title', key: titleRaw.slice(0, 80) };
+    const matches = [];
+    const check = (map, key, reason, displayKey) => {
+      if (!key) return;
+      if (map.has(key)) {
+        matches.push({ firstIndex: map.get(key), reason, key: displayKey });
+      } else {
+        map.set(key, idx);
+      }
+    };
+
+    if (mode === 'smart' || mode === 'doi') check(seenDoi, doi, 'DOI', doiRaw);
+    if (mode === 'smart' || mode === 'id') check(seenId, accId, idLabel, accRaw);
+    if (mode === 'title-year') {
+      check(seenTitleYear, titleYearKey, 'Title + Year', `${titleRaw.slice(0, 70)} (${year})`);
+    }
+    if ((mode === 'smart' || mode === 'title') && titleKey.length >= 12) {
+      check(seenTitle, titleKey, 'Title', titleRaw.slice(0, 80));
     }
 
-    if (match) {
-      reasonCounts[match.reason] = (reasonCounts[match.reason] || 0) + 1;
-      flatDuplicates.push({
-        rowIndex: idx,
-        firstIndex: match.firstIndex,
-        reason: match.reason,
-        key: match.key,
+    if (matches.length > 0) {
+      for (const m of matches) union(m.firstIndex, idx);
+      edgeMeta.set(idx, {
+        firstIndex: matches[0].firstIndex,
+        reason: matches[0].reason,
+        key: matches[0].key,
         title: titleRaw.slice(0, 120) || `(Row ${idx + 1})`,
       });
-      if (!clusterMap.has(match.firstIndex)) {
-        clusterMap.set(match.firstIndex, {
-          reason: match.reason,
-          key: match.key,
-          memberIndices: [match.firstIndex],
-        });
-      }
-      clusterMap.get(match.firstIndex).memberIndices.push(idx);
-    } else {
-      uniqueFirstIndices.push(idx);
-      if ((mode === 'smart' || mode === 'doi') && doi) seenDoi.set(doi, idx);
-      if ((mode === 'smart' || mode === 'id') && accId) seenId.set(accId, idx);
-      if (mode === 'title-year' && titleYearKey) seenTitleYear.set(titleYearKey, idx);
-      if ((mode === 'smart' || mode === 'title') && titleKey.length >= 12) seenTitle.set(titleKey, idx);
     }
   });
 
+  const groupsByRoot = new Map();
+  for (let i = 0; i < n; i += 1) {
+    const r = find(i);
+    if (!groupsByRoot.has(r)) groupsByRoot.set(r, []);
+    groupsByRoot.get(r).push(i);
+  }
+
+  const clusterMap = new Map();
+  const flatDuplicates = [];
+  const uniqueFirstIndices = [];
+  const reasonCounts = {};
+
+  for (const [root, members] of groupsByRoot.entries()) {
+    uniqueFirstIndices.push(root);
+    if (members.length < 2) continue;
+    const firstMatched = members.find((m) => edgeMeta.has(m)) ?? members[1];
+    const rootMeta = edgeMeta.get(firstMatched) || { reason: 'Duplicate', key: '' };
+    for (let k = 1; k < members.length; k += 1) {
+      const mIdx = members[k];
+      const meta = edgeMeta.get(mIdx) || {
+        firstIndex: root,
+        reason: rootMeta.reason,
+        key: rootMeta.key,
+        title: String(mappedRows[mIdx]?.['dc.title'] || '').trim().slice(0, 120) || `(Row ${mIdx + 1})`,
+      };
+      reasonCounts[meta.reason] = (reasonCounts[meta.reason] || 0) + 1;
+      flatDuplicates.push({
+        rowIndex: mIdx,
+        firstIndex: root,
+        reason: meta.reason,
+        key: meta.key,
+        title: meta.title,
+      });
+    }
+    clusterMap.set(root, {
+      reason: rootMeta.reason,
+      key: rootMeta.key,
+      memberIndices: members,
+    });
+  }
+
+  uniqueFirstIndices.sort((a, b) => a - b);
   return { clusterMap, flatDuplicates, uniqueFirstIndices, reasonCounts };
 }
 
@@ -638,13 +702,16 @@ export function applyDublinCoreUserTransforms(
   }
 
   // 2. Append custom constant columns (e.g. dc.contributor.department = CSE)
+  // Guard reserved columns ('id', 'collection') and match existing columns case-insensitively to prevent preview/export drift
   const parsedCustom = parseJsonSafe(customColumns, []);
   if (Array.isArray(parsedCustom) && parsedCustom.length > 0) {
     for (const item of parsedCustom) {
       const colName = String(item?.name || '').trim();
       if (!colName || !/^[a-zA-Z0-9_.-]{1,80}$/.test(colName)) continue;
+      const lower = colName.toLowerCase();
+      if (lower === 'id' || lower === 'collection') continue;
       const val = stripLineBreaks(item?.value ?? '');
-      let colIdx = header.indexOf(colName);
+      let colIdx = header.findIndex((h) => h.toLowerCase() === lower);
       if (colIdx === -1) {
         header.push(colName);
         colIdx = header.length - 1;
@@ -700,6 +767,7 @@ export function applyDublinCoreUserTransforms(
 
   const q = String(searchQuery || '').trim().toLowerCase();
   const yearIdx = header.indexOf('dc.date.issued');
+  const idColIdx = header[0] === 'id' ? 0 : -1;
   const hasYearFilter =
     Boolean(String(yearFrom || '').trim()) || Boolean(String(yearTo || '').trim());
 
@@ -712,7 +780,7 @@ export function applyDublinCoreUserTransforms(
         return false;
       }
       if (q) {
-        const matched = r.some((cell) => String(cell ?? '').toLowerCase().includes(q));
+        const matched = r.some((cell, cIdx) => cIdx !== idColIdx && String(cell ?? '').toLowerCase().includes(q));
         if (!matched) return false;
       }
       return true;

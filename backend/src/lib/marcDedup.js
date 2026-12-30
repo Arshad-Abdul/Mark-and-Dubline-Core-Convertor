@@ -38,9 +38,10 @@ export function isbnToIsbn13Key(raw) {
 
 function normalizeMarcTitleKey(raw) {
   return String(raw || '')
+    .normalize('NFKC')
     .toLowerCase()
     .replace(/^(?:the|an|a)\s+/i, '')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
@@ -210,10 +211,10 @@ export function mergeMarcRecords(
     for (const f of dup.fields || []) {
       if (mergeHoldings && HOLDINGS_TAGS.has(f.tag) && Array.isArray(f.subfields)) {
         const bar = (f.subfields.find((s) => s.code === 'p')?.value || '').trim().toLowerCase();
-        const sig = fieldSignature(f);
-        if ((bar && existingBarcodes.has(bar)) || existingSigs.has(sig)) continue;
+        // Skip colliding barcoded copies; keep legitimate unbarcoded multi-copy holdings when merging 952s
+        if (bar && existingBarcodes.has(bar)) continue;
         fields.push(cloneField(f));
-        existingSigs.add(sig);
+        existingSigs.add(fieldSignature(f));
         if (bar) existingBarcodes.add(bar);
         changed = true;
         continue;
@@ -251,104 +252,121 @@ export function mergeMarcRecords(
 
 function clusterMarcRecords(records, { matchBy = 'smart' } = {}) {
   const mode = ALLOWED_MARC_MATCH_BY.includes(matchBy) ? matchBy : 'smart';
+  const n = records.length;
+  // Disjoint Set Union (Union-Find) guarantees transitive duplicate chains (A<->B on Title, B<->C on ISBN)
+  // are always merged into one unified cluster regardless of record order.
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => {
+    let r = x;
+    while (parent[r] !== r) r = parent[r];
+    let curr = x;
+    while (parent[curr] !== r) {
+      const next = parent[curr];
+      parent[curr] = r;
+      curr = next;
+    }
+    return r;
+  };
+  const union = (a, b) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return false;
+    // Keep smaller index as canonical root
+    if (ra < rb) parent[rb] = ra;
+    else parent[ra] = rb;
+    return true;
+  };
+
   const seen001 = new Map();
   const seenIsbn = new Map();
   const seenDoi = new Map();
   const seenTitle = new Map();
   const seenBarcode = new Map();
 
-  // Map primaryIndex -> { reason, key, memberIndices: number[] }
+  // Track first matching reason & key per root for UI display
+  const edgeMeta = new Map(); // idx -> { reason, key }
+
+  records.forEach((rec, idx) => {
+    const keys = extractMarcDedupKeys(rec);
+    const recordMatches = [];
+
+    const checkAndRegister = (map, rawKey, reason, displayKey) => {
+      if (!rawKey) return;
+      if (map.has(rawKey)) {
+        const prevIdx = map.get(rawKey);
+        recordMatches.push({ prevIdx, reason, key: displayKey });
+      } else {
+        map.set(rawKey, idx);
+      }
+    };
+
+    if (mode === '001' && keys.control001) {
+      checkAndRegister(seen001, keys.control001.toLowerCase(), 'Control # (001)', keys.control001);
+    } else if (mode === '020') {
+      for (const isbn of keys.isbns) {
+        checkAndRegister(seenIsbn, isbn, 'ISBN (020)', isbn);
+      }
+    } else if (mode === '024') {
+      for (const doi of keys.dois) {
+        checkAndRegister(seenDoi, doi, 'DOI (024)', doi);
+      }
+    } else if (mode === '245') {
+      if (keys.titleKey.length >= 6) {
+        checkAndRegister(seenTitle, keys.titleKey, 'Title (245)', keys.titleRaw.slice(0, 80));
+      }
+    } else if (mode === '952p') {
+      for (const bar of keys.barcodes952) {
+        checkAndRegister(seenBarcode, bar.toLowerCase(), 'Barcode (952$p)', bar);
+      }
+    } else if (mode === 'smart') {
+      for (const isbn of keys.isbns) {
+        checkAndRegister(seenIsbn, isbn, 'ISBN (020)', isbn);
+      }
+      for (const doi of keys.dois) {
+        checkAndRegister(seenDoi, doi, 'DOI (024)', doi);
+      }
+      if (keys.titleKey.length >= 12) {
+        checkAndRegister(seenTitle, keys.titleKey, 'Title (245)', keys.titleRaw.slice(0, 80));
+      }
+    }
+
+    if (recordMatches.length > 0) {
+      const primaryMatch = recordMatches[0];
+      for (const m of recordMatches) {
+        union(m.prevIdx, idx);
+      }
+      edgeMeta.set(idx, { reason: primaryMatch.reason, key: primaryMatch.key });
+    }
+  });
+
+  const groupsByRoot = new Map();
+  for (let i = 0; i < n; i += 1) {
+    const root = find(i);
+    if (!groupsByRoot.has(root)) groupsByRoot.set(root, []);
+    groupsByRoot.get(root).push(i);
+  }
+
   const clusterMap = new Map();
   const reasonCounts = {};
   let duplicateCount = 0;
 
-  records.forEach((rec, idx) => {
-    const keys = extractMarcDedupKeys(rec);
-    let match = null;
-
-    if (mode === '001' && keys.control001) {
-      const k = keys.control001.toLowerCase();
-      if (seen001.has(k)) match = { firstIndex: seen001.get(k), reason: 'Control # (001)', key: keys.control001 };
-    } else if (mode === '020') {
-      for (const isbn of keys.isbns) {
-        if (seenIsbn.has(isbn)) {
-          match = { firstIndex: seenIsbn.get(isbn), reason: 'ISBN (020)', key: isbn };
-          break;
-        }
-      }
-    } else if (mode === '024') {
-      for (const doi of keys.dois) {
-        if (seenDoi.has(doi)) {
-          match = { firstIndex: seenDoi.get(doi), reason: 'DOI (024)', key: doi };
-          break;
-        }
-      }
-    } else if (mode === '245') {
-      if (keys.titleKey.length >= 6 && seenTitle.has(keys.titleKey)) {
-        match = { firstIndex: seenTitle.get(keys.titleKey), reason: 'Title (245)', key: keys.titleRaw.slice(0, 80) };
-      }
-    } else if (mode === '952p') {
-      for (const bar of keys.barcodes952) {
-        const k = bar.toLowerCase();
-        if (seenBarcode.has(k)) {
-          match = { firstIndex: seenBarcode.get(k), reason: 'Barcode (952$p)', key: bar };
-          break;
-        }
-      }
-    } else if (mode === 'smart') {
-      for (const isbn of keys.isbns) {
-        if (seenIsbn.has(isbn)) {
-          match = { firstIndex: seenIsbn.get(isbn), reason: 'ISBN (020)', key: isbn };
-          break;
-        }
-      }
-      if (!match) {
-        for (const doi of keys.dois) {
-          if (seenDoi.has(doi)) {
-            match = { firstIndex: seenDoi.get(doi), reason: 'DOI (024)', key: doi };
-            break;
-          }
-        }
-      }
-      if (!match && keys.titleKey.length >= 12 && seenTitle.has(keys.titleKey)) {
-        match = { firstIndex: seenTitle.get(keys.titleKey), reason: 'Title (245)', key: keys.titleRaw.slice(0, 80) };
-      }
+  for (const [root, members] of groupsByRoot.entries()) {
+    if (members.length < 2) continue;
+    const firstMatchedIdx = members.find((m) => edgeMeta.has(m)) ?? members[1];
+    const meta = edgeMeta.get(firstMatchedIdx) || { reason: 'Duplicate', key: '' };
+    const extraCopies = members.length - 1;
+    duplicateCount += extraCopies;
+    // Count reasons per duplicate member accurately
+    for (let k = 1; k < members.length; k += 1) {
+      const mReason = edgeMeta.get(members[k])?.reason || meta.reason;
+      reasonCounts[mReason] = (reasonCounts[mReason] || 0) + 1;
     }
-
-    if (match) {
-      duplicateCount += 1;
-      reasonCounts[match.reason] = (reasonCounts[match.reason] || 0) + 1;
-      if (!clusterMap.has(match.firstIndex)) {
-        clusterMap.set(match.firstIndex, {
-          reason: match.reason,
-          key: match.key,
-          memberIndices: [match.firstIndex],
-        });
-      }
-      clusterMap.get(match.firstIndex).memberIndices.push(idx);
-    } else {
-      if (mode === '001' && keys.control001) seen001.set(keys.control001.toLowerCase(), idx);
-      if (mode === '020' || mode === 'smart') {
-        for (const isbn of keys.isbns) {
-          if (!seenIsbn.has(isbn)) seenIsbn.set(isbn, idx);
-        }
-      }
-      if (mode === '024' || mode === 'smart') {
-        for (const doi of keys.dois) {
-          if (!seenDoi.has(doi)) seenDoi.set(doi, idx);
-        }
-      }
-      if ((mode === '245' && keys.titleKey.length >= 6) || (mode === 'smart' && keys.titleKey.length >= 12)) {
-        if (!seenTitle.has(keys.titleKey)) seenTitle.set(keys.titleKey, idx);
-      }
-      if (mode === '952p') {
-        for (const bar of keys.barcodes952) {
-          const k = bar.toLowerCase();
-          if (!seenBarcode.has(k)) seenBarcode.set(k, idx);
-        }
-      }
-    }
-  });
+    clusterMap.set(root, {
+      reason: meta.reason,
+      key: meta.key,
+      memberIndices: members,
+    });
+  }
 
   return { clusterMap, reasonCounts, duplicateCount };
 }

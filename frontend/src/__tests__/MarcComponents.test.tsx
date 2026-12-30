@@ -777,7 +777,150 @@ describe('MARC21 Workbench Core UI Components', () => {
     fireEvent.click(screen.getByRole('button', { name: /Export \.xlsx/i }));
     expect(onExport).toHaveBeenCalledWith('xlsx');
 
-    fireEvent.click(screen.getByRole('button', { name: /Edit/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Bib$/i }));
     expect(onInspectBib).toHaveBeenCalledWith(0);
+  });
+
+  it('P0-9: BUILTIN_DELIMITED_PRESETS map Date Acquired -> 952$d, Co-Author -> 700$a, eBook URL -> 856$u, Subtitle -> 245$b without collisions', () => {
+    const sampleMappings = [
+      { sourceColumn: 'Date Acquired', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'Published Year', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'Co-Author', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'eBook URL', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'Subtitle', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+      { sourceColumn: 'Book Title', tag: '', ind1: ' ', ind2: ' ', subfield: '', splitDelimiter: '', enabled: false },
+    ];
+    const ebookPreset = BUILTIN_DELIMITED_PRESETS.find((p) => p.id === 'builtin-vendor-ebook')!;
+    const { next: eb } = applyPresetToMappings(sampleMappings, ebookPreset);
+    expect(eb[1]).toMatchObject({ tag: '264', subfield: 'c', enabled: true });
+    expect(eb[2]).toMatchObject({ tag: '700', subfield: 'a', enabled: true });
+    expect(eb[3]).toMatchObject({ tag: '856', subfield: 'u', enabled: true });
+    expect(eb[4]).toMatchObject({ tag: '245', subfield: 'b', enabled: true });
+    expect(eb[5]).toMatchObject({ tag: '245', subfield: 'a', enabled: true });
+
+    const kohaPreset = BUILTIN_DELIMITED_PRESETS.find((p) => p.id === 'builtin-koha-accession')!;
+    const { next: ka } = applyPresetToMappings(sampleMappings, kohaPreset);
+    expect(ka[0]).toMatchObject({ tag: '952', subfield: 'd', enabled: true });
+    expect(ka[1]).toMatchObject({ tag: '264', subfield: 'c', enabled: true });
+  });
+
+  it('P0-1: MarcBreakerView parses empty adjacent subfields ($a$e) without swallowing $e and preserves currency $49.99', () => {
+    const onSaveEdit = vi.fn();
+    const mrk = [
+      '=LDR  00200nam a2200085 i 4500',
+      '=020  \\\\$a9780190050108$c$49.99',
+      '=100  1\\$a$eauthor.',
+      '=245  00$aEmpty Subfield Test',
+    ].join('\n');
+
+    render(
+      <MarcBreakerView
+        recordIndex={0}
+        mrkText={mrk}
+        isManuallyEdited={false}
+        onSaveEdit={onSaveEdit}
+        onRevertEdit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('$49.99')).toBeInTheDocument();
+    expect(screen.getByText('author.')).toBeInTheDocument();
+  });
+
+  it('P1-21: DublinCoreDataGrid does NOT dirty cellEdits when double-clicking and confirming an unchanged value', () => {
+    const onEditCell = vi.fn();
+    render(
+      <DublinCoreDataGrid
+        baseHeader={['id', 'dc.title']}
+        rows={[['+', 'Unchanged Title']]}
+        rowIndices={[0]}
+        pageOffset={0}
+        collectionHandle=""
+        enrichedOverlay={null}
+        customColumns={[]}
+        bulkFill={{}}
+        cellEdits={{}}
+        excludedColumns={new Set()}
+        deletedIndices={new Set()}
+        selectedIndices={new Set()}
+        onToggleSelectRow={vi.fn()}
+        onSetPageSelection={vi.fn()}
+        onToggleDeleteRow={vi.fn()}
+        onEditCell={onEditCell}
+      />,
+    );
+
+    const cell = screen.getByText('Unchanged Title').closest('td')!;
+    fireEvent.doubleClick(cell);
+    const input = screen.getByDisplayValue('Unchanged Title');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onEditCell).not.toHaveBeenCalled();
+  });
+
+  it('P1-22 & P1-23: DublinCoreColumnsView ignores orphaned excludedColumns and blocks reserved or colliding custom column names', () => {
+    const onChangeCustomColumns = vi.fn();
+    render(
+      <DublinCoreColumnsView
+        allColumns={['id', 'collection', 'dc.title']}
+        excludedColumns={new Set(['orphaned_nonexistent_col'])}
+        onChangeExcluded={vi.fn()}
+        customColumns={[]}
+        onChangeCustomColumns={onChangeCustomColumns}
+        bulkFill={{}}
+        onChangeBulkFill={vi.fn()}
+      />,
+    );
+
+    // Orphaned exclusion does NOT trigger Include All
+    expect(screen.queryByRole('button', { name: /Include All/i })).not.toBeInTheDocument();
+
+    // Reserved "id" is rejected
+    const nameInput = screen.getByPlaceholderText(/dc\.contributor\.department/i);
+    fireEvent.change(nameInput, { target: { value: 'id' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add Column/i }));
+    expect(screen.getByText(/Reserved DSpace column/i)).toBeInTheDocument();
+    expect(onChangeCustomColumns).not.toHaveBeenCalled();
+
+    // Case-insensitive collision "DC.TITLE" is rejected
+    fireEvent.change(nameInput, { target: { value: 'DC.TITLE' } });
+    fireEvent.click(screen.getByRole('button', { name: /Add Column/i }));
+    expect(screen.getByText(/already exists in this dataset/i)).toBeInTheDocument();
+    expect(onChangeCustomColumns).not.toHaveBeenCalled();
+  });
+
+  it('P0-7: DuplicatesInspectorView invokes atomic onKeepOnlyIndex when clicking Keep Only This', () => {
+    const onKeepOnlyIndex = vi.fn();
+    render(
+      <DuplicatesInspectorView
+        groups={[
+          {
+            groupId: 'doi:10.1/x',
+            reason: 'DOI',
+            key: '10.1/x',
+            recommendedKeepIndex: 0,
+            items: [
+              { rowIndex: 0, title: 'Paper A', score: 90, filledFields: 8, totalFields: 10, recommended: true },
+              { rowIndex: 1, title: 'Paper A dup', score: 40, filledFields: 4, totalFields: 10, recommended: false },
+            ],
+          },
+        ]}
+        totalDuplicates={1}
+        reasons={{ DOI: 1 }}
+        matchBy="smart"
+        matchByOptions={MARC_MATCH_BY_OPTIONS}
+        onChangeMatchBy={vi.fn()}
+        strategy="richest"
+        strategyOptions={MARC_DEDUP_STRATEGY_OPTIONS}
+        onChangeStrategy={vi.fn()}
+        deletedIndices={new Set([0])}
+        onDeleteIndices={vi.fn()}
+        onRestoreIndices={vi.fn()}
+        onKeepOnlyIndex={onKeepOnlyIndex}
+      />,
+    );
+
+    const keepBtn = screen.getByRole('button', { name: /Keep Richest Only/i });
+    fireEvent.click(keepBtn);
+    expect(onKeepOnlyIndex).toHaveBeenCalledWith(0, [1]);
   });
 });

@@ -34,7 +34,9 @@ interface MarcBatchToolsPanelProps {
   holdingsSummary?: KohaHoldingsSummary | null;
   totalRecords?: number;
   activeRecordIndex?: number;
+  activeRecordOrigIndex?: number;
   selectedRecordIndices?: number[];
+  selectedRecordOrigIndices?: number[];
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -163,7 +165,9 @@ export default function MarcBatchToolsPanel({
   holdingsSummary,
   totalRecords = 0,
   activeRecordIndex = 0,
+  activeRecordOrigIndex,
   selectedRecordIndices = [],
+  selectedRecordOrigIndices = [],
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -226,6 +230,7 @@ export default function MarcBatchToolsPanel({
   const [fieldOnlyIfMissing, setFieldOnlyIfMissing] = useState(false);
   const [deleteMatchText, setDeleteMatchText] = useState('');
   const [deleteRegex, setDeleteRegex] = useState(false);
+  const [deleteCaseSensitive, setDeleteCaseSensitive] = useState(false);
   const [deleteOcc, setDeleteOcc] = useState<FieldOccurrenceMode>('all');
   const [deleteOccNum, setDeleteOccNum] = useState('2');
   const [deleteInd1Filter, setDeleteInd1Filter] = useState('');
@@ -406,14 +411,16 @@ export default function MarcBatchToolsPanel({
         tag: cleanTag,
         matchText: deleteMatchText.trim() || undefined,
         useRegex: deleteRegex,
+        caseSensitive: deleteCaseSensitive || undefined,
         ...filters,
         label: deleteMatchText.trim()
           ? `Delete =${cleanTag} matching "${deleteMatchText.trim()}"${suffix}`
           : `Delete =${cleanTag}${suffix || ' (all)'}`,
       });
     } else {
-      const content = fieldContent.trim();
-      if (!content || /^\$[0-9A-Za-z]$/.test(content)) return;
+      const isCtrl = /^00[1-9]$/.test(cleanTag);
+      const content = isCtrl ? fieldContent : fieldContent.trim();
+      if (!content.trim() || (!isCtrl && /^\$[0-9A-Za-z]$/.test(content))) return;
       onAddOperation({
         id: generateId(),
         enabled: true,
@@ -423,7 +430,7 @@ export default function MarcBatchToolsPanel({
         ind2: fieldInd2 || '\\',
         content,
         onlyIfMissing: fieldOnlyIfMissing,
-        label: `Add =${cleanTag} ${content.slice(0, 26)}`,
+        label: `Add =${cleanTag} ${content.trim().slice(0, 26)}`,
       });
     }
   };
@@ -467,11 +474,14 @@ export default function MarcBatchToolsPanel({
     });
   };
 
+  const sfTagClean = sfTag.trim();
+  const isControlSfTag = /^00[1-9]$/.test(sfTagClean);
+  const isValidSfTag3 = /^[0-9A-Za-z]{3}$/.test(sfTagClean);
   const isSubfieldSubmitDisabled =
-    (sfMode === 'add' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
-    (sfMode === 'modify' && modAction === 'replace' && !modFind) ||
-    (sfMode === 'delete' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
-    (sfMode === 'indicators' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || (editInd1 === '' && editInd2 === '')));
+    (sfMode === 'add' && (!isValidSfTag3 || isControlSfTag || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
+    (sfMode === 'modify' && ((sfTagClean !== '*' && !isValidSfTag3) || (modAction === 'replace' && !modFind))) ||
+    (sfMode === 'delete' && (!isValidSfTag3 || isControlSfTag || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
+    (sfMode === 'indicators' && (!isValidSfTag3 || isControlSfTag || (editInd1 === '' && editInd2 === '')));
 
   const isFieldOpDisabled =
     !/^[0-9A-Za-z]{3}$/.test(fieldTag.trim()) ||
@@ -1323,15 +1333,26 @@ export default function MarcBatchToolsPanel({
                   />
                 </div>
                 {deleteMatchText && (
-                  <label className="flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={deleteRegex}
-                      onChange={(e) => setDeleteRegex(e.target.checked)}
-                      className="accent-[#0F4C81]"
-                    />
-                    <span>Use Regular Expression</span>
-                  </label>
+                  <div className="flex items-center gap-3 text-[11px] text-zinc-600 dark:text-zinc-400">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deleteRegex}
+                        onChange={(e) => setDeleteRegex(e.target.checked)}
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Regular Expression</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deleteCaseSensitive}
+                        onChange={(e) => setDeleteCaseSensitive(e.target.checked)}
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Match case</span>
+                    </label>
+                  </div>
                 )}
               </>
             )}
@@ -1477,9 +1498,9 @@ export default function MarcBatchToolsPanel({
                 <input
                   id="swap-src-sub"
                   type="text"
-                  maxLength={1}
+                  maxLength={2}
                   value={swapSourceSub}
-                  onChange={(e) => setSwapSourceSub(e.target.value)}
+                  onChange={(e) => setSwapSourceSub(e.target.value.replace(/^\$/, '').slice(0, 1))}
                   placeholder="all"
                   className={INPUT_CLS}
                 />
@@ -1504,9 +1525,9 @@ export default function MarcBatchToolsPanel({
                 <input
                   id="swap-tgt-sub"
                   type="text"
-                  maxLength={1}
+                  maxLength={2}
                   value={swapTargetSub}
-                  onChange={(e) => setSwapTargetSub(e.target.value)}
+                  onChange={(e) => setSwapTargetSub(e.target.value.replace(/^\$/, '').slice(0, 1))}
                   placeholder="same"
                   className={INPUT_CLS}
                 />
@@ -1558,14 +1579,15 @@ export default function MarcBatchToolsPanel({
 
       {/* 6. Upgraded Koha 952 Holdings & Barcode Builder */}
       <MarcKoha952Section
-        key={`${libraryDefaults.homeBranch}-${libraryDefaults.location}-${libraryDefaults.printItemType}`}
         isOpen={openSection === 'koha'}
         onToggle={() => toggleSection('koha')}
         libraryDefaults={libraryDefaults}
         holdingsSummary={holdingsSummary}
         totalRecords={totalRecords}
         activeRecordIndex={activeRecordIndex}
+        activeRecordOrigIndex={activeRecordOrigIndex}
         selectedRecordIndices={selectedRecordIndices}
+        selectedRecordOrigIndices={selectedRecordOrigIndices}
         onAddOperation={onAddOperation}
         onQuickFilterHoldings={onQuickFilterHoldings}
         onOpenHoldingsTab={onOpenHoldingsTab}

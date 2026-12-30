@@ -1,4 +1,5 @@
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import JSZip from 'jszip';
 import { promises as fs } from 'fs';
 import { buildMarcFromDelimitedMapping, inspectDelimitedForMarc } from '../lib/delimitedToMarc.js';
@@ -21,6 +22,26 @@ const router = express.Router();
 const upload = createUpload({ maxFiles: 1 });
 const ALLOWED_EXTS = new Set(['csv', 'tsv', 'txt', 'xlsx', 'xls']);
 const ALLOWED_OUTPUTS = ['mrc', 'mrk', 'marcxml'];
+
+const delimitedEnrichLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: Math.max(20, parseInt(process.env.OUTBOUND_RATE_LIMIT_PER_MIN || '120', 10) || 120),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many outbound ISBN enrichment requests. Please wait a minute and try again.',
+  },
+});
+
+function rateLimitIfEnriching(req, res, next) {
+  if (
+    req.body?.skipEnrich !== 'true' &&
+    (req.body?.enrichByIsbn === 'true' || req.body?.includeCoverLink === 'true')
+  ) {
+    return delimitedEnrichLimiter(req, res, next);
+  }
+  return next();
+}
 
 function parseJsonSafe(raw, fallback) {
   if (!raw) return fallback;
@@ -101,21 +122,30 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
 
 async function applyOptionalIsbnEnrichment(
   records,
-  { enrichByIsbn = false, includeCoverLink = false, enrichLimit = 25 } = {},
+  { enrichByIsbn = false, includeCoverLink = false, enrichLimit = 25, rowIndices = null } = {},
 ) {
   if (!enrichByIsbn && !includeCoverLink) return records;
   const maxToEnrich = Math.min(200, Math.max(1, parseInt(String(enrichLimit || 25), 10) || 25));
-  const targetTotal = Math.min(maxToEnrich, records.length);
+  const coverOnly = !enrichByIsbn && includeCoverLink;
+
+  // When previewing a paginated slice, only enrich rows inside the export window (rowIndex < maxToEnrich)
+  // so preview matches /convert instead of enriching rows 51-75 on Page 2 when enrichLimit is 50!
+  const eligibleLocalIndices = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const globalIdx = Array.isArray(rowIndices) && rowIndices[i] !== undefined ? rowIndices[i] : i;
+    if (globalIdx < maxToEnrich) eligibleLocalIndices.push(i);
+  }
+  if (eligibleLocalIndices.length === 0) return records;
+
   const out = [...records];
-  for (let start = 0; start < targetTotal; start += 25) {
-    const end = Math.min(targetTotal, start + 25);
-    const indices = Array.from({ length: end - start }, (_, i) => start + i);
-    const res = await enrichMarcRecords(out, indices, null, { includeCoverLink });
+  for (let start = 0; start < eligibleLocalIndices.length; start += 25) {
+    const indices = eligibleLocalIndices.slice(start, start + 25);
+    const res = await enrichMarcRecords(out, indices, null, { includeCoverLink, coverOnly });
     if (res.enrichedCount > 0) {
       for (const idx of indices) {
         const editedMrk = res.edits[idx];
         if (!editedMrk) continue;
-        const parsed = parseMarcMnemonic(editedMrk);
+        const parsed = parseMarcMnemonic(editedMrk, { singleRecord: true });
         if (parsed[0]) out[idx] = parsed[0];
       }
     }
@@ -123,7 +153,7 @@ async function applyOptionalIsbnEnrichment(
   return out;
 }
 
-router.post('/preview', upload.single('file'), async (req, res) => {
+router.post('/preview', upload.single('file'), rateLimitIfEnriching, async (req, res) => {
   try {
     const { buffer, originalname, sessionId } = await resolveSpreadsheet(req);
     const mappings = parseJsonSafe(req.body.mappings, []);
@@ -144,23 +174,33 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       deduplicate: req.body.deduplicate === 'true',
       dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
       dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
+      deletedIndices: req.body.deletedIndices,
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
       yearFrom,
       yearTo,
     });
-    const records = await applyOptionalIsbnEnrichment(built.records, {
-      enrichByIsbn: req.body.enrichByIsbn === 'true',
-      includeCoverLink: req.body.includeCoverLink === 'true',
-      enrichLimit: Math.min(25, built.records.length),
-    });
+    const skipEnrich = req.body.skipEnrich === 'true';
+    const previewEnrichLimit = Math.min(
+      200,
+      Math.max(1, parseInt(req.body.enrichLimit || '50', 10) || 50),
+    );
+    const records = skipEnrich
+      ? built.records
+      : await applyOptionalIsbnEnrichment(built.records, {
+          enrichByIsbn: req.body.enrichByIsbn === 'true',
+          includeCoverLink: req.body.includeCoverLink === 'true',
+          enrichLimit: Math.min(25, previewEnrichLimit),
+          rowIndices: built.rowIndices,
+        });
 
     res.json({
       sessionId,
       totalRecords: built.totalRecords,
       originalRecords: built.originalRecords,
       filteredRecords: built.filteredRecords,
+      activeFilteredRecords: built.activeFilteredRecords,
       offset: built.offset,
       limit: built.limit,
       previewCount: records.length,
@@ -182,7 +222,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
   }
 });
 
-router.post('/convert', upload.single('file'), async (req, res) => {
+router.post('/convert', upload.single('file'), rateLimitIfEnriching, async (req, res) => {
   try {
     const outputFormat = String(req.body.outputFormat || 'mrc').toLowerCase();
     if (!ALLOWED_OUTPUTS.includes(outputFormat)) {
@@ -243,7 +283,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
  * POST /api/delimited-to-marc/split
  * Converts mapped spreadsheet rows into Koha/RDA MARC21 and splits into chunked files (.zip).
  */
-router.post('/split', upload.single('file'), async (req, res) => {
+router.post('/split', upload.single('file'), rateLimitIfEnriching, async (req, res) => {
   try {
     const outputFormat = String(req.body.outputFormat || 'mrc').toLowerCase();
     if (!ALLOWED_OUTPUTS.includes(outputFormat)) {
@@ -273,7 +313,12 @@ router.post('/split', upload.single('file'), async (req, res) => {
       yearFrom: String(req.body.yearFrom || '').trim(),
       yearTo: String(req.body.yearTo || '').trim(),
     });
-    const records = built.records;
+    const enrichLimit = parseInt(req.body.enrichLimit || '50', 10) || 50;
+    const records = await applyOptionalIsbnEnrichment(built.records, {
+      enrichByIsbn: req.body.enrichByIsbn === 'true',
+      includeCoverLink: req.body.includeCoverLink === 'true',
+      enrichLimit,
+    });
     const warnings = validateRecords(records);
 
     const totalParts = Math.ceil(records.length / chunkSize);

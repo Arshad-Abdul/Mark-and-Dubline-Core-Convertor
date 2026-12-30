@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
-import { encodeCsvBuffer } from './csvEncoding.js';
+import { encodeCsvBuffer, getCsvContentType } from './csvEncoding.js';
 import { MAX_XLSX_RECORDS } from './httpUtils.js';
 
 export const KOHA_952_SUBFIELD_ORDER = [
@@ -78,8 +78,8 @@ export function extractBarcodeSourceField(record, sourceField = '001') {
 export function parseBarcodePattern(raw) {
   const clean = String(raw || '').trim();
   if (!clean) return null;
-  // Ignore trailing copy suffix like "-C1" when finding the main accession counter
-  const withoutCopy = clean.replace(/[-_]?[Cc]\d{1,3}$/, '');
+  // Ignore explicit trailing copy suffix like "-C1" or "_C2" (never strip letters inside "ACC123")
+  const withoutCopy = clean.replace(/[-_][Cc]\d{1,3}$/, '');
   const target = /\d/.test(withoutCopy) ? withoutCopy : clean;
   const m = target.match(/^(.*?)(\d+)([^0-9]*)$/);
   if (!m) return null;
@@ -464,6 +464,6 @@ export async function buildHoldingsRegisterExport(
   return {
     buffer: encodeCsvBuffer(csv, csvEncoding),
     ext: 'csv',
-    mimeType: 'text/csv; charset=utf-8',
+    mimeType: getCsvContentType(csvEncoding),
   };
 }

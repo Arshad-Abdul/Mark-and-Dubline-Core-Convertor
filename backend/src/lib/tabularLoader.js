@@ -101,8 +101,6 @@ export async function loadTabularRecords(buffer, filename = '') {
     delimiter = ';';
   }
 
-  const isTabDelimited = delimiter === '\t';
-
   try {
     return parseCsv(text, {
       delimiter,
@@ -111,10 +109,10 @@ export async function loadTabularRecords(buffer, filename = '') {
       relax_column_count: true,
       relax_quotes: true,
       trim: false, // trim: true causes CSV_INVALID_CLOSING_QUOTE on unescaped quotes
-      quote: isTabDelimited ? null : '"',
+      quote: '"',
     });
   } catch (parseErr) {
-    // If quote parsing failed, fallback to literal parsing with quote: null
+    // If quote parsing failed (e.g. unescaped quotes in raw TSV), fallback to literal quote: null
     console.warn(`Initial CSV parse failed (${parseErr.message}), retrying with quote: null fallback.`);
     return parseCsv(text, {
       delimiter,

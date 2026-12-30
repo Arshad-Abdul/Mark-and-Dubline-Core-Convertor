@@ -157,7 +157,7 @@ export default function App() {
                     role="tab"
                     aria-selected={isSelected}
                     aria-controls={`panel-${id}`}
-                    tabIndex={isSelected ? 0 : -1}
+                    tabIndex={isSelected || (guideOpen && idx === 0) ? 0 : -1}
                     onClick={() => handleSelectWorkspace(id)}
                     onKeyDown={(e) => {
                       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {

@@ -19,6 +19,7 @@ interface ScholarlyEnrichPanelProps {
   file: File;
   totalRows: number;
   getSessionId?: () => string | null;
+  onSessionExpired?: () => void;
   collectionHandle: string;
   maxAuthors: number;
   deduplicate: boolean;
@@ -27,6 +28,7 @@ interface ScholarlyEnrichPanelProps {
   wosIdField?: string;
   csvEncoding: string;
   outputFormat?: 'csv' | 'xlsx';
+  isMarcTarget?: boolean;
   deletedIndices?: number[];
   customColumns?: DcCustomColumn[];
   bulkFill?: DcBulkFillMap;
@@ -35,7 +37,11 @@ interface ScholarlyEnrichPanelProps {
   filterQuery?: string;
   yearFrom?: string;
   yearTo?: string;
-  onEnrichedPatches?: (header: string[], patches: Record<number, string[]>) => void;
+  onEnrichedPatches?: (
+    header: string[],
+    patches: Record<number, string[]>,
+    retractedRowIndices: number[],
+  ) => void;
   onRetractedChange?: (rowIndices: number[]) => void;
   onDeleteRetracted?: (rowIndices: number[]) => void;
   onDownloaded?: (filename: string, recordCount: number) => void;
@@ -66,6 +72,7 @@ export default function ScholarlyEnrichPanel({
   file,
   totalRows,
   getSessionId,
+  onSessionExpired,
   collectionHandle,
   maxAuthors,
   deduplicate,
@@ -74,6 +81,7 @@ export default function ScholarlyEnrichPanel({
   wosIdField,
   csvEncoding,
   outputFormat = 'csv',
+  isMarcTarget = false,
   deletedIndices,
   customColumns,
   bulkFill,
@@ -127,8 +135,8 @@ export default function ScholarlyEnrichPanel({
     setTotals(EMPTY_TOTALS);
     setRetractions([]);
     setError(null);
-    onEnrichedPatches?.([], {});
     onRetractedChange?.([]);
+    onEnrichedPatches?.([], {}, []);
   };
 
   const runChunkedEnrich = async () => {
@@ -176,6 +184,11 @@ export default function ScholarlyEnrichPanel({
           startRow: cursor,
           maxRows: chunkCount,
           download: false,
+          deletedIndices,
+          customColumns,
+          bulkFill,
+          cellEdits,
+          onSessionExpired,
           signal: controller.signal,
         });
         if (controller.signal.aborted || 'blob' in res) break;
@@ -225,11 +238,12 @@ export default function ScholarlyEnrichPanel({
         setPatches({ ...accPatches });
         setTotals({ ...accTotals });
         const nextRetracted = [...retractionMap.values()];
+        const nextRetractedIndices = nextRetracted.map((r) => r.rowIndex);
         setRetractions(nextRetracted);
-        onRetractedChange?.(nextRetracted.map((r) => r.rowIndex));
+        onRetractedChange?.(nextRetractedIndices);
         setNextStartRow(cursor);
         setProgress({ done: Math.min(batchTargetCount, cursor - effectiveStart), target: batchTargetCount });
-        onEnrichedPatches?.([...accHeader], { ...accPatches });
+        onEnrichedPatches?.([...accHeader], { ...accPatches }, nextRetractedIndices);
 
         if (!res.hasMore || res.rows.length === 0) break;
       }
@@ -270,6 +284,7 @@ export default function ScholarlyEnrichPanel({
         filterQuery,
         yearFrom,
         yearTo,
+        onSessionExpired,
       });
       downloadBlob(res.blob, res.filename);
       onDownloaded?.(res.filename, res.recordCount);
@@ -499,7 +514,11 @@ export default function ScholarlyEnrichPanel({
 
           <button
             type="button"
-            disabled={isDownloading || isEnriching}
+            disabled={
+              isDownloading ||
+              isEnriching ||
+              (effectiveTotal > 0 && (deletedIndices?.length ?? 0) >= effectiveTotal)
+            }
             onClick={handleDownloadEnriched}
             className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 text-white font-medium text-[11px] cursor-pointer"
           >
@@ -509,9 +528,16 @@ export default function ScholarlyEnrichPanel({
               <Download className="h-3 w-3" />
             )}
             <span>
-              Download Full {outputFormat.toUpperCase()} ({enrichedRowCount.toLocaleString()} enriched)
+              {isMarcTarget
+                ? `Download Enriched DSpace CSV (${enrichedRowCount.toLocaleString()})`
+                : `Download Full ${outputFormat.toUpperCase()} (${enrichedRowCount.toLocaleString()} enriched)`}
             </span>
           </button>
+          {isMarcTarget && (
+            <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+              Enriched fields are already synced into MARC21 Preview — use <strong>Export MARC</strong> below to download enriched MARC.
+            </p>
+          )}
         </div>
       )}
     </div>

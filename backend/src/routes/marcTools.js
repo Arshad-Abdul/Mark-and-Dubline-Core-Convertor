@@ -9,6 +9,7 @@ import {
   writeOutput,
 } from '../lib/convert.js';
 import { applyMarcOperations } from '../lib/marcOperations.js';
+import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { buildHoldingsRegister, buildHoldingsRegisterExport } from '../lib/kohaHoldings.js';
 import { detectMarcDuplicates } from '../lib/marcDedup.js';
 import { validateRecords } from '../lib/validate.js';
@@ -81,6 +82,14 @@ router.post('/split', upload.single('file'), async (req, res) => {
       (options.recordEdits && Object.keys(options.recordEdits).length > 0)
     ) {
       records = applyMarcOperations(records, options.operations || [], options.recordEdits || {}).records;
+    }
+
+    if (options.filterQuery && String(options.filterQuery).trim()) {
+      const q = String(options.filterQuery).trim().toLowerCase();
+      records = records.filter((rec, idx) => {
+        if (String(idx + 1) === q) return true;
+        return writeMarcMnemonic([rec]).toLowerCase().includes(q);
+      });
     }
 
     const warnings = validateRecords(records);
@@ -182,27 +191,30 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       }
     }
 
-    const nonDedupOps = (options.operations || []).filter((o) => o && o.type !== 'deduplicate');
-    const dedupOps = (options.operations || []).filter((o) => o && o.type === 'deduplicate');
-    if (
-      ['001', '020', '024', '245', '952p', 'smart'].includes(dedupBy) &&
-      !dedupOps.some((o) => o.by === dedupBy)
-    ) {
-      dedupOps.push({ type: 'deduplicate', by: dedupBy, strategy: dedupStrategy });
-    }
-
+    const activeFileName = String(req.body.activeFileName || '').trim();
     const combined = [];
+    const combinedEdits = {};
     let parsedFiles = 0;
+    let activeFileOffset = -1;
+    let activeFileCount = 0;
 
     for (const file of req.files) {
       const inputFormat = detectFormatFromFilename(file.originalname);
       if (!inputFormat) continue;
       const buf = await fs.readFile(file.path);
-      let recs = await parseInput(buf, inputFormat);
+      const recs = await parseInput(buf, inputFormat);
+      const fileOffset = combined.length;
+      if (activeFileName && file.originalname === activeFileName) {
+        activeFileOffset = fileOffset;
+        activeFileCount = recs.length;
+      }
       const fileEdits = perFileEdits[file.originalname] || {};
-      // Apply non-dedup batch rules FIRST, then manual per-file edits (exact same order as single-file & batch)
-      if (nonDedupOps.length > 0 || Object.keys(fileEdits).length > 0) {
-        recs = applyMarcOperations(recs, nonDedupOps, fileEdits).records;
+      // Re-key per-file manual edits onto combined record indices so ALL ops run ONCE in exact pipeline order
+      for (const [idxStr, val] of Object.entries(fileEdits)) {
+        const localIdx = parseInt(idxStr, 10);
+        if (!Number.isNaN(localIdx) && localIdx >= 0 && localIdx < recs.length) {
+          combinedEdits[fileOffset + localIdx] = val;
+        }
       }
       combined.push(...recs);
       parsedFiles += 1;
@@ -213,7 +225,48 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       return res.status(400).json({ error: 'No valid MARC records found in the uploaded files.' });
     }
 
-    let finalRecords = dedupOps.length > 0 ? applyMarcOperations(combined, dedupOps, {}).records : combined;
+    // Preserve exact user-defined pipeline order across the unified combined dataset!
+    // Remap record-specific Koha 952 scopes ('current'/'selected'/'range') safely to the active file offset.
+    const unifiedOps = (options.operations || []).map((op) => {
+      if (!op || op.type !== 'koha952') return op;
+      if (op.targetScope === 'current' || op.targetScope === 'selected') {
+        if (activeFileOffset >= 0) {
+          const remap = (arr) =>
+            Array.isArray(arr) ? arr.map((i) => activeFileOffset + parseInt(String(i), 10)) : undefined;
+          return {
+            ...op,
+            targetOrigIndices: remap(op.targetOrigIndices),
+            targetIndices: remap(op.targetIndices),
+          };
+        }
+        // Without activeFileName in multi-file join, skip single-file-only selection scopes safely
+        if (parsedFiles > 1) return { ...op, enabled: false };
+      }
+      if (op.targetScope === 'range' && activeFileOffset >= 0 && activeFileCount > 0 && parsedFiles > 1) {
+        const s = Math.max(1, parseInt(String(op.rangeStart || '1'), 10) || 1);
+        const e = Math.min(activeFileCount, Math.max(s, parseInt(String(op.rangeEnd || String(activeFileCount)), 10) || activeFileCount));
+        return { ...op, rangeStart: activeFileOffset + s, rangeEnd: activeFileOffset + e };
+      }
+      return op;
+    });
+
+    // Honor Join's explicit deduplicateBy + dedupStrategy dropdown (even if a queued op uses the same `by` with a different strategy)
+    if (['001', '020', '024', '245', '952p', 'smart'].includes(dedupBy)) {
+      const existingDedupIdx = unifiedOps.findIndex(
+        (o) => o && o.enabled !== false && o.type === 'deduplicate' && o.by === dedupBy,
+      );
+      if (existingDedupIdx !== -1) {
+        unifiedOps[existingDedupIdx] = { ...unifiedOps[existingDedupIdx], strategy: dedupStrategy };
+      } else {
+        // Run Join's cross-file deduplication BEFORE sequential ops (like Koha 952 barcodes) so no barcode gaps occur
+        unifiedOps.unshift({ type: 'deduplicate', by: dedupBy, strategy: dedupStrategy });
+      }
+    }
+
+    let finalRecords =
+      unifiedOps.length > 0 || Object.keys(combinedEdits).length > 0
+        ? applyMarcOperations(combined, unifiedOps, combinedEdits).records
+        : combined;
     const warnings = validateRecords(finalRecords);
     finalRecords = filterFields(finalRecords, options.includeTags);
 
@@ -296,7 +349,8 @@ async function loadProcessedRecordsFromRequest(req) {
  */
 router.post('/qa-report', upload.single('file'), async (req, res) => {
   try {
-    const { records, originalName } = await loadProcessedRecordsFromRequest(req);
+    const { records: processed, originalName, options } = await loadProcessedRecordsFromRequest(req);
+    const records = filterFields(processed, options.includeTags);
     const xlsxBuffer = await buildMarcQaWorkbook(records, { filename: originalName });
     const baseName = originalName.replace(/\.[^.]+$/, '') || 'catalog';
     setDownloadHeaders(

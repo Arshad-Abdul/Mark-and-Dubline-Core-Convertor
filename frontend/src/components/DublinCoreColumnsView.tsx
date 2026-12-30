@@ -41,6 +41,7 @@ export default function DublinCoreColumnsView({
 
   const effectiveBulkCol = fillableCols.includes(bulkCol) ? bulkCol : fillableCols[0] || '';
   const includedCount = allColumns.filter((c) => !excludedColumns.has(c)).length;
+  const activeExcludedCount = allColumns.length - includedCount;
 
   const toggleColumn = (col: string) => {
     if (LOCKED_COLUMNS.has(col)) return;
@@ -60,13 +61,22 @@ export default function DublinCoreColumnsView({
       setCustomErr('Use only letters, numbers, dots, hyphens, or underscores (no spaces).');
       return;
     }
+    const lower = clean.toLowerCase();
+    if (lower === 'id' || lower === 'collection') {
+      setCustomErr('Reserved DSpace column ("id" / "collection") cannot be added as a custom column.');
+      return;
+    }
+    const existingCustomIdx = customColumns.findIndex((c) => c.name.toLowerCase() === lower);
+    if (existingCustomIdx < 0 && allColumns.some((c) => c.toLowerCase() === lower)) {
+      setCustomErr(
+        `Column "${clean}" already exists in this dataset — use Bulk Fill below to populate or overwrite it.`,
+      );
+      return;
+    }
     setCustomErr(null);
-    const existingIdx = customColumns.findIndex(
-      (c) => c.name.toLowerCase() === clean.toLowerCase(),
-    );
-    if (existingIdx >= 0) {
+    if (existingCustomIdx >= 0) {
       const updated = [...customColumns];
-      updated[existingIdx] = { name: clean, value: newColVal };
+      updated[existingCustomIdx] = { name: clean, value: newColVal };
       onChangeCustomColumns(updated);
     } else {
       onChangeCustomColumns([...customColumns, { name: clean, value: newColVal }]);
@@ -99,7 +109,7 @@ export default function DublinCoreColumnsView({
               Uncheck any Dublin Core column you do not want in your exported CSV/Excel file.
             </p>
           </div>
-          {excludedColumns.size > 0 && (
+          {activeExcludedCount > 0 && (
             <button
               type="button"
               onClick={() => onChangeExcluded(new Set())}

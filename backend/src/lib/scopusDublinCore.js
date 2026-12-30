@@ -1,6 +1,7 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
 import { assertRecordLimit } from './httpUtils.js';
+import { applyEnrichedPatchesToGrid, parseDeletedIndices } from './dublinCoreToMarc.js';
 import {
   applyDublinCoreDeduplication,
   applyDublinCoreUserTransforms,
@@ -147,6 +148,9 @@ export async function scopusCsvToDublinCoreCsv(
     bulkFill = null,
     cellEdits = null,
     includeColumns = null,
+    enrichedHeader = [],
+    patches = {},
+    skipCsv = false,
   } = {},
 ) {
   const records = await loadTabularRecords(buffer, filename);
@@ -173,14 +177,29 @@ export async function scopusCsvToDublinCoreCsv(
     matchBy: dedupMatchBy,
   });
 
-  const activeMapped = deduplicate
+  const deduped = deduplicate
     ? applyDublinCoreDeduplication(allMapped, {
         idKey: 'dc.identifier.scopus',
         idLabel: 'Scopus EID',
         matchBy: dedupMatchBy,
         strategy: dedupStrategy,
-      }).rows
-    : allMapped;
+      })
+    : null;
+  const activeMapped = deduped ? deduped.rows : allMapped;
+
+  // Remap duplicate group item indices to surviving deduplicated indices so View jumps accurately
+  if (deduped && Array.isArray(dupInfo.duplicateGroups)) {
+    const workingByOrig = new Map(deduped.keptIndices.map((orig, wIdx) => [orig, wIdx]));
+    for (const grp of dupInfo.duplicateGroups) {
+      const survivor = grp.items.find((it) => workingByOrig.has(it.rowIndex));
+      const survivorWIdx = survivor ? workingByOrig.get(survivor.rowIndex) : 0;
+      for (const it of grp.items) {
+        const mapped = workingByOrig.get(it.rowIndex);
+        it.rowIndex = mapped !== undefined ? mapped : survivorWIdx;
+      }
+      grp.recommendedKeepIndex = survivorWIdx;
+    }
+  }
 
   const baseRows = activeMapped.map((mapped) => [
     '+',
@@ -188,8 +207,21 @@ export async function scopusCsvToDublinCoreCsv(
     ...DC_ELEMENTS.map((el) => stripLineBreaks(mapped[el])),
   ]);
 
+  const hasEnrichedPatches =
+    Array.isArray(enrichedHeader) &&
+    enrichedHeader.length > 0 &&
+    patches &&
+    Object.keys(patches).length > 0;
+  const effectiveGrid = hasEnrichedPatches
+    ? applyEnrichedPatchesToGrid(HEADER, baseRows, {
+        enrichedHeader,
+        patches,
+        collectionHandle,
+      })
+    : { header: HEADER, rows: baseRows };
+
   if (previewLimit > 0) {
-    const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
+    const transformed = applyDublinCoreUserTransforms(effectiveGrid.header, effectiveGrid.rows, {
       collectionHandle,
       customColumns,
       bulkFill,
@@ -200,6 +232,8 @@ export async function scopusCsvToDublinCoreCsv(
       filterRows: true,
       applyColumnFilter: false,
     });
+    const delSet = parseDeletedIndices(deletedIndices);
+    const activeFilteredCount = transformed.rowIndices.filter((idx) => !delSet.has(idx)).length;
     const qa = validateDublinCoreGrid(transformed.allHeader, transformed.allRows, {
       deletedIndices,
       retractedIndices,
@@ -215,6 +249,7 @@ export async function scopusCsvToDublinCoreCsv(
       offset: safeOffset,
       limit: previewLimit,
       filteredCount: transformed.rows.length,
+      activeFilteredCount,
       recordCount: activeMapped.length,
       originalRecordCount: records.length,
       duplicateCount: dupInfo.duplicateCount,
@@ -230,7 +265,7 @@ export async function scopusCsvToDublinCoreCsv(
     };
   }
 
-  const transformed = applyDublinCoreUserTransforms(HEADER, baseRows, {
+  const transformed = applyDublinCoreUserTransforms(effectiveGrid.header, effectiveGrid.rows, {
     collectionHandle,
     customColumns,
     bulkFill,
@@ -253,7 +288,9 @@ export async function scopusCsvToDublinCoreCsv(
   }
 
   // Windows CRLF for Excel compatibility.
-  const csv = stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
+  const csv = skipCsv
+    ? ''
+    : stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
 
   return {
     csv,

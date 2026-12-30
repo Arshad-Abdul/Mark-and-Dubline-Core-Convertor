@@ -48,6 +48,14 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
   summarySheet.addRow(['Missing 942$c (Koha Biblio Type)', kohaReadiness.missing942c]);
   summarySheet.addRow(['Missing 952 (Koha Holdings)', kohaReadiness.missing952]);
   summarySheet.addRow(['Incomplete 952 ($a/$b/$y)', kohaReadiness.invalid952]);
+  if (kohaReadiness.holdingsSummary) {
+    const hs = kohaReadiness.holdingsSummary;
+    summarySheet.addRow(['Total Koha 952 Items', hs.totalItems]);
+    summarySheet.addRow(['Bibs with 952 Holdings', hs.bibsWith952]);
+    summarySheet.addRow(['Multi-Item Bibs (2+ copies)', hs.multiItemBibs]);
+    summarySheet.addRow(['Items Missing $p Barcode', hs.itemsMissingBarcode]);
+    summarySheet.addRow(['Duplicate $p Barcode Collisions', hs.duplicateBarcodesCount]);
+  }
   summarySheet.getRow(1).font = { bold: true, size: 13 };
   summarySheet.getRow(4).font = { bold: true };
   summarySheet.getColumn(1).width = 34;
@@ -331,7 +339,9 @@ export async function checkRecordLinks(records, { maxUrls = 50, offset = 0, conc
           urlMap.set(cleanUrl, { url: cleanUrl, recordIndices: [idx], title, ind2: field.ind2 || ' ' });
         } else {
           const entry = urlMap.get(cleanUrl);
-          if (entry.recordIndices.length < 50) entry.recordIndices.push(idx);
+          if (entry.recordIndices.length < 50 && !entry.recordIndices.includes(idx)) {
+            entry.recordIndices.push(idx);
+          }
         }
       }
     }
@@ -520,7 +530,7 @@ export async function enrichMarcRecords(
   records,
   targetIndices = [0],
   origIndices = null,
-  { includeCoverLink = false, doabOnly = false, standardizeAuthors = false } = {},
+  { includeCoverLink = false, coverOnly = false, doabOnly = false, standardizeAuthors = false } = {},
 ) {
   const safeIndices = [...new Set(targetIndices)]
     .filter((i) => Number.isInteger(i) && i >= 0 && i < records.length)
@@ -549,7 +559,12 @@ export async function enrichMarcRecords(
         const hits = await lookupViafAuthorities(sfA.value, 5);
         const safeHit = hits.find((h) => isSafeViafPersonalMatch(sfA.value, h));
         if (safeHit) {
-          sfA.value = safeHit.label;
+          const hasSubD = f.subfields.some((s) => s.code === 'd' && String(s.value || '').trim());
+          // Avoid duplicating birth/death dates when $d already exists
+          const cleanLabel = hasSubD
+            ? safeHit.label.replace(/,?\s*\d{4}-(?:\d{4})?\.?$/, '').trim()
+            : safeHit.label;
+          sfA.value = cleanLabel || safeHit.label;
           f.subfields.push({ code: '0', value: safeHit.uri });
           added.push(`${f.tag}$0`);
         }
@@ -570,6 +585,36 @@ export async function enrichMarcRecords(
       return;
     }
 
+    // Mode A2: Cover-link-only lookup (never invokes 7-API metadata waterfall)
+    if (coverOnly) {
+      if (!isbn) {
+        details[slotIdx] = { recordIndex: idx, status: 'skipped', reason: 'No ISBN (020) found for cover lookup' };
+        return;
+      }
+      if (fields.some((f) => f.tag === '856' && f.ind2 === '2')) {
+        details[slotIdx] = { recordIndex: idx, status: 'complete', identifier: isbn, reason: 'Cover link (856 42) already exists' };
+        return;
+      }
+      const verifiedCover = await lookupBookCoverUrl(isbn);
+      if (verifiedCover?.url) {
+        fields.push({
+          tag: '856',
+          ind1: '4',
+          ind2: '2',
+          subfields: [
+            { code: '3', value: 'Cover image' },
+            { code: 'u', value: verifiedCover.url },
+          ],
+        });
+        sortFields(fields);
+        edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
+        details[slotIdx] = { recordIndex: idx, status: 'enriched', source: verifiedCover.source || 'Cover API', identifier: isbn, added: ['856 (cover)'] };
+      } else {
+        details[slotIdx] = { recordIndex: idx, status: 'not_found', identifier: isbn, reason: 'No cover image found' };
+      }
+      return;
+    }
+
     // Mode B: Open Access eBook Tagger (DOAB / OAPEN via Unpaywall + CrossRef ISBN->DOI)
     if (doabOnly) {
       const doab = await fetchDoabByIdentifier(isbn, doi);
@@ -586,7 +631,7 @@ export async function enrichMarcRecords(
         fields.push({ tag: '540', ind1: ' ', ind2: ' ', subfields: [{ code: 'a', value: doab.license }] });
         added.push('540');
       }
-      if (doab.openAccessUrl && !fields.some((f) => f.tag === '856')) {
+      if (doab.openAccessUrl && !fields.some((f) => f.tag === '856' && f.ind2 !== '2')) {
         fields.push({
           tag: '856',
           ind1: '4',
@@ -611,6 +656,25 @@ export async function enrichMarcRecords(
     // Mode C: Full 7-API Waterfall Metadata Enrichment (LoC SRU -> Harvard -> OpenLibrary -> Google Books -> DOAB -> CrossRef -> DataCite)
     const meta = await lookupMetadata(isbn, doi, { checkDoab: true });
     if (!meta) {
+      // Even when bibliographic metadata isn't found, still honor includeCoverLink if a cover exists
+      if (includeCoverLink && isbn && !fields.some((f) => f.tag === '856' && f.ind2 === '2')) {
+        const verifiedCover = await lookupBookCoverUrl(isbn);
+        if (verifiedCover?.url) {
+          fields.push({
+            tag: '856',
+            ind1: '4',
+            ind2: '2',
+            subfields: [
+              { code: '3', value: 'Cover image' },
+              { code: 'u', value: verifiedCover.url },
+            ],
+          });
+          sortFields(fields);
+          edits[editKey] = writeMarcMnemonic([{ leader: rec.leader || '', fields }]).trimEnd();
+          details[slotIdx] = { recordIndex: idx, status: 'enriched', source: verifiedCover.source || 'Cover API', identifier: isbn, added: ['856 (cover)'] };
+          return;
+        }
+      }
       details[slotIdx] = {
         recordIndex: idx,
         status: 'not_found',
@@ -665,7 +729,8 @@ export async function enrichMarcRecords(
     }
 
     if (meta.isOpenAccess && !fields.some((f) => f.tag === '506')) {
-      fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: 'Open access (DOAB verified)' }] });
+      const oaLabel = meta.oaSource || (meta.source && /doab|oapen/i.test(meta.source) ? meta.source : 'Open Access verified');
+      fields.push({ tag: '506', ind1: '0', ind2: ' ', subfields: [{ code: 'a', value: `Open access (${oaLabel})` }] });
       added.push('506');
     }
 
@@ -687,11 +752,19 @@ export async function enrichMarcRecords(
     }
 
     if (meta.authors?.length > 0 && !fields.some((f) => f.tag === '100' || f.tag === '700')) {
-      fields.push({ tag: '100', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: meta.authors[0] }] });
-      for (const co of meta.authors.slice(1, 5)) {
-        fields.push({ tag: '700', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: co }] });
+      const hasMain1xx = fields.some((f) => f.tag === '100' || f.tag === '110' || f.tag === '111');
+      if (hasMain1xx) {
+        for (const co of meta.authors.slice(0, 5)) {
+          fields.push({ tag: '700', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: co }] });
+        }
+        added.push('700');
+      } else {
+        fields.push({ tag: '100', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: meta.authors[0] }] });
+        for (const co of meta.authors.slice(1, 5)) {
+          fields.push({ tag: '700', ind1: '1', ind2: ' ', subfields: [{ code: 'a', value: co }] });
+        }
+        added.push('100/700');
       }
-      added.push('100/700');
     }
 
     if (meta.openAccessUrl && !fields.some((f) => f.tag === '856' && f.ind2 !== '2')) {

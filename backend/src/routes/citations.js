@@ -84,6 +84,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       customColumns: req.body.customColumns,
       bulkFill: req.body.bulkFill,
       cellEdits: req.body.cellEdits,
+      enrichedHeader,
+      patches,
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
@@ -99,7 +101,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       patches,
       bulkFill: req.body.bulkFill,
       cellEdits: req.body.cellEdits,
-      previewLimit: Math.min(limit, 50),
+      previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
       yearFrom,
@@ -112,6 +114,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       recordCount: dc.recordCount,
       originalRecordCount: dc.originalRecordCount,
       filteredCount: dc.filteredCount,
+      activeFilteredCount: dc.activeFilteredCount,
       offset: dc.offset,
       limit: dc.limit,
       rowIndices: dc.rowIndices,
@@ -129,6 +132,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       previewMrk: writeMarcMnemonic(marc.records).trimEnd(),
       marcRecords: summarizeMarcRecordsForPreview(marc.records, marc.rowIndices),
       marcPreviewCount: marc.records.length,
+      marcFilteredCount: marc.filteredCount,
+      marcOffset: marc.offset,
+      marcLimit: marc.limit,
     });
   } catch (err) {
     console.error(err);

@@ -47,7 +47,7 @@ function splitMergedLeaderlessRecord(record) {
 // 1. Standard records delimited by `=LDR` (including empty `=LDR  ` lines)
 // 2. Leaderless records delimited by blank lines (e.g., Excel/delimited exports)
 // 3. Leaderless records concatenated with no blank lines (split via non-repeatable 245/001 & tag reset)
-export function parseMarcMnemonic(text) {
+export function parseMarcMnemonic(text, { singleRecord = false } = {}) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
   const lines = clean.split(/\r\n|\r|\n/);
 
@@ -82,38 +82,65 @@ export function parseMarcMnemonic(text) {
 
   for (const tok of tokens) {
     if (tok.type === 'blank') {
-      if (!hasLeaderLines) flush();
+      if (!hasLeaderLines && !singleRecord) flush();
       continue;
     }
 
     if (tok.tag === 'LDR') {
-      flush();
-      // Convert MarcEdit `\` blank placeholders in Leader to spaces
-      current = { leader: String(tok.content || '').replace(/\\/g, ' '), fields: [] };
+      if (!singleRecord || !current) {
+        flush();
+        // Convert MarcEdit `\` blank placeholders in Leader to spaces
+        current = {
+          leader: String(tok.content || '').replace(/\\/g, ' '),
+          fields: [],
+          _hasExplicitLeader: true,
+        };
+      }
       continue;
     }
 
-    if (!current) current = { leader: '', fields: [] };
+    if (!current) current = { leader: '', fields: [], _hasExplicitLeader: false };
     current.fields.push(parseFieldContent(tok.tag, tok.content));
   }
 
   flush();
 
-  // Safety check for both leaderless AND partial-leader `.mrk` files:
-  // if any block still contains multiple distinct 245 or 001 records merged together,
-  // split cleanly on record boundaries.
+  if (singleRecord) {
+    return records.map((r) => ({ leader: r.leader, fields: r.fields }));
+  }
+
+  // Safety check:
+  // - Leaderless blocks: split if multiple 245 or 001 exist.
+  // - Explicit `=LDR` blocks: ONLY split partial-leader files where a true record-boundary
+  //   tag reset occurs (e.g. a later 001/245 after a >245 field like 952/264), never shredding
+  //   a single record with adjacent duplicate 245 or 001 tags!
   const expanded = [];
   for (const rec of records) {
+    const hasExplicit = Boolean(rec._hasExplicitLeader);
+    const cleanRec = { leader: rec.leader, fields: rec.fields };
     let count245 = 0;
     let count001 = 0;
-    for (const f of rec.fields) {
-      if (f.tag === '245') count245 += 1;
-      if (f.tag === '001') count001 += 1;
+    let seenPost245 = false;
+    let hasBoundaryReset = false;
+    for (const f of cleanRec.fields) {
+      const n = parseInt(f.tag, 10);
+      if (f.tag === '245') {
+        if (count245 > 0 && seenPost245) hasBoundaryReset = true;
+        count245 += 1;
+      } else if (f.tag === '001') {
+        if (count001 > 0 && seenPost245) hasBoundaryReset = true;
+        count001 += 1;
+      } else if (!Number.isNaN(n) && n > 245) {
+        seenPost245 = true;
+      }
     }
-    if (count245 > 1 || count001 > 1) {
-      expanded.push(...splitMergedLeaderlessRecord(rec));
+    const shouldExpand = hasExplicit
+      ? hasBoundaryReset && (count245 > 1 || count001 > 1)
+      : count245 > 1 || count001 > 1;
+    if (shouldExpand) {
+      expanded.push(...splitMergedLeaderlessRecord(cleanRec));
     } else {
-      expanded.push(rec);
+      expanded.push(cleanRec);
     }
   }
 

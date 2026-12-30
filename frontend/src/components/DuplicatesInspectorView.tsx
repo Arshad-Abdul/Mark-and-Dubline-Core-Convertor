@@ -33,12 +33,14 @@ interface DuplicatesInspectorViewProps {
   onChangeStrategy: (next: string) => void;
   isLoading?: boolean;
   autoDedupActive?: boolean;
+  autoDedupBannerHint?: string;
   onApplyAutoDedup?: () => void;
   applyAutoLabel?: string;
   deletedIndices: Set<number>;
   useOrigIndex?: boolean;
   onDeleteIndices: (indices: number[]) => void;
   onRestoreIndices: (indices: number[]) => void;
+  onKeepOnlyIndex?: (keepIdx: number, dropIndices: number[]) => void;
   onInspectRecord?: (rowIndex: number) => void;
   filename?: string;
 }
@@ -62,12 +64,14 @@ export default function DuplicatesInspectorView({
   onChangeStrategy,
   isLoading = false,
   autoDedupActive = false,
+  autoDedupBannerHint = 'Turn off the sidebar checkbox to manually pick individual rows below.',
   onApplyAutoDedup,
   applyAutoLabel = 'Apply Auto-Dedup / Merge',
   deletedIndices,
   useOrigIndex = false,
   onDeleteIndices,
   onRestoreIndices,
+  onKeepOnlyIndex,
   onInspectRecord,
   filename = 'catalog',
 }: DuplicatesInspectorViewProps) {
@@ -351,8 +355,8 @@ export default function DuplicatesInspectorView({
           <span>
             Auto-deduplication is active (<strong>{totalDuplicates.toLocaleString()}</strong> duplicate
             {totalDuplicates === 1 ? '' : 's'} resolved using{' '}
-            <strong>{strategyOptions.find((o) => o.value === strategy)?.label || strategy}</strong>).
-            Turn off the sidebar checkbox to manually pick individual rows below.
+            <strong>{strategyOptions.find((o) => o.value === strategy)?.label || strategy}</strong>).{' '}
+            {autoDedupBannerHint}
           </span>
         </div>
       )}
@@ -407,8 +411,13 @@ export default function DuplicatesInspectorView({
                         <button
                           type="button"
                           onClick={() => {
-                            onRestoreIndices([itemKeyIndex(grp.items.find((i) => i.recommended) || grp.items[0])]);
-                            onDeleteIndices(grpDropIndices);
+                            const keepIdx = itemKeyIndex(grp.items.find((i) => i.recommended) || grp.items[0]);
+                            if (onKeepOnlyIndex) {
+                              onKeepOnlyIndex(keepIdx, grpDropIndices);
+                            } else {
+                              onRestoreIndices([keepIdx]);
+                              onDeleteIndices(grpDropIndices);
+                            }
                           }}
                           className="px-2 py-0.5 rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] text-[10.5px] font-medium cursor-pointer"
                         >
@@ -510,7 +519,7 @@ export default function DuplicatesInspectorView({
                               <button
                                 type="button"
                                 onClick={() => onInspectRecord(it.rowIndex)}
-                                title="Open this record in Breaker view"
+                                title="Inspect this record"
                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] text-[10.5px] cursor-pointer"
                               >
                                 <ExternalLink className="h-2.5 w-2.5" />

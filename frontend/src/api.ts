@@ -8,6 +8,7 @@ import type {
   LinkAuditResponse,
   MarcFormat,
   MarcOperation,
+  MarcRecordEditEntry,
   PreviewResult,
   ServerLimits,
 } from './types';
@@ -104,6 +105,7 @@ export async function convertFile(
   outputFormat: MarcFormat,
   options?: ConvertOptions,
   sessionId?: string | null,
+  onSessionExpired?: () => void,
 ): Promise<ConvertResult> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -116,6 +118,7 @@ export async function convertFile(
 
   let res = await send(sessionId || null);
   if (res.status === 410 && sessionId) {
+    onSessionExpired?.();
     res = await send(null);
   }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
@@ -145,6 +148,7 @@ export async function splitMarcFile(
   chunkSize: number,
   options?: ConvertOptions,
   sessionId?: string | null,
+  onSessionExpired?: () => void,
 ): Promise<BatchResult> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -158,6 +162,7 @@ export async function splitMarcFile(
 
   let res = await send(sessionId || null);
   if (res.status === 410 && sessionId) {
+    onSessionExpired?.();
     res = await send(null);
   }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Split failed'));
@@ -179,14 +184,16 @@ export async function joinMarcFiles(
   outputFormat: MarcFormat,
   deduplicateBy: 'none' | '001' | '020' | '024' | '245' | '952p' | 'smart',
   options?: ConvertOptions,
-  perFileEdits?: Record<string, Record<number, string>>,
+  perFileEdits?: Record<string, Record<number, MarcRecordEditEntry>>,
   dedupStrategy?: string,
+  activeFileName?: string,
 ): Promise<ConvertResult> {
   const form = new FormData();
   for (const file of files) form.append('files', file);
   form.append('outputFormat', outputFormat);
   form.append('deduplicateBy', deduplicateBy);
   if (dedupStrategy) form.append('dedupStrategy', dedupStrategy);
+  if (activeFileName) form.append('activeFileName', activeFileName);
   appendOptions(form, options);
   if (perFileEdits && Object.keys(perFileEdits).length > 0) {
     form.append('perFileEdits', JSON.stringify(perFileEdits));
@@ -217,11 +224,13 @@ export async function convertBatch(
   files: File[],
   outputFormat: MarcFormat,
   options?: ConvertOptions,
-  perFileEdits?: Record<string, Record<number, string>>,
+  perFileEdits?: Record<string, Record<number, MarcRecordEditEntry>>,
+  activeFileName?: string,
 ): Promise<BatchResult> {
   const form = new FormData();
   for (const file of files) form.append('files', file);
   form.append('outputFormat', outputFormat);
+  if (activeFileName) form.append('activeFileName', activeFileName);
   appendOptions(form, options);
   if (perFileEdits && Object.keys(perFileEdits).length > 0) {
     form.append('perFileEdits', JSON.stringify(perFileEdits));
@@ -245,10 +254,14 @@ export async function convertBatch(
 export interface PreviewRequestOptions {
   recordIndex?: number;
   operations?: MarcOperation[];
-  recordEdits?: Record<number, string>;
+  recordEdits?: Record<number, MarcRecordEditEntry>;
   kohaMode?: boolean;
   skipSummaries?: boolean;
   dedupMatchBy?: string;
+  includeLabels?: boolean;
+  includeIndicators?: boolean;
+  repeatColumns?: boolean;
+  includeTags?: string[];
   sessionId?: string | null;
   signal?: AbortSignal;
 }
@@ -272,6 +285,18 @@ export async function previewFile(
     }
     if (options.dedupMatchBy) {
       form.append('dedupMatchBy', options.dedupMatchBy);
+    }
+    if (options.includeLabels !== undefined) {
+      form.append('includeLabels', String(options.includeLabels));
+    }
+    if (options.includeIndicators) {
+      form.append('includeIndicators', 'true');
+    }
+    if (options.repeatColumns) {
+      form.append('repeatColumns', 'true');
+    }
+    if (options.includeTags && options.includeTags.length > 0) {
+      form.append('includeTags', options.includeTags.join(','));
     }
     if (options.operations && options.operations.length > 0) {
       form.append('operations', JSON.stringify(options.operations));
@@ -300,8 +325,9 @@ export interface AllRecordsRequestOptions {
   limit?: number;
   query?: string;
   operations?: MarcOperation[];
-  recordEdits?: Record<number, string>;
+  recordEdits?: Record<number, MarcRecordEditEntry>;
   sessionId?: string | null;
+  onSessionExpired?: () => void;
   signal?: AbortSignal;
 }
 
@@ -333,6 +359,7 @@ export async function fetchAllRecordsPage(
 
   let res = await send(options.sessionId || null);
   if (res.status === 410 && options.sessionId) {
+    options.onSessionExpired?.();
     res = await send(null);
   }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Failed to load MARC records'));
@@ -343,6 +370,7 @@ export async function downloadMarcQaReport(
   file: File,
   options?: ConvertOptions,
   sessionId?: string | null,
+  onSessionExpired?: () => void,
 ): Promise<{ blob: Blob; filename: string }> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -352,7 +380,10 @@ export async function downloadMarcQaReport(
     return fetch(apiUrl('/api/marc/qa-report'), { method: 'POST', body: form });
   };
   let res = await send(sessionId || null);
-  if (res.status === 410 && sessionId) res = await send(null);
+  if (res.status === 410 && sessionId) {
+    onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'QA report failed'));
   const filename = parseContentDispositionFilename(
     res.headers.get('Content-Disposition'),
@@ -368,6 +399,7 @@ export async function checkMarcLinks(
   maxUrls = 50,
   signal?: AbortSignal,
   offset = 0,
+  onSessionExpired?: () => void,
 ): Promise<LinkAuditResponse> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -379,7 +411,10 @@ export async function checkMarcLinks(
     return fetch(apiUrl('/api/marc/check-links'), { method: 'POST', body: form, signal });
   };
   let res = await send(sessionId || null);
-  if (res.status === 410 && sessionId) res = await send(null);
+  if (res.status === 410 && sessionId) {
+    onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Link check failed'));
   return res.json();
 }
@@ -397,6 +432,7 @@ export async function enrichMarcRecordsApi(
   sessionId?: string | null,
   signal?: AbortSignal,
   flags?: MarcEnrichFlags,
+  onSessionExpired?: () => void,
 ): Promise<EnrichResponse> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -410,7 +446,10 @@ export async function enrichMarcRecordsApi(
     return fetch(apiUrl('/api/marc/enrich'), { method: 'POST', body: form, signal });
   };
   let res = await send(sessionId || null);
-  if (res.status === 410 && sessionId) res = await send(null);
+  if (res.status === 410 && sessionId) {
+    onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Enrichment failed'));
   return res.json();
 }
@@ -546,6 +585,7 @@ export interface ScholarlyImportResponse {
   nextCursor?: string;
   hasMore?: boolean;
   retractedCount: number;
+  retractedIndices?: number[];
   notFound: string[];
   ris: string;
   filename: string;
@@ -623,6 +663,11 @@ export async function enrichDublinCoreApi(params: {
   startRow?: number;
   maxRows?: number;
   download?: boolean;
+  deletedIndices?: number[];
+  customColumns?: Array<{ name: string; value: string }>;
+  bulkFill?: Record<string, { value: string; onlyIfEmpty: boolean }>;
+  cellEdits?: Record<number, Record<string, string>>;
+  onSessionExpired?: () => void;
   signal?: AbortSignal;
 }): Promise<EnrichDcResponse | { blob: Blob; filename: string; recordCount: number }> {
   const send = async (useSession: string | null) => {
@@ -644,6 +689,18 @@ export async function enrichDublinCoreApi(params: {
     form.append('verifyDoaj', String(params.verifyDoaj));
     form.append('startRow', String(params.startRow ?? 0));
     form.append('maxRows', String(params.maxRows ?? 25));
+    if (params.deletedIndices && params.deletedIndices.length > 0) {
+      form.append('deletedIndices', JSON.stringify(params.deletedIndices));
+    }
+    if (params.customColumns && params.customColumns.length > 0) {
+      form.append('customColumns', JSON.stringify(params.customColumns));
+    }
+    if (params.bulkFill && Object.keys(params.bulkFill).length > 0) {
+      form.append('bulkFill', JSON.stringify(params.bulkFill));
+    }
+    if (params.cellEdits && Object.keys(params.cellEdits).length > 0) {
+      form.append('cellEdits', JSON.stringify(params.cellEdits));
+    }
     if (params.download) form.append('download', 'true');
     return fetch(apiUrl('/api/open-apis/enrich-dc'), {
       method: 'POST',
@@ -653,7 +710,10 @@ export async function enrichDublinCoreApi(params: {
   };
 
   let res = await send(params.sessionId || null);
-  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (res.status === 410 && params.sessionId) {
+    params.onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Scholarly enrichment failed'));
 
   if (params.download) {
@@ -690,6 +750,7 @@ export async function exportEnrichedDublinCoreApi(params: {
   filterQuery?: string;
   yearFrom?: string;
   yearTo?: string;
+  onSessionExpired?: () => void;
 }): Promise<{ blob: Blob; filename: string; recordCount: number }> {
   const send = async (useSession: string | null) => {
     const form = new FormData();
@@ -731,7 +792,10 @@ export async function exportEnrichedDublinCoreApi(params: {
   };
 
   let res = await send(params.sessionId || null);
-  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (res.status === 410 && params.sessionId) {
+    params.onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Exporting enriched file failed'));
 
   const ext = params.outputFormat === 'xlsx' ? 'xlsx' : 'csv';
@@ -764,6 +828,7 @@ export async function exportDcAsMarcApi(params: {
   yearFrom?: string;
   yearTo?: string;
   outputFormat?: 'mrk' | 'mrc' | 'marcxml';
+  onSessionExpired?: () => void;
 }): Promise<{ blob: Blob; filename: string; recordCount: number }> {
   const outputFormat = params.outputFormat || 'mrk';
   const send = async (useSession: string | null) => {
@@ -806,7 +871,10 @@ export async function exportDcAsMarcApi(params: {
   };
 
   let res = await send(params.sessionId || null);
-  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (res.status === 410 && params.sessionId) {
+    params.onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Converting to MARC21 failed'));
 
   const ext = outputFormat === 'marcxml' ? 'xml' : outputFormat;
@@ -878,8 +946,9 @@ export async function scanMarcDuplicatesApi(
   params: {
     matchBy: string;
     operations?: MarcOperation[];
-    recordEdits?: Record<number, string>;
+    recordEdits?: Record<number, MarcRecordEditEntry>;
     sessionId?: string | null;
+    onSessionExpired?: () => void;
     signal?: AbortSignal;
   },
 ): Promise<MarcDuplicateScanResult> {
@@ -902,7 +971,10 @@ export async function scanMarcDuplicatesApi(
   };
 
   let res = await send(params.sessionId || null);
-  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (res.status === 410 && params.sessionId) {
+    params.onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Duplicate scan failed'));
   return res.json();
 }
@@ -915,8 +987,9 @@ export async function fetchMarcHoldingsApi(
     offset?: number;
     limit?: number;
     operations?: MarcOperation[];
-    recordEdits?: Record<number, string>;
+    recordEdits?: Record<number, MarcRecordEditEntry>;
     sessionId?: string | null;
+    onSessionExpired?: () => void;
     signal?: AbortSignal;
   } = {},
 ): Promise<HoldingsRegisterResponse> {
@@ -942,7 +1015,10 @@ export async function fetchMarcHoldingsApi(
   };
 
   let res = await send(params.sessionId || null);
-  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (res.status === 410 && params.sessionId) {
+    params.onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Failed to load holdings register'));
   return res.json();
 }
@@ -955,8 +1031,9 @@ export async function exportMarcHoldingsApi(
     query?: string;
     csvEncoding?: string;
     operations?: MarcOperation[];
-    recordEdits?: Record<number, string>;
+    recordEdits?: Record<number, MarcRecordEditEntry>;
     sessionId?: string | null;
+    onSessionExpired?: () => void;
   },
 ): Promise<{ blob: Blob; filename: string; recordCount: number }> {
   const send = async (useSession: string | null) => {
@@ -980,7 +1057,10 @@ export async function exportMarcHoldingsApi(
   };
 
   let res = await send(params.sessionId || null);
-  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (res.status === 410 && params.sessionId) {
+    params.onSessionExpired?.();
+    res = await send(null);
+  }
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Holdings register export failed'));
 
   const fallback = `${file.name.replace(/\.[^.]+$/, '')}_holdings_952.${params.format}`;

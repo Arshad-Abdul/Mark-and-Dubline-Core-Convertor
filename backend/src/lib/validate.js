@@ -263,7 +263,7 @@ export function validateRecordsDetailed(records, { kohaMode = false } = {}) {
 
 export function computeKohaReadiness(records) {
   const total = records.length;
-  const { summary: holdingsSummary } = analyzeKohaHoldings(records);
+  const { summary: holdingsSummary, duplicateBarcodeKeys } = analyzeKohaHoldings(records);
   if (total === 0) {
     return {
       total: 0,
@@ -273,6 +273,7 @@ export function computeKohaReadiness(records) {
       missing942c: 0,
       missing952: 0,
       invalid952: 0,
+      duplicateBarcodeBibs: 0,
       holdingsSummary,
     };
   }
@@ -282,6 +283,7 @@ export function computeKohaReadiness(records) {
   let missing942c = 0;
   let missing952 = 0;
   let invalid952 = 0;
+  let duplicateBarcodeBibs = 0;
 
   for (const rec of records) {
     const fields = rec.fields || [];
@@ -298,13 +300,20 @@ export function computeKohaReadiness(records) {
         const codes = new Set(f.subfields.filter((s) => String(s.value || '').trim()).map((s) => s.code));
         return codes.has('a') && codes.has('b') && codes.has('y');
       });
+    const hasDupBarcode =
+      duplicateBarcodeKeys.size > 0 &&
+      f952s.some((f) => {
+        const p = String(f.subfields.find((s) => s.code === 'p')?.value || '').trim().toLowerCase();
+        return Boolean(p && duplicateBarcodeKeys.has(p));
+      });
 
     if (!has008) missing008 += 1;
     if (!has942c) missing942c += 1;
     if (f952s.length === 0) missing952 += 1;
     else if (!hasValid952) invalid952 += 1;
+    if (hasDupBarcode) duplicateBarcodeBibs += 1;
 
-    if (hasLdr && has245 && has008 && has942c && hasValid952) ready += 1;
+    if (hasLdr && has245 && has008 && has942c && hasValid952 && !hasDupBarcode) ready += 1;
   }
 
   return {
@@ -315,6 +324,7 @@ export function computeKohaReadiness(records) {
     missing942c,
     missing952,
     invalid952,
+    duplicateBarcodeBibs,
     holdingsSummary,
   };
 }

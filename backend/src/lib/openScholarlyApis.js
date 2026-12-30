@@ -1354,8 +1354,12 @@ export async function resolveScholarlyIdentifier(rawToken) {
   const token = String(rawToken || '').trim();
   if (!token) return null;
 
-  // 1. arXiv ID
-  if (/^(?:arxiv:|https?:\/\/arxiv\.org\/|\d{4}\.\d{4,5}(?:v\d+)?$)/i.test(token)) {
+  // 1. arXiv ID (modern YYMM.NNNNN AND pre-2007 archive/YYMMNNN like hep-th/9901001 or math.GT/0309136)
+  if (
+    /^(?:arxiv:|https?:\/\/arxiv\.org\/|\d{4}\.\d{4,5}(?:v\d+)?$|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d+)?$)/i.test(
+      token,
+    )
+  ) {
     const arx = await fetchArxivById(token);
     if (arx) return arx;
   }
@@ -1427,6 +1431,7 @@ export async function resolveScholarlyIdentifier(rawToken) {
  * so it loads seamlessly into BibTeX / RIS (and exports to DSpace CSV OR MARC21!).
  */
 export function worksToRis(works) {
+  const flat = (v) => String(v ?? '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
   return works
     .map((w) => {
       const lines = [];
@@ -1438,23 +1443,29 @@ export function worksToRis(works) {
             ? 'DATA'
             : 'JOUR';
       lines.push(`TY  - ${ty}`);
-      if (w.title) lines.push(`TI  - ${w.title}`);
-      for (const a of w.authors || []) lines.push(`AU  - ${a}`);
-      if (w.year) lines.push(`PY  - ${w.year}`);
-      if (w.journal) lines.push(`JO  - ${w.journal}`);
-      if (w.volume) lines.push(`VL  - ${w.volume}`);
-      if (w.issue) lines.push(`IS  - ${w.issue}`);
-      if (w.pages) {
-        const [sp, ep] = String(w.pages).split('-');
-        if (sp) lines.push(`SP  - ${sp.trim()}`);
-        if (ep) lines.push(`EP  - ${ep.trim()}`);
+      if (w.title) lines.push(`TI  - ${flat(w.title)}`);
+      for (const a of w.authors || []) {
+        const ca = flat(a);
+        if (ca) lines.push(`AU  - ${ca}`);
       }
-      if (w.issn) lines.push(`SN  - ${w.issn}`);
-      if (w.publisher) lines.push(`PB  - ${w.publisher}`);
-      if (w.doi) lines.push(`DO  - ${w.doi}`);
-      if (w.oaPdfUrl) lines.push(`UR  - ${w.oaPdfUrl}`);
-      if (w.abstract) lines.push(`AB  - ${w.abstract.replace(/\s+/g, ' ').slice(0, 2000)}`);
-      for (const kw of w.keywords || []) lines.push(`KW  - ${kw}`);
+      if (w.year) lines.push(`PY  - ${flat(w.year)}`);
+      if (w.journal) lines.push(`JO  - ${flat(w.journal)}`);
+      if (w.volume) lines.push(`VL  - ${flat(w.volume)}`);
+      if (w.issue) lines.push(`IS  - ${flat(w.issue)}`);
+      if (w.pages) {
+        const parts = String(w.pages).split(/[-–—]+/);
+        if (parts[0]?.trim()) lines.push(`SP  - ${parts[0].trim()}`);
+        if (parts[1]?.trim()) lines.push(`EP  - ${parts[1].trim()}`);
+      }
+      if (w.issn) lines.push(`SN  - ${flat(w.issn)}`);
+      if (w.publisher) lines.push(`PB  - ${flat(w.publisher)}`);
+      if (w.doi) lines.push(`DO  - ${flat(w.doi)}`);
+      if (w.oaPdfUrl) lines.push(`UR  - ${flat(w.oaPdfUrl)}`);
+      if (w.abstract) lines.push(`AB  - ${flat(w.abstract).slice(0, 2000)}`);
+      for (const kw of w.keywords || []) {
+        const ckw = flat(kw);
+        if (ckw) lines.push(`KW  - ${ckw}`);
+      }
       lines.push('ER  - ');
       return lines.join('\n');
     })
@@ -1482,9 +1493,16 @@ export async function importScholarlyWorks({
     throw err;
   }
 
+  const extractRetractedIndices = (worksList) =>
+    worksList.reduce((acc, w, idx) => {
+      if (w?.retracted) acc.push(idx);
+      return acc;
+    }, []);
+
   if (mode === 'orcid') {
     const cap = Math.min(500, Math.max(1, parseInt(String(limit), 10) || 100));
     const res = await fetchOrcidWorks(clean, { limit: cap, yearFrom, yearTo, cursor });
+    const retractedIndices = extractRetractedIndices(res.works);
     return {
       mode: 'orcid',
       label: `ORCID ${res.orcid}${res.sourceUsed ? ` (${res.sourceUsed})` : ''}`,
@@ -1492,7 +1510,8 @@ export async function importScholarlyWorks({
       totalAvailable: res.totalAvailable ?? res.works.length,
       nextCursor: res.nextCursor || '',
       hasMore: Boolean(res.hasMore),
-      retractedCount: res.works.filter((w) => w.retracted).length,
+      retractedCount: retractedIndices.length,
+      retractedIndices,
       notFound: res.works.length === 0 ? [res.orcid] : [],
       ris: worksToRis(res.works),
       filename: `orcid_${res.orcid}.ris`,
@@ -1509,6 +1528,7 @@ export async function importScholarlyWorks({
       authorLabel,
     });
     const displayLabel = res.authorName || authorLabel || clean;
+    const retractedIndices = extractRetractedIndices(res.works);
     return {
       mode: 'author',
       label: displayLabel,
@@ -1516,7 +1536,8 @@ export async function importScholarlyWorks({
       totalAvailable: res.totalAvailable ?? res.works.length,
       nextCursor: res.nextCursor || '',
       hasMore: Boolean(res.hasMore),
-      retractedCount: res.works.filter((w) => w.retracted).length,
+      retractedCount: retractedIndices.length,
+      retractedIndices,
       notFound: res.works.length === 0 ? [displayLabel] : [],
       ris: worksToRis(res.works),
       filename: `${displayLabel.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40)}_author.ris`,
@@ -1526,6 +1547,7 @@ export async function importScholarlyWorks({
   if (mode === 'institution') {
     const cap = Math.min(1000, Math.max(1, parseInt(String(limit), 10) || 100));
     const res = await fetchOpenAlexByInstitution(clean, { limit: cap, yearFrom, yearTo, cursor });
+    const retractedIndices = extractRetractedIndices(res.works);
     return {
       mode: 'institution',
       label: res.institution || clean,
@@ -1533,7 +1555,8 @@ export async function importScholarlyWorks({
       totalAvailable: res.totalAvailable ?? res.works.length,
       nextCursor: res.nextCursor || '',
       hasMore: Boolean(res.hasMore),
-      retractedCount: res.works.filter((w) => w.retracted).length,
+      retractedCount: retractedIndices.length,
+      retractedIndices,
       notFound: res.works.length === 0 ? [clean] : [],
       ris: worksToRis(res.works),
       filename: `${(res.institution || clean).replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 40)}_openalex.ris`,
@@ -1541,8 +1564,15 @@ export async function importScholarlyWorks({
   }
 
   // Default: batch list of DOIs, Landing URLs, PMIDs, or arXiv IDs (up to 50)
+  // Split primarily by newlines; only split comma/semicolon-separated tokens on a single line when NOT inside a DOI/URL suffix
   const tokens = clean
-    .split(/[\r\n,;]+/)
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return [];
+      // Only split inline delimiters when followed by whitespace + another clear identifier start
+      return trimmed.split(/[,;]\s+(?=(?:https?:\/\/|10\.\d{4,}\/|doi:|pmid:|arxiv:|\d{4}\.\d{4,5}|\d{6,9}\b|[a-z-]+\/\d{7}))/i);
+    })
     .map((t) => t.trim())
     .filter(Boolean);
   const uniqueTokens = [...new Set(tokens)].slice(0, 50);
@@ -1554,6 +1584,7 @@ export async function importScholarlyWorks({
 
   const works = fetched.filter((f) => f.work).map((f) => f.work);
   const notFound = fetched.filter((f) => !f.work).map((f) => f.token);
+  const retractedIndices = extractRetractedIndices(works);
 
   return {
     mode: 'ids',
@@ -1562,7 +1593,8 @@ export async function importScholarlyWorks({
     totalAvailable: uniqueTokens.length,
     nextCursor: '',
     hasMore: false,
-    retractedCount: works.filter((w) => w.retracted).length,
+    retractedCount: retractedIndices.length,
+    retractedIndices,
     notFound,
     ris: worksToRis(works),
     filename: `open_apis_${works.length}_works.ris`,
@@ -1585,6 +1617,8 @@ export async function enrichDublinCoreGrid(
     verifyDoaj = true,
     startRow = 0,
     maxRows = 25,
+    deletedIndices = null,
+    includeCsv = false,
   } = {},
 ) {
   const outHeader = [...header];
@@ -1617,10 +1651,26 @@ export async function enrichDublinCoreGrid(
     return copy;
   });
 
+  const deletedSet = new Set();
+  if (deletedIndices instanceof Set) {
+    for (const d of deletedIndices) deletedSet.add(Number(d));
+  } else if (Array.isArray(deletedIndices)) {
+    for (const d of deletedIndices) deletedSet.add(Number(d));
+  } else if (typeof deletedIndices === 'string' && deletedIndices.trim()) {
+    try {
+      const parsed = JSON.parse(deletedIndices);
+      if (Array.isArray(parsed)) for (const d of parsed) deletedSet.add(Number(d));
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
   const safeStart = Math.max(0, Math.min(outRows.length, parseInt(String(startRow || 0), 10) || 0));
   const cap = Math.max(1, Math.min(50, parseInt(String(maxRows || 25), 10) || 25));
   const safeEnd = Math.min(outRows.length, safeStart + cap);
-  const targetIndices = Array.from({ length: Math.max(0, safeEnd - safeStart) }, (_, i) => safeStart + i);
+  const targetIndices = Array.from({ length: Math.max(0, safeEnd - safeStart) }, (_, i) => safeStart + i).filter(
+    (idx) => !deletedSet.has(idx),
+  );
 
   const stats = {
     startRow: safeStart,
@@ -1699,19 +1749,18 @@ export async function enrichDublinCoreGrid(
         }
       }
 
-      if (upData) {
-        if (colRights >= 0 && !row[colRights] && upData.isOa) {
-          row[colRights] = `Open Access (${upData.oaStatus})${upData.license ? ` - ${upData.license.toUpperCase()}` : ''}`;
-        }
-        if (colRightsUri >= 0 && !row[colRightsUri] && (upData.licenseUri || crByDoi?.licenseUri)) {
-          row[colRightsUri] = upData.licenseUri || crByDoi?.licenseUri || '';
-        }
-        if (colOaPdf >= 0 && upData.pdfUrl) {
-          row[colOaPdf] = upData.pdfUrl;
-          stats.oaLinksFound += 1;
-        }
-      } else if (oaWork?.oaPdfUrl && colOaPdf >= 0) {
-        row[colOaPdf] = oaWork.oaPdfUrl;
+      // Apply Unpaywall, CrossRef license, and OpenAlex OA PDF fallbacks independently
+      // (closed-access Unpaywall response must NEVER block OpenAlex OA PDF or CrossRef license!)
+      if (colRights >= 0 && !row[colRights] && upData?.isOa) {
+        row[colRights] = `Open Access (${upData.oaStatus})${upData.license ? ` - ${upData.license.toUpperCase()}` : ''}`;
+      }
+      const bestLicenseUri = upData?.licenseUri || crByDoi?.licenseUri || '';
+      if (colRightsUri >= 0 && !row[colRightsUri] && bestLicenseUri) {
+        row[colRightsUri] = bestLicenseUri;
+      }
+      const bestOaPdf = upData?.pdfUrl || oaWork?.oaPdfUrl || '';
+      if (colOaPdf >= 0 && !row[colOaPdf] && bestOaPdf) {
+        row[colOaPdf] = bestOaPdf;
         stats.oaLinksFound += 1;
       }
 
@@ -1731,7 +1780,7 @@ export async function enrichDublinCoreGrid(
   );
 
   const chunkRows = outRows.slice(safeStart, safeEnd);
-  const csv = stringifyCsv([outHeader, ...outRows], { record_delimiter: '\r\n' });
+  const csv = includeCsv ? stringifyCsv([outHeader, ...outRows], { record_delimiter: '\r\n' }) : '';
   return {
     header: outHeader,
     rows: outRows,

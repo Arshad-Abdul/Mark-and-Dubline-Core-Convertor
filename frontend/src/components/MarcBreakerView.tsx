@@ -75,11 +75,18 @@ function parseSubfieldsFromContent(rest: string): EditableSubfield[] {
   for (let i = 0; i < rest.length; i += 1) {
     const ch = rest[i];
     const next = rest[i + 1];
+    // Preserve currency literals like `$c$49.99` / `$c$5`, while NEVER swallowing empty-to-next subfields (`$a$eauthor.`)
+    const isCurrencyLiteral =
+      current &&
+      current.value.length === 0 &&
+      next !== undefined &&
+      /[0-9]/.test(next) &&
+      (current.code === 'c' || /^[0-9.,]/.test(rest[i + 2] || ''));
     const isStart =
       ch === '$' &&
       next !== undefined &&
       /[0-9A-Za-z]/.test(next) &&
-      !(current && current.value.length === 0);
+      !isCurrencyLiteral;
 
     if (isStart) {
       if (current) {
@@ -232,12 +239,17 @@ export default function MarcBreakerView({
   useEffect(() => {
     if (!recordIsbn) return;
     const controller = new AbortController();
-    fetchBookCoverApi(recordIsbn, controller.signal).then((res) => {
-      if (!controller.signal.aborted && res.found && res.url) {
-        setCoverResult({ isbn: recordIsbn, url: res.url, source: res.source });
-      }
-    });
-    return () => controller.abort();
+    const timer = setTimeout(() => {
+      fetchBookCoverApi(recordIsbn, controller.signal).then((res) => {
+        if (!controller.signal.aborted && res.found && res.url) {
+          setCoverResult({ isbn: recordIsbn, url: res.url, source: res.source });
+        }
+      });
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [recordIsbn]);
 
   const activeCover = coverResult && coverResult.isbn === recordIsbn ? coverResult : null;
@@ -314,22 +326,27 @@ export default function MarcBreakerView({
         else nextSfs.unshift({ id: generateId(), code: 'a', value: hit.label });
 
         let nextInd2 = f.ind2;
+        let finalSfs = nextSfs;
         if (hit.scheme === 'fast' && (f.tag === '650' || f.tag === '651')) {
           nextInd2 = '7';
-          const idx2 = nextSfs.findIndex((s) => s.code === '2');
-          if (idx2 >= 0) nextSfs[idx2].value = 'fast';
-          else nextSfs.push({ id: generateId(), code: '2', value: 'fast' });
+          const idx2 = finalSfs.findIndex((s) => s.code === '2');
+          if (idx2 >= 0) finalSfs[idx2].value = 'fast';
+          else finalSfs.push({ id: generateId(), code: '2', value: 'fast' });
         } else if (hit.scheme === 'lcsh' && (f.tag === '650' || f.tag === '651')) {
           nextInd2 = '0';
+          // Remove stale `$2fast` when switching from FAST back to LCSH
+          finalSfs = finalSfs.filter(
+            (s) => !(s.code === '2' && s.value.trim().toLowerCase() === 'fast'),
+          );
         }
 
         const uriVal = hit.fastCode || hit.uri;
         if (uriVal) {
-          const idx0 = nextSfs.findIndex((s) => s.code === '0');
-          if (idx0 >= 0) nextSfs[idx0].value = uriVal;
-          else nextSfs.push({ id: generateId(), code: '0', value: uriVal });
+          const idx0 = finalSfs.findIndex((s) => s.code === '0');
+          if (idx0 >= 0) finalSfs[idx0].value = uriVal;
+          else finalSfs.push({ id: generateId(), code: '0', value: uriVal });
         }
-        return { ...f, ind2: nextInd2, subfields: nextSfs };
+        return { ...f, ind2: nextInd2, subfields: finalSfs };
       }),
     }));
     setAuthFieldId(null);
@@ -368,12 +385,18 @@ export default function MarcBreakerView({
   }, [onSaveEdit, recordIndex, structured]);
 
   const handleApplyRaw = useCallback(() => {
-    const hasMarcLine = rawDraft
-      .split(/\r?\n/)
-      .some((l) => /^=[0-9A-Za-z]{3}(?:\s|$)/.test(l.trimEnd()));
+    const rawLines = rawDraft.split(/\r?\n/);
+    const hasMarcLine = rawLines.some((l) => /^=[0-9A-Za-z]{3}(?:\s|$)/.test(l.trimEnd()));
     if (!hasMarcLine) {
       setValidationError(
         'Raw MARC text must include at least one valid field line starting with =TAG (e.g. =LDR or =245).',
+      );
+      return;
+    }
+    const ldrCount = rawLines.filter((l) => /^=LDR(?:\s|$)/.test(l.trimEnd())).length;
+    if (ldrCount > 1) {
+      setValidationError(
+        `Raw Breaker edits 1 record at a time (found ${ldrCount} =LDR headers). Keep only 1 record here, or use "+ New" / Copy-Cataloging to add extra records.`,
       );
       return;
     }
@@ -417,10 +440,21 @@ export default function MarcBreakerView({
         if (f.id !== fieldId) return f;
         const nextTag = patch.tag !== undefined ? patch.tag : f.tag;
         const nextIsControl = CONTROL_TAGS.has(nextTag);
+        const preservedControlValue =
+          nextIsControl && !f.isControl && patch.value === undefined
+            ? f.subfields
+                .map((sf) => sf.value)
+                .filter(Boolean)
+                .join(' ')
+                .trim()
+            : patch.value !== undefined
+              ? patch.value
+              : f.value;
         return {
           ...f,
           ...patch,
           isControl: nextIsControl,
+          value: preservedControlValue,
           subfields:
             !nextIsControl && f.subfields.length === 0
               ? [{ id: generateId(), code: 'a', value: f.value }]
@@ -455,9 +489,15 @@ export default function MarcBreakerView({
   const handleDeleteSubfield = (fieldId: string, sfId: string) => {
     mutateStructured((prev) => ({
       ...prev,
-      fields: prev.fields.map((f) =>
-        f.id === fieldId ? { ...f, subfields: f.subfields.filter((sf) => sf.id !== sfId) } : f,
-      ),
+      fields: prev.fields.map((f) => {
+        if (f.id !== fieldId) return f;
+        const remaining = f.subfields.filter((sf) => sf.id !== sfId);
+        // Never leave a variable datafield with 0 subfields (invalid empty datafield like `=650  \0`)
+        if (remaining.length === 0) {
+          return { ...f, subfields: [{ id: generateId(), code: 'a', value: '' }] };
+        }
+        return { ...f, subfields: remaining };
+      }),
     }));
   };
 

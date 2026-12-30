@@ -2,6 +2,7 @@ import express from 'express';
 import { promises as fs } from 'fs';
 import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
 import { buildDublinCoreXlsxBuffer } from '../lib/dublinCoreUtils.js';
+import { parseEnrichedOverlay } from '../lib/dublinCoreToMarc.js';
 import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
 import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
 import {
@@ -64,6 +65,10 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const query = String(req.body.query || '').trim();
     const yearFrom = String(req.body.yearFrom || '').trim();
     const yearTo = String(req.body.yearTo || '').trim();
+    const { enrichedHeader, patches } = parseEnrichedOverlay(
+      req.body.enrichedHeader,
+      req.body.patches,
+    );
 
     const {
       header,
@@ -72,6 +77,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       offset: safeOffset,
       limit: safeLimit,
       filteredCount,
+      activeFilteredCount,
       recordCount,
       originalRecordCount,
       duplicateCount,
@@ -96,6 +102,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       customColumns: req.body.customColumns,
       bulkFill: req.body.bulkFill,
       cellEdits: req.body.cellEdits,
+      enrichedHeader,
+      patches,
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
@@ -109,6 +117,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       recordCount,
       originalRecordCount,
       filteredCount,
+      activeFilteredCount,
       offset: safeOffset,
       limit: safeLimit,
       rowIndices,

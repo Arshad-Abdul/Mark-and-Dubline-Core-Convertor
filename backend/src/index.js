@@ -44,6 +44,8 @@ app.use(
               'data:',
               'blob:',
               'https://covers.openlibrary.org',
+              'https://archive.org',
+              'https://*.archive.org',
               'https://books.google.com',
               'https://books.googleusercontent.com',
             ],
@@ -64,7 +66,7 @@ const allowedOrigins = process.env.CORS_ORIGIN
 
 app.use(
   cors({
-    origin: allowedOrigins ? allowedOrigins : true,
+    origin: allowedOrigins ? allowedOrigins : isProd ? false : true,
     exposedHeaders: [
       'Content-Disposition',
       'X-Record-Count',
@@ -100,6 +102,9 @@ app.use('/api/marc/enrich', outboundLimiter);
 app.use('/api/open-apis/copy-catalog', outboundLimiter);
 app.use('/api/open-apis/scholarly-import', outboundLimiter);
 app.use('/api/open-apis/enrich-dc', outboundLimiter);
+app.use('/api/open-apis/authority', outboundLimiter);
+app.use('/api/open-apis/cover', outboundLimiter);
+app.use('/api/open-apis/search-authors', outboundLimiter);
 app.delete('/api/session/:id', async (req, res) => {
   await deleteSessionBuffer(req.params.id).catch(() => {});
   res.json({ ok: true });
@@ -147,7 +152,12 @@ app.use((err, _req, res, _next) => {
 
   const status = err?.status || err?.statusCode || 500;
   res.status(status).json({
-    error: status >= 500 ? (err?.message || 'Internal server error.') : (err?.message || 'Request failed.'),
+    error:
+      status >= 500
+        ? isProd
+          ? 'Internal server error.'
+          : err?.message || 'Internal server error.'
+        : err?.message || 'Request failed.',
   });
 });
 

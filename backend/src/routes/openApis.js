@@ -220,6 +220,7 @@ async function loadBaseDublinCoreGrid(req) {
       deduplicate,
       dedupMatchBy,
       dedupStrategy,
+      skipCsv: true,
     });
   } else if (sourceModule === 'wos') {
     baseGrid = await wosToDublinCoreCsv(fileBuffer, {
@@ -230,6 +231,7 @@ async function loadBaseDublinCoreGrid(req) {
       deduplicate,
       dedupMatchBy,
       dedupStrategy,
+      skipCsv: true,
     });
   } else {
     baseGrid = citationsToDublinCore(fileBuffer, {
@@ -239,6 +241,7 @@ async function loadBaseDublinCoreGrid(req) {
       deduplicate,
       dedupMatchBy,
       dedupStrategy,
+      skipCsv: true,
     });
   }
 
@@ -257,8 +260,19 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
     const startRow = Math.max(0, parseInt(req.body.startRow || '0', 10) || 0);
     const maxRows = Math.min(50, Math.max(1, parseInt(req.body.maxRows || '25', 10) || 25));
 
+    // Apply user edits / bulk fills / custom columns BEFORE enrichment so manually fixed DOIs/titles are used!
+    const preEdited = applyDublinCoreUserTransforms(baseGrid.header, baseGrid.rows, {
+      collectionHandle: req.body.collectionHandle,
+      customColumns: req.body.customColumns,
+      bulkFill: req.body.bulkFill,
+      cellEdits: req.body.cellEdits,
+      filterRows: false,
+      applyColumnFilter: false,
+    });
+
+    const isDownload = req.body.download === 'true';
     const enriched = await enrichDublinCoreGrid(
-      { header: baseGrid.header, rows: baseGrid.rows },
+      { header: preEdited.allHeader, rows: preEdited.allRows },
       {
         enrichAbstracts: req.body.enrichAbstracts !== 'false',
         enrichUnpaywall: req.body.enrichUnpaywall !== 'false',
@@ -267,10 +281,12 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
         verifyDoaj: req.body.verifyDoaj !== 'false',
         startRow,
         maxRows,
+        deletedIndices: req.body.deletedIndices,
+        includeCsv: isDownload,
       },
     );
 
-    if (req.body.download === 'true') {
+    if (isDownload) {
       const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
       const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
       setDownloadHeaders(res, `${baseName}_enriched_dublin_core.csv`, getCsvContentType(csvEncoding));
@@ -458,8 +474,22 @@ router.post('/merge-files', uploadMulti.array('files', MAX_BATCH_FILES), async (
       });
     }
 
+    const allowedExtsByModule = {
+      scopus: new Set(['csv', 'tsv', 'txt', 'xlsx', 'xls']),
+      wos: new Set(['csv', 'tsv', 'txt', 'xlsx', 'xls']),
+      delimited: new Set(['csv', 'tsv', 'txt', 'xlsx', 'xls']),
+      citations: new Set(['bib', 'bibtex', 'ris', 'txt']),
+    };
+    const allowedExts = allowedExtsByModule[moduleName];
+
     const loaded = [];
     for (const f of req.files) {
+      const ext = String(f.originalname || '').split('.').pop()?.toLowerCase() || '';
+      if (!allowedExts.has(ext)) {
+        return res.status(400).json({
+          error: `Unsupported file type ".${ext || '?'}" for ${moduleName} merge (${f.originalname}).`,
+        });
+      }
       loaded.push({
         buffer: await fs.readFile(f.path),
         originalname: f.originalname,
@@ -470,7 +500,20 @@ router.post('/merge-files', uploadMulti.array('files', MAX_BATCH_FILES), async (
     setDownloadHeaders(res, merged.filename, merged.mimeType);
     res.setHeader('X-File-Count', String(merged.fileCount));
     res.setHeader('X-Record-Count', String(merged.totalRecords));
-    res.setHeader('X-Merged-Breakdown', encodeURIComponent(JSON.stringify(merged.perFile)));
+    // Cap X-Merged-Breakdown header to <= 2048 encoded bytes so Nginx never triggers 502 Bad Gateway
+    let breakdownList = merged.perFile.map((p) => ({
+      filename: String(p.filename || '').slice(0, 60),
+      records: p.records,
+    }));
+    let encodedBreakdown = encodeURIComponent(JSON.stringify(breakdownList));
+    while (encodedBreakdown.length > 2048 && breakdownList.length > 1) {
+      breakdownList = breakdownList.slice(0, breakdownList.length - 1);
+      const omitted = merged.perFile.length - breakdownList.length;
+      encodedBreakdown = encodeURIComponent(
+        JSON.stringify([...breakdownList, { filename: `+${omitted} more file(s)`, records: 0 }]),
+      );
+    }
+    res.setHeader('X-Merged-Breakdown', encodedBreakdown.slice(0, 2048));
     return res.send(merged.buffer);
   } catch (err) {
     console.error(err);

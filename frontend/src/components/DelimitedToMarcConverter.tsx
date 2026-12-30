@@ -32,7 +32,11 @@ import {
   loadSavedDelimitedPresets,
   saveDelimitedPresets,
 } from '../constants/delimitedPresets';
-import { loadLibraryDefaults } from '../constants/marcPresets';
+import {
+  LIBRARY_DEFAULTS_EVENT,
+  LIBRARY_DEFAULTS_STORAGE_KEY,
+  loadLibraryDefaults,
+} from '../constants/marcPresets';
 import {
   BARCODE_PAD_OPTIONS,
   formatPreviewBarcode,
@@ -52,6 +56,8 @@ import type {
   DelimitedMappingPreset,
   DuplicateGroup,
   HistoryEntry,
+  Koha952ActionMode,
+  LibraryDefaults,
   MarcDedupMatchBy,
   MarcDedupStrategy,
   ServerLimits,
@@ -117,6 +123,9 @@ export default function DelimitedToMarcConverter({
 
   const [recordCount, setRecordCount] = useState(0);
   const [filteredCount, setFilteredCount] = useState(0);
+  const [activeFilteredCount, setActiveFilteredCount] = useState(0);
+  const [previewWarnings, setPreviewWarnings] = useState<string[]>([]);
+  const [showWarningsBanner, setShowWarningsBanner] = useState(false);
   const [previewOffset, setPreviewOffset] = useState(0);
   const [previewLimit, setPreviewLimit] = useState(50);
   const [previewQuery, setPreviewQuery] = useState('');
@@ -160,11 +169,12 @@ export default function DelimitedToMarcConverter({
   const [enrichByIsbn, setEnrichByIsbn] = useState(false);
   const [includeCoverLink, setIncludeCoverLink] = useState(false);
   const [enrichLimit, setEnrichLimit] = useState(50);
-  const [kohaItemType942c, setKohaItemType942c] = useState('BK');
+  const [kohaItemType942c, setKohaItemType942c] = useState(() => loadLibraryDefaults().printItemType);
   const [defaultKoha952, setDefaultKoha952] = useState<DefaultKoha952Config>(() => {
     const lib = loadLibraryDefaults();
     return {
       enabled: false,
+      actionMode: 'add',
       homeBranch: lib.homeBranch,
       holdingBranch: lib.homeBranch,
       location: lib.location,
@@ -176,6 +186,7 @@ export default function DelimitedToMarcConverter({
       barcodeStart: '1',
       barcodeStep: '1',
       barcodePadDigits: 0,
+      barcodeCopySeparator: '-C',
       copiesPerRecord: 1,
       autoCopyNumber: false,
       autoPriceFrom020c: false,
@@ -185,6 +196,7 @@ export default function DelimitedToMarcConverter({
     };
   });
   const [extra952Code, setExtra952Code] = useState('z');
+  const [custom952Code, setCustom952Code] = useState('');
   const [extra952Val, setExtra952Val] = useState('');
   const [showSplitPanel, setShowSplitPanel] = useState(false);
   const [splitChunkSize, setSplitChunkSize] = useState(1000);
@@ -211,6 +223,51 @@ export default function DelimitedToMarcConverter({
   useEffect(() => {
     koha942Ref.current = kohaItemType942c;
   }, [kohaItemType942c]);
+
+  // Live-sync Library Defaults saved in MARC21 Workbench into Excel/CSV -> MARC
+  useEffect(() => {
+    const applyLibDefaults = (lib: LibraryDefaults) => {
+      setKohaItemType942c((prev) => (!prev || prev === 'BK' ? lib.printItemType : prev));
+      setDefaultKoha952((prev) =>
+        prev.enabled
+          ? prev
+          : {
+              ...prev,
+              homeBranch: lib.homeBranch,
+              holdingBranch: lib.homeBranch,
+              location: lib.location,
+              itemType: lib.printItemType,
+            },
+      );
+    };
+    const onCustom = (e: Event) => {
+      const detail = (e as CustomEvent<LibraryDefaults>).detail;
+      if (detail) applyLibDefaults(detail);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LIBRARY_DEFAULTS_STORAGE_KEY) applyLibDefaults(loadLibraryDefaults());
+    };
+    window.addEventListener(LIBRARY_DEFAULTS_EVENT, onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(LIBRARY_DEFAULTS_EVENT, onCustom);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  // Warn before accidental browser refresh when mappings/edits/deletions exist
+  useEffect(() => {
+    const hasUnsavedWork =
+      Boolean(file) &&
+      (Object.keys(cellEdits).length > 0 || deletedIndices.size > 0 || defaultKoha952.enabled);
+    if (!hasUnsavedWork) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [cellEdits, defaultKoha952.enabled, deletedIndices.size, file]);
 
   useEffect(() => {
     return () => {
@@ -247,6 +304,9 @@ export default function DelimitedToMarcConverter({
         setSelectedIndices(new Set());
         setRecordCount(0);
         setFilteredCount(0);
+        setActiveFilteredCount(0);
+        setPreviewWarnings([]);
+        setShowWarningsBanner(false);
         setPreviewOffset(0);
         setPreviewQuery('');
         setYearFrom('');
@@ -313,6 +373,8 @@ export default function DelimitedToMarcConverter({
           if (data.sessionId) sessionIdRef.current = data.sessionId;
           setRecordCount(data.recordCount || data.totalRecords || 0);
           setFilteredCount(data.filteredRecords ?? data.recordCount ?? data.totalRecords ?? 0);
+          setActiveFilteredCount(data.activeFilteredRecords ?? data.filteredRecords ?? data.recordCount ?? 0);
+          setPreviewWarnings(Array.isArray(data.warnings) ? data.warnings : []);
           setMappings(data.mappings || []);
           setPreviewMrk(data.previewMrk || '');
           setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
@@ -338,6 +400,15 @@ export default function DelimitedToMarcConverter({
     async (picked: File[], append: boolean) => {
       const valid = picked.filter(Boolean);
       if (valid.length === 0) return;
+      if (
+        file &&
+        (Object.keys(cellEdits).length > 0 || deletedIndices.size > 0 || mappings.length > 0)
+      ) {
+        const msg = append
+          ? 'Merging additional spreadsheet(s) will re-inspect columns and reset current mappings, inline row edits, and row deletions. Continue?'
+          : 'Replacing the spreadsheet will reset current mappings, inline row edits, and row deletions. Continue?';
+        if (!window.confirm(msg)) return;
+      }
       const combined = append && sourceFiles.length > 0 ? [...sourceFiles, ...valid] : valid;
       const limitErr = validateFilesAgainstLimits(combined, limits);
       if (limitErr) {
@@ -361,7 +432,7 @@ export default function DelimitedToMarcConverter({
         setIsMergingFiles(false);
       }
     },
-    [inspectFile, limits, sourceFiles],
+    [cellEdits, deletedIndices.size, file, inspectFile, limits, mappings.length, sourceFiles],
   );
 
   const appendBuildParams = useCallback(
@@ -391,7 +462,20 @@ export default function DelimitedToMarcConverter({
         form.append('kohaItemType942c', kohaItemType942c.trim());
       }
       if (defaultKoha952.enabled) {
-        form.append('defaultKoha952', JSON.stringify(defaultKoha952));
+        // Auto-include any pending typed extra 952 subfield even if user forgot to click '+'
+        const pendingCode =
+          extra952Code === '__custom__'
+            ? custom952Code.trim().replace(/^\$/, '').slice(0, 1)
+            : extra952Code;
+        const pendingVal = extra952Val.trim();
+        const effectiveExtra =
+          pendingVal && /^[0-9A-Za-z]$/.test(pendingCode)
+            ? [
+                ...(defaultKoha952.extraSubfields || []).filter((x) => x.code !== pendingCode),
+                { code: pendingCode, value: pendingVal },
+              ]
+            : defaultKoha952.extraSubfields || [];
+        form.append('defaultKoha952', JSON.stringify({ ...defaultKoha952, extraSubfields: effectiveExtra }));
       }
       if (Object.keys(cellEdits).length > 0) {
         form.append('cellEdits', JSON.stringify(cellEdits));
@@ -399,12 +483,15 @@ export default function DelimitedToMarcConverter({
     },
     [
       cellEdits,
+      custom952Code,
       dedupMatchBy,
       dedupStrategy,
       deduplicate,
       defaultKoha952,
       enrichByIsbn,
       enrichLimit,
+      extra952Code,
+      extra952Val,
       fix245Indicators,
       generate008,
       generateLeader,
@@ -427,6 +514,7 @@ export default function DelimitedToMarcConverter({
       },
       nextYearFrom = yearFrom,
       nextYearTo = yearTo,
+      skipEnrich = false,
     ) => {
       if (!file) return;
       previewAbortRef.current?.abort();
@@ -435,11 +523,14 @@ export default function DelimitedToMarcConverter({
       setIsPreviewing(true);
       setError(null);
       try {
+        const deletedArr = Array.from(deletedIndices);
         const send = async (useSession: string | null) => {
           const form = new FormData();
           if (useSession) form.append('sessionId', useSession);
           else form.append('file', file);
           appendBuildParams(form, dedupOverrides);
+          if (skipEnrich) form.append('skipEnrich', 'true');
+          if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
           form.append('offset', String(nextOffset));
           form.append('limit', String(nextLimit));
           if (nextQuery.trim()) form.append('query', nextQuery.trim());
@@ -463,6 +554,10 @@ export default function DelimitedToMarcConverter({
         if (data.sessionId) sessionIdRef.current = data.sessionId;
         setRecordCount((prev) => data.totalRecords ?? prev);
         setFilteredCount((prev) => data.filteredRecords ?? data.totalRecords ?? prev);
+        setActiveFilteredCount(
+          data.activeFilteredRecords ?? data.filteredRecords ?? data.totalRecords ?? 0,
+        );
+        if (Array.isArray(data.warnings)) setPreviewWarnings(data.warnings);
         setPreviewMrk(data.previewMrk || '');
         setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
         setPreviewRowData(indexRowData(data.previewRowData));
@@ -478,14 +573,22 @@ export default function DelimitedToMarcConverter({
         if (!controller.signal.aborted) setIsPreviewing(false);
       }
     },
-    [appendBuildParams, file, previewLimit, previewOffset, previewQuery, yearFrom, yearTo],
+    [appendBuildParams, deletedIndices, file, previewLimit, previewOffset, previewQuery, yearFrom, yearTo],
   );
 
   // Auto-refresh Live .mrk Preview / Duplicates Inspector whenever MARC options, edits, filters, or mappings change
   useEffect(() => {
     if ((activeView !== 'preview' && activeView !== 'duplicates') || !file || mappings.length === 0) return;
     const timer = setTimeout(() => {
-      refreshMarcPreview(previewOffset, previewLimit, previewQuery, undefined, yearFrom, yearTo);
+      refreshMarcPreview(
+        previewOffset,
+        previewLimit,
+        previewQuery,
+        undefined,
+        yearFrom,
+        yearTo,
+        activeView === 'duplicates',
+      );
     }, 220);
     return () => clearTimeout(timer);
   }, [
@@ -592,7 +695,7 @@ export default function DelimitedToMarcConverter({
     setSelectedIndices(new Set());
   };
 
-  const handleOpenInWorkbench = async () => {
+  const handleOpenInWorkbench = async (filteredOnly = false) => {
     if (!file || !onOpenInMarcWorkbench) return;
     setIsOpeningWorkbench(true);
     setError(null);
@@ -606,16 +709,28 @@ export default function DelimitedToMarcConverter({
         form.append('outputFormat', 'mrk');
         appendBuildParams(form);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (filteredOnly) {
+          if (previewQuery.trim()) form.append('filterQuery', previewQuery.trim());
+          if (yearFrom.trim()) form.append('yearFrom', yearFrom.trim());
+          if (yearTo.trim()) form.append('yearTo', yearTo.trim());
+        }
         return fetch(apiUrl('/api/delimited-to-marc/convert'), { method: 'POST', body: form });
       };
       let res = await send(sessionIdRef.current);
-      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (res.status === 410 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        res = await send(null);
+      }
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not build MARC21 records'));
       const blob = await res.blob();
       const baseName = file.name.replace(/\.[^.]+$/, '') || 'mapped_records';
-      const mrkFile = new File([blob], `${baseName}_mapped.mrk`, {
-        type: 'text/plain;charset=utf-8',
-      });
+      const mrkFile = new File(
+        [blob],
+        `${baseName}${filteredOnly ? '_filtered' : ''}_mapped.mrk`,
+        {
+          type: 'text/plain;charset=utf-8',
+        },
+      );
       onOpenInMarcWorkbench(mrkFile, 'Excel/CSV → MARC');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to open in MARC21 Workbench.');
@@ -648,7 +763,10 @@ export default function DelimitedToMarcConverter({
         return fetch(apiUrl('/api/delimited-to-marc/convert'), { method: 'POST', body: form });
       };
       let res = await send(sessionIdRef.current);
-      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (res.status === 410 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        res = await send(null);
+      }
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Conversion failed'));
 
       const ext = outputFormat === 'marcxml' ? 'xml' : outputFormat;
@@ -695,19 +813,36 @@ export default function DelimitedToMarcConverter({
         form.append('chunkSize', String(Math.max(1, splitChunkSize)));
         appendBuildParams(form);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
+        if (previewQuery.trim()) form.append('filterQuery', previewQuery.trim());
+        if (yearFrom.trim()) form.append('yearFrom', yearFrom.trim());
+        if (yearTo.trim()) form.append('yearTo', yearTo.trim());
         return fetch(apiUrl('/api/delimited-to-marc/split'), { method: 'POST', body: form });
       };
       let res = await send(sessionIdRef.current);
-      if (res.status === 410 && sessionIdRef.current) res = await send(null);
+      if (res.status === 410 && sessionIdRef.current) {
+        sessionIdRef.current = null;
+        res = await send(null);
+      }
       if (!res.ok) throw new Error(await readErrorMessage(res, 'Split export failed'));
 
       const fallback = `${file.name.replace(/\.[^.]+$/, '')}_split.zip`;
       const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback);
       const parts = Number(res.headers.get('X-File-Count') || '1');
       const count = Number(res.headers.get('X-Record-Count') || recordCount);
+      const warningsCount = Number(res.headers.get('X-Warnings-Count') || '0');
       const blob = await res.blob();
       downloadBlob(blob, filename);
       setSuccess(`Split ${count.toLocaleString()} records into ${parts} ${outputFormat.toUpperCase()} files → ${filename}`);
+      onRecordHistory({
+        id: generateId(),
+        tool: 'delimited',
+        filename: file.name,
+        outputFilename: filename,
+        outputLabel: `Split ${parts}× ${outputFormat.toUpperCase()} (.zip)`,
+        recordCount: count,
+        warningsCount,
+        timestamp: Date.now(),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Split export failed.');
     } finally {
@@ -1455,8 +1590,24 @@ export default function DelimitedToMarcConverter({
                   deletedIndices={deletedIndices}
                   onDeleteIndices={handleBulkDeleteIndices}
                   onRestoreIndices={handleBulkRestoreIndices}
+                  onKeepOnlyIndex={(keepIdx, allIndices) => {
+                    const toDelete = allIndices.filter((i) => i !== keepIdx);
+                    setDeletedIndices((prev) => {
+                      const next = new Set(prev);
+                      next.delete(keepIdx);
+                      for (const i of toDelete) next.add(i);
+                      return next;
+                    });
+                    setSelectedIndices((prev) => {
+                      const next = new Set(prev);
+                      for (const i of toDelete) next.delete(i);
+                      return next;
+                    });
+                  }}
                   onInspectRecord={(rowIdx) => {
                     setPreviewQuery('');
+                    setYearFrom('');
+                    setYearTo('');
                     setPreviewOffset(Math.floor(rowIdx / previewLimit) * previewLimit);
                     setActiveView('preview');
                   }}
@@ -1481,10 +1632,10 @@ export default function DelimitedToMarcConverter({
                       setPreviewOffset(0);
                     }}
                     onExportFiltered={
-                      hasFilter && filteredCount > 0 ? () => void handleExport(true) : undefined
+                      hasFilter && activeFilteredCount > 0 ? () => void handleExport(true) : undefined
                     }
                     isExportingFiltered={isExportingFiltered}
-                    exportFilteredLabel={`Export ${outputFormat.toUpperCase()} Matches`}
+                    exportFilteredLabel={`Export ${outputFormat.toUpperCase()} Matches (${activeFilteredCount})`}
                     onPageChange={(nextOffset, nextLimit) => {
                       setPreviewOffset(nextOffset);
                       if (nextLimit !== undefined) setPreviewLimit(nextLimit);
@@ -1537,6 +1688,35 @@ export default function DelimitedToMarcConverter({
                       setEditingRowIndex(null);
                     }}
                   />
+                  {previewWarnings.length > 0 && (
+                    <div className="px-3 py-1.5 border-b border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 shrink-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                          <span>
+                            {previewWarnings.length} MARC21 validation warning{previewWarnings.length === 1 ? '' : 's'} on this preview page
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowWarningsBanner((v) => !v)}
+                          className="underline text-amber-800 dark:text-amber-300 cursor-pointer"
+                        >
+                          {showWarningsBanner ? 'Hide' : 'Show details'}
+                        </button>
+                      </div>
+                      {showWarningsBanner && (
+                        <ul className="mt-1.5 max-h-28 overflow-auto space-y-0.5 font-mono text-[10.5px] list-disc pl-4">
+                          {previewWarnings.slice(0, 30).map((w, i) => (
+                            <li key={i}>{w}</li>
+                          ))}
+                          {previewWarnings.length > 30 && (
+                            <li className="italic">…and {previewWarnings.length - 30} more warnings</li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                   <div className="flex-1 overflow-auto p-3 flex flex-col gap-3">
                     {previewRecords.length > 0 ? (
                       previewRecords.map((rec) => {
@@ -1875,6 +2055,54 @@ export default function DelimitedToMarcConverter({
 
                 {defaultKoha952.enabled && (
                   <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                    <label className="col-span-2 flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">Action Mode</span>
+                      <select
+                        value={defaultKoha952.actionMode || 'add'}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({
+                            ...prev,
+                            actionMode: e.target.value as Koha952ActionMode,
+                          }))
+                        }
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      >
+                        <option value="add">Add new 952 item(s)</option>
+                        <option value="fillMissing">Fill missing subfields in existing 952</option>
+                        <option value="overwrite">Overwrite chosen subfields in existing 952</option>
+                      </select>
+                    </label>
+                    {(defaultKoha952.actionMode || 'add') === 'add' && (
+                      <>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-zinc-500">Copies / row</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={defaultKoha952.copiesPerRecord ?? 1}
+                            onChange={(e) =>
+                              setDefaultKoha952((prev) => ({
+                                ...prev,
+                                copiesPerRecord: Math.min(20, Math.max(1, parseInt(e.target.value || '1', 10) || 1)),
+                              }))
+                            }
+                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+                        <label className="flex items-end pb-1 gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(defaultKoha952.autoCopyNumber)}
+                            onChange={(e) =>
+                              setDefaultKoha952((prev) => ({ ...prev, autoCopyNumber: e.target.checked }))
+                            }
+                            className="accent-[#0F4C81]"
+                          />
+                          <span>Auto $t Copy #</span>
+                        </label>
+                      </>
+                    )}
                     <label className="flex flex-col gap-0.5">
                       <span className="text-[10px] text-zinc-500">$a Home Branch</span>
                       <input
@@ -1898,6 +2126,7 @@ export default function DelimitedToMarcConverter({
                         onChange={(e) =>
                           setDefaultKoha952((prev) => ({ ...prev, holdingBranch: e.target.value }))
                         }
+                        placeholder={(defaultKoha952.actionMode || 'add') === 'add' ? 'Same as $a' : '(keep)'}
                         className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                       />
                     </label>
@@ -1991,10 +2220,27 @@ export default function DelimitedToMarcConverter({
                             type="text"
                             inputMode="numeric"
                             value={defaultKoha952.barcodeStart}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^\d]/g, '');
+                              setDefaultKoha952((prev) => ({
+                                ...prev,
+                                barcodeStart: cleaned === '' ? '0' : cleaned,
+                              }));
+                            }}
+                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-zinc-500">Step</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={1000}
+                            value={defaultKoha952.barcodeStep || '1'}
                             onChange={(e) =>
                               setDefaultKoha952((prev) => ({
                                 ...prev,
-                                barcodeStart: e.target.value.replace(/[^\d]/g, '') || '1',
+                                barcodeStep: String(Math.max(1, parseInt(e.target.value || '1', 10) || 1)),
                               }))
                             }
                             className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
@@ -2019,17 +2265,37 @@ export default function DelimitedToMarcConverter({
                             ))}
                           </select>
                         </label>
+                        {defaultKoha952.barcodeMode === 'perRecordCopy' && (
+                          <label className="flex flex-col gap-0.5">
+                            <span className="text-[10px] text-zinc-500">Copy Suffix</span>
+                            <input
+                              type="text"
+                              value={defaultKoha952.barcodeCopySeparator ?? '-C'}
+                              onChange={(e) =>
+                                setDefaultKoha952((prev) => ({
+                                  ...prev,
+                                  barcodeCopySeparator: e.target.value,
+                                }))
+                              }
+                              placeholder="-C"
+                              className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            />
+                          </label>
+                        )}
                         <div className="col-span-2 px-1.5 py-1 rounded bg-[#F4F8FC] dark:bg-[#131C28] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
                           $p preview:{' '}
                           {(() => {
-                            const s = Math.max(0, parseInt(defaultKoha952.barcodeStart || '1', 10) || 1);
+                            const parsedS = parseInt(defaultKoha952.barcodeStart || '0', 10);
+                            const s = Number.isNaN(parsedS) ? 1 : Math.max(0, parsedS);
+                            const step = Math.max(1, parseInt(defaultKoha952.barcodeStep || '1', 10) || 1);
                             const p = defaultKoha952.barcodePrefix.trim();
                             const suf = (defaultKoha952.barcodeSuffix || '').trim();
                             const pad = defaultKoha952.barcodePadDigits ?? 0;
+                            const sep = defaultKoha952.barcodeCopySeparator ?? '-C';
                             const b1 = formatPreviewBarcode(s, p, suf, pad);
-                            const b2 = formatPreviewBarcode(s + 1, p, suf, pad);
+                            const b2 = formatPreviewBarcode(s + step, p, suf, pad);
                             return defaultKoha952.barcodeMode === 'perRecordCopy'
-                              ? `${b1}-C1, ${b2}-C1`
+                              ? `${b1}${sep}1, ${b1}${sep}2 → ${b2}${sep}1`
                               : `${b1} → ${b2}`;
                           })()}
                         </div>
@@ -2051,7 +2317,19 @@ export default function DelimitedToMarcConverter({
                               ${p.code}
                             </option>
                           ))}
+                          <option value="__custom__">Custom $</option>
                         </select>
+                        {extra952Code === '__custom__' && (
+                          <input
+                            type="text"
+                            maxLength={2}
+                            value={custom952Code}
+                            onChange={(e) => setCustom952Code(e.target.value.replace(/^\$/, '').slice(0, 1))}
+                            placeholder="x"
+                            aria-label="Custom subfield code"
+                            className="w-8 px-1 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-center text-[10.5px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        )}
                         <input
                           type="text"
                           value={extra952Val}
@@ -2070,18 +2348,24 @@ export default function DelimitedToMarcConverter({
                         )}
                         <button
                           type="button"
-                          disabled={!extra952Val.trim()}
+                          disabled={
+                            !extra952Val.trim() ||
+                            (extra952Code === '__custom__' && !/^[0-9A-Za-z]$/.test(custom952Code.trim()))
+                          }
                           onClick={() => {
+                            const code =
+                              extra952Code === '__custom__' ? custom952Code.trim().slice(0, 1) : extra952Code;
                             const val = extra952Val.trim();
-                            if (!val) return;
+                            if (!val || !/^[0-9A-Za-z]$/.test(code)) return;
                             setDefaultKoha952((prev) => ({
                               ...prev,
                               extraSubfields: [
-                                ...(prev.extraSubfields || []).filter((x) => x.code !== extra952Code),
-                                { code: extra952Code, value: val },
+                                ...(prev.extraSubfields || []).filter((x) => x.code !== code),
+                                { code, value: val },
                               ],
                             }));
                             setExtra952Val('');
+                            if (extra952Code === '__custom__') setCustom952Code('');
                           }}
                           className="px-1.5 py-0.5 rounded bg-[#0F4C81] dark:bg-blue-600 disabled:opacity-40 text-white font-mono text-[10.5px] cursor-pointer"
                         >
@@ -2245,32 +2529,44 @@ export default function DelimitedToMarcConverter({
               </button>
 
               {onOpenInMarcWorkbench && (
-                <HoverTip
-                  side="left"
-                  block
-                  heading="Advanced MARC21 Editing"
-                  text="Converts your mapped spreadsheet rows (with Koha 952/942, RDA, inline edits, optional ISBN enrichment & deletions applied) into .mrk and opens them straight inside MARC21 Workbench for Breaker editing, batch presets, authority lookup, and QA."
-                >
-                  <button
-                    type="button"
-                    onClick={handleOpenInWorkbench}
-                    disabled={
-                      isOpeningWorkbench ||
-                      mappedCount === 0 ||
-                      (recordCount > 0 && deletedIndices.size >= recordCount)
-                    }
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] disabled:opacity-45 text-[#0F4C81] dark:text-blue-300 font-medium text-xs cursor-pointer"
+                <div className="flex flex-col gap-1">
+                  <HoverTip
+                    side="left"
+                    block
+                    heading="Advanced MARC21 Editing"
+                    text="Converts your mapped spreadsheet rows (with Koha 952/942, RDA, inline edits, optional ISBN enrichment & deletions applied) into .mrk and opens them straight inside MARC21 Workbench for Breaker editing, batch presets, authority lookup, and QA."
                   >
-                    {isOpeningWorkbench ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {isOpeningWorkbench ? 'Opening Workbench…' : 'Open in MARC21 Workbench'}
-                    </span>
-                  </button>
-                </HoverTip>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenInWorkbench(false)}
+                      disabled={
+                        isOpeningWorkbench ||
+                        mappedCount === 0 ||
+                        (recordCount > 0 && deletedIndices.size >= recordCount)
+                      }
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] disabled:opacity-45 text-[#0F4C81] dark:text-blue-300 font-medium text-xs cursor-pointer"
+                    >
+                      {isOpeningWorkbench ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isOpeningWorkbench ? 'Opening Workbench…' : 'Open in MARC21 Workbench'}
+                      </span>
+                    </button>
+                  </HoverTip>
+                  {hasFilter && activeFilteredCount > 0 && activeFilteredCount < activeExportCount && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenInWorkbench(true)}
+                      disabled={isOpeningWorkbench || mappedCount === 0}
+                      className="w-full py-1 px-2 rounded border border-[#0F4C81]/40 dark:border-blue-500/40 bg-[#F4F8FC] dark:bg-[#141D28] hover:border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[11px] font-medium cursor-pointer disabled:opacity-45"
+                    >
+                      Open Filtered Subset ({activeFilteredCount.toLocaleString()}) in Workbench →
+                    </button>
+                  )}
+                </div>
               )}
 
               {/* File Split for Koha Staging (.zip) (#12) */}

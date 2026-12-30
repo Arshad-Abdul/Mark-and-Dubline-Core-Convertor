@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   BookMarked,
   Check,
@@ -87,6 +88,7 @@ interface CitationPreview {
   recordCount: number;
   originalRecordCount: number;
   filteredCount?: number;
+  activeFilteredCount?: number;
   offset?: number;
   limit?: number;
   rowIndices?: number[];
@@ -104,6 +106,9 @@ interface CitationPreview {
   previewMrk: string;
   marcRecords?: CitationMarcPreviewRecord[];
   marcPreviewCount?: number;
+  marcFilteredCount?: number;
+  marcOffset?: number;
+  marcLimit?: number;
 }
 
 interface LiveFetchMeta {
@@ -240,6 +245,23 @@ export default function CitationConverter({
     };
   }, []);
 
+  const hasPendingWork =
+    deletedIndices.size > 0 ||
+    Object.keys(cellEdits).length > 0 ||
+    Object.keys(bulkFill).length > 0 ||
+    customColumns.length > 0 ||
+    Boolean(enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0);
+
+  useEffect(() => {
+    if (!file || !hasPendingWork) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [file, hasPendingWork]);
+
   const fetchPreview = useCallback(
     (
       targetFile: File | null,
@@ -341,7 +363,7 @@ export default function CitationConverter({
         })
         .catch((err) => {
           if (!controller.signal.aborted) {
-            setPreview(null);
+            if (!useCachedSession) setPreview(null);
             setError(err instanceof Error ? err.message : 'Unable to parse BibTeX/RIS file.');
           }
         })
@@ -358,16 +380,17 @@ export default function CitationConverter({
       preserveLiveMeta = false,
       mergedSources?: File[],
       breakdown?: Array<{ filename: string; records: number }>,
+      initialRetracted: number[] = [],
     ) => {
       if (!next && file) {
-        const hasPendingWork =
+        const pendingWork =
           deletedIndices.size > 0 ||
           Object.keys(cellEdits).length > 0 ||
           Object.keys(bulkFill).length > 0 ||
           customColumns.length > 0 ||
           Boolean(enrichedOverlayRef.current && Object.keys(enrichedOverlayRef.current.patches).length > 0);
         if (
-          hasPendingWork &&
+          pendingWork &&
           !window.confirm(
             'Clear loaded citations along with your edits, deleted rows, and Open APIs enrichment?',
           )
@@ -398,7 +421,7 @@ export default function CitationConverter({
       setYearTo('');
       enrichedOverlayRef.current = null;
       setEnrichedOverlay(null);
-      setRetractedIndices([]);
+      setRetractedIndices(initialRetracted);
       setDeletedIndices(new Set());
       setSelectedIndices(new Set());
       setCustomColumns([]);
@@ -428,7 +451,7 @@ export default function CitationConverter({
           bulkFill: {},
           cellEdits: {},
           deletedIndices: new Set(),
-          retractedIndices: [],
+          retractedIndices: initialRetracted,
         },
       );
     },
@@ -438,6 +461,17 @@ export default function CitationConverter({
   const handleIncomingFiles = useCallback(
     async (incomingList: File[], append = false) => {
       if (!incomingList || incomingList.length === 0) return;
+      if (
+        file &&
+        hasPendingWork &&
+        !window.confirm(
+          append
+            ? 'Merging additional files resets your inline edits, deleted rows, custom columns, and Open APIs enrichment. Continue?'
+            : 'Replacing the loaded file will discard your inline edits, deleted rows, custom columns, and Open APIs enrichment. Continue?',
+        )
+      ) {
+        return;
+      }
       const combined = append ? [...sourceFiles, ...incomingList] : [...incomingList];
       if (combined.length === 1) {
         handleSelectFile(combined[0]);
@@ -462,7 +496,7 @@ export default function CitationConverter({
         setIsMergingFiles(false);
       }
     },
-    [handleSelectFile, limits, sourceFiles],
+    [file, handleSelectFile, hasPendingWork, limits, sourceFiles],
   );
 
   const handleDeduplicateChange = (
@@ -470,6 +504,18 @@ export default function CitationConverter({
     nextMatchBy: DcDedupMatchBy = dedupMatchBy,
     nextStrategy: DcDedupStrategy = dedupStrategy,
   ) => {
+    const hasDedupAffectedWork =
+      deletedIndices.size > 0 ||
+      Object.keys(cellEdits).length > 0 ||
+      Boolean(enrichedOverlayRef.current && Object.keys(enrichedOverlayRef.current.patches).length > 0);
+    if (
+      hasDedupAffectedWork &&
+      !window.confirm(
+        'Changing deduplication settings resets row indices (clearing inline edits, manual deletions, and Open APIs enrichment). Continue?',
+      )
+    ) {
+      return;
+    }
     setDeduplicate(checked);
     setDedupMatchBy(nextMatchBy);
     setDedupStrategy(nextStrategy);
@@ -508,7 +554,7 @@ export default function CitationConverter({
       for (const idx of indices) cleaned.delete(idx);
       return cleaned;
     });
-    if (file && activeView === 'qa') {
+    if (file) {
       fetchPreview(
         file,
         maxAuthors,
@@ -531,7 +577,36 @@ export default function CitationConverter({
     const next = new Set(deletedIndices);
     for (const idx of indices) next.delete(idx);
     setDeletedIndices(next);
-    if (file && activeView === 'qa') {
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { deletedIndices: next },
+      );
+    }
+  };
+
+  const handleKeepOnlyIndex = (keepIdx: number, allIndices: number[]) => {
+    const next = new Set(deletedIndices);
+    next.delete(keepIdx);
+    const toRemove = allIndices.filter((i) => i !== keepIdx);
+    for (const idx of toRemove) next.add(idx);
+    setDeletedIndices(next);
+    setSelectedIndices((prev) => {
+      const cleaned = new Set(prev);
+      for (const idx of toRemove) cleaned.delete(idx);
+      return cleaned;
+    });
+    if (file) {
       fetchPreview(
         file,
         maxAuthors,
@@ -560,10 +635,27 @@ export default function CitationConverter({
   };
 
   const handleEditCell = (rowIdx: number, colName: string, nextValue: string) => {
-    setCellEdits((prev) => ({
-      ...prev,
-      [rowIdx]: { ...(prev[rowIdx] || {}), [colName]: nextValue },
-    }));
+    const nextEdits: DcCellEditsMap = {
+      ...cellEdits,
+      [rowIdx]: { ...(cellEdits[rowIdx] || {}), [colName]: nextValue },
+    };
+    setCellEdits(nextEdits);
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { cellEdits: nextEdits },
+      );
+    }
   };
 
   const editedCellsCount = useMemo(() => {
@@ -680,28 +772,78 @@ export default function CitationConverter({
   };
 
   const toggleDeleteRow = (idx: number) => {
-    setDeletedIndices((prev) => {
-      const next = new Set(prev);
-      if (next.has(idx)) next.delete(idx);
-      else next.add(idx);
-      return next;
-    });
+    const next = new Set(deletedIndices);
+    if (next.has(idx)) next.delete(idx);
+    else next.add(idx);
+    setDeletedIndices(next);
     setSelectedIndices((prev) => {
       if (!prev.has(idx)) return prev;
-      const next = new Set(prev);
-      next.delete(idx);
-      return next;
+      const cleaned = new Set(prev);
+      cleaned.delete(idx);
+      return cleaned;
     });
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { deletedIndices: next },
+      );
+    }
   };
 
   const handleDeleteSelected = () => {
     if (selectedIndices.size === 0) return;
-    setDeletedIndices((prev) => {
-      const next = new Set(prev);
-      for (const idx of selectedIndices) next.add(idx);
-      return next;
-    });
-    setSelectedIndices(new Set());
+    handleDeleteBatch(Array.from(selectedIndices));
+  };
+
+  const handleResetEdits = () => {
+    setCellEdits({});
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { cellEdits: {} },
+      );
+    }
+  };
+
+  const handleRestoreAllDeleted = () => {
+    const empty = new Set<number>();
+    setDeletedIndices(empty);
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        deduplicate,
+        true,
+        pageOffset,
+        pageLimit,
+        searchQuery,
+        undefined,
+        dedupMatchBy,
+        dedupStrategy,
+        { deletedIndices: empty },
+      );
+    }
   };
 
   const handleOpenInWorkbench = async () => {
@@ -850,6 +992,9 @@ export default function CitationConverter({
           filterQuery: activeFilterQuery,
           yearFrom: activeYearFrom,
           yearTo: activeYearTo,
+          onSessionExpired: () => {
+            sessionIdRef.current = null;
+          },
         });
         downloadBlob(res.blob, res.filename);
         setSuccess(`Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`);
@@ -1020,7 +1165,7 @@ export default function CitationConverter({
         risText: res.ris,
         filename: res.filename,
       });
-      handleSelectFile(virtualFile, true);
+      handleSelectFile(virtualFile, true, undefined, undefined, res.retractedIndices || []);
       const totalSuffix =
         res.totalAvailable && res.totalAvailable > res.foundCount
           ? ` of ${res.totalAvailable.toLocaleString()} available`
@@ -1094,7 +1239,7 @@ export default function CitationConverter({
         risText: res.ris,
         filename: res.filename,
       });
-      handleSelectFile(virtualFile, true);
+      handleSelectFile(virtualFile, true, undefined, undefined, res.retractedIndices || []);
       const totalSuffix =
         res.totalAvailable && res.totalAvailable > res.foundCount
           ? ` of ${res.totalAvailable.toLocaleString()} available`
@@ -1120,6 +1265,14 @@ export default function CitationConverter({
 
   const handleLoadMoreLive = async () => {
     if (!liveFetchMeta || !liveFetchMeta.hasMore || !liveFetchMeta.nextCursor) return;
+    if (
+      hasPendingWork &&
+      !window.confirm(
+        'Loading the next +200 publications rebuilds the citation list and resets your inline edits, deleted rows, custom columns, and Open APIs enrichment. Continue?',
+      )
+    ) {
+      return;
+    }
     liveAbortRef.current?.abort();
     const controller = new AbortController();
     liveAbortRef.current = controller;
@@ -1141,11 +1294,16 @@ export default function CitationConverter({
         setLiveFetchMeta((prev) => (prev ? { ...prev, hasMore: false } : prev));
         return;
       }
+      const prevCount = liveFetchMeta.loadedCount;
       const combinedRis = `${liveFetchMeta.risText}\n\n${res.ris}`;
-      const nextLoaded = liveFetchMeta.loadedCount + res.foundCount;
+      const nextLoaded = prevCount + res.foundCount;
       const nextFile = new File([combinedRis], liveFetchMeta.filename, {
         type: 'application/x-research-info-systems',
       });
+      const combinedRetracted = [
+        ...retractedIndices,
+        ...(res.retractedIndices || []).map((idx) => prevCount + idx),
+      ];
       setLiveFetchMeta({
         ...liveFetchMeta,
         loadedCount: nextLoaded,
@@ -1154,7 +1312,7 @@ export default function CitationConverter({
         hasMore: Boolean(res.hasMore && res.nextCursor),
         risText: combinedRis,
       });
-      handleSelectFile(nextFile, true);
+      handleSelectFile(nextFile, true, undefined, undefined, combinedRetracted);
       setSuccess(
         `Loaded +${res.foundCount.toLocaleString()} more → ${nextLoaded.toLocaleString()} of ${(res.totalAvailable ?? liveFetchMeta.totalAvailable).toLocaleString()} works (${liveFetchMeta.label})`,
       );
@@ -1167,7 +1325,11 @@ export default function CitationConverter({
     }
   };
 
-  const cliCommand = `dspace metadata-import -f "${file ? file.name.replace(/\.[^.]+$/, '') : 'citations'}_dublin_core.csv" -e admin@yourdomain.edu`;
+  const hasEnrichedActive = Boolean(
+    enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0,
+  );
+  const hasFilterActive = Boolean(searchQuery.trim() || yearFrom.trim() || yearTo.trim());
+  const cliCommand = `dspace metadata-import -f "${file ? file.name.replace(/\.[^.]+$/, '') : 'citations'}${hasFilterActive ? '_filtered' : ''}${hasEnrichedActive ? '_enriched' : ''}_dublin_core.csv" -e admin@yourdomain.edu`;
 
   const handleCopyCli = async () => {
     const ok = await copyToClipboard(cliCommand);
@@ -1197,6 +1359,10 @@ export default function CitationConverter({
 
   const retractedSet = useMemo(() => new Set(retractedIndices), [retractedIndices]);
   const qaIssueCount = preview?.qaSummary?.totalIssues ?? 0;
+  const activeCountForExport = Math.max(0, (preview?.recordCount ?? 0) - deletedIndices.size);
+  const includedColumnsCount = allOutputColumns.filter((c) => !excludedColumns.has(c)).length;
+  const activeFilteredExportCount =
+    preview?.activeFilteredCount ?? preview?.filteredCount ?? preview?.recordCount ?? 0;
 
   return (
     <div
@@ -1677,7 +1843,7 @@ export default function CitationConverter({
                     ],
                     [
                       'columns',
-                      `Columns (${allOutputColumns.length - excludedColumns.size}/${allOutputColumns.length})`,
+                      `Columns (${includedColumnsCount}/${allOutputColumns.length})`,
                       'Choose output DSpace columns, add custom constant columns (e.g. Department), and bulk-fill blank cells.',
                     ],
                   ] as [CitationView, string, string][]
@@ -1790,6 +1956,36 @@ export default function CitationConverter({
                 </div>
               )}
 
+              {error && (
+                <div className="p-3 m-3 border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{error}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      fetchPreview(
+                        file,
+                        maxAuthors,
+                        collectionHandle,
+                        deduplicate,
+                        true,
+                        pageOffset,
+                        pageLimit,
+                        searchQuery,
+                        undefined,
+                        dedupMatchBy,
+                        dedupStrategy,
+                      )
+                    }
+                    className="px-2 py-0.5 rounded border border-rose-400 text-[11px] font-medium cursor-pointer shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
               {activeView === 'dc' && preview && (
                 <div className="h-full flex flex-col">
                   <PaginationToolbar
@@ -1797,6 +1993,7 @@ export default function CitationConverter({
                     limit={preview.limit ?? pageLimit}
                     totalCount={preview.recordCount}
                     filteredCount={preview.filteredCount ?? preview.recordCount}
+                    exportFilteredCount={activeFilteredExportCount}
                     query={searchQuery}
                     placeholder="Filter title, author, DOI, journal, year…"
                     isLoading={isLoading}
@@ -1807,17 +2004,17 @@ export default function CitationConverter({
                     onYearRangeChange={handleYearRangeChange}
                     onExportFiltered={() => handleExport(true)}
                     isExportingFiltered={isExporting}
-                    exportFilteredLabel={`Export ${(preview.filteredCount ?? preview.recordCount).toLocaleString()} Matches`}
+                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} Matches`}
                   />
                   <RowSelectionBar
                     selectedCount={selectedIndices.size}
                     deletedCount={deletedIndices.size}
                     totalCount={preview.recordCount}
                     editedCount={editedCellsCount}
-                    onResetEdits={() => setCellEdits({})}
+                    onResetEdits={handleResetEdits}
                     onDeleteSelected={handleDeleteSelected}
                     onClearSelection={() => setSelectedIndices(new Set())}
-                    onRestoreAll={() => setDeletedIndices(new Set())}
+                    onRestoreAll={handleRestoreAllDeleted}
                   />
                   <DublinCoreDataGrid
                     baseHeader={preview.header}
@@ -1853,11 +2050,12 @@ export default function CitationConverter({
               {activeView === 'marc' && preview && (
                 <div className="h-full flex flex-col">
                   <PaginationToolbar
-                    offset={preview.offset ?? pageOffset}
-                    limit={Math.min(50, preview.limit ?? pageLimit)}
-                    pageSizes={[25, 50]}
+                    offset={preview.marcOffset ?? preview.offset ?? pageOffset}
+                    limit={preview.marcLimit ?? preview.limit ?? pageLimit}
+                    pageSizes={[25, 50, 100, 200]}
                     totalCount={preview.recordCount}
-                    filteredCount={preview.filteredCount ?? preview.recordCount}
+                    filteredCount={preview.marcFilteredCount ?? preview.filteredCount ?? preview.recordCount}
+                    exportFilteredCount={activeFilteredExportCount}
                     query={searchQuery}
                     placeholder="Filter MARC preview by title, author, DOI…"
                     isLoading={isLoading}
@@ -1868,6 +2066,7 @@ export default function CitationConverter({
                     onYearRangeChange={handleYearRangeChange}
                     onExportFiltered={() => handleExport(true)}
                     isExportingFiltered={isExporting}
+                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} Matches`}
                     rightSlot={
                       <button
                         type="button"
@@ -1891,9 +2090,11 @@ export default function CitationConverter({
                     selectedCount={selectedIndices.size}
                     deletedCount={deletedIndices.size}
                     totalCount={preview.recordCount}
+                    editedCount={editedCellsCount}
+                    onResetEdits={handleResetEdits}
                     onDeleteSelected={handleDeleteSelected}
                     onClearSelection={() => setSelectedIndices(new Set())}
-                    onRestoreAll={() => setDeletedIndices(new Set())}
+                    onRestoreAll={handleRestoreAllDeleted}
                   />
                   <div className="flex-1 overflow-auto p-3 flex flex-col gap-3">
                     {preview.marcRecords && preview.marcRecords.length > 0 ? (
@@ -2024,6 +2225,7 @@ export default function CitationConverter({
                   deletedIndices={deletedIndices}
                   onDeleteIndices={handleDeleteBatch}
                   onRestoreIndices={handleRestoreBatch}
+                  onKeepOnlyIndex={handleKeepOnlyIndex}
                   onInspectRecord={jumpToRowInGrid}
                   filename={file.name}
                 />
@@ -2141,6 +2343,14 @@ export default function CitationConverter({
                     </HoverTip>
                   ))}
                 </div>
+                {target === 'dspace-xlsx' && activeCountForExport > limits.maxXlsxRecords && (
+                  <div className="mt-1.5 p-2 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Excel export caps at {limits.maxXlsxRecords.toLocaleString()} rows. Switch to DSpace CSV or apply a year/search filter.
+                    </span>
+                  </div>
+                )}
               </div>
 
               {(preview?.duplicateCount ?? 0) > 0 && (
@@ -2236,10 +2446,21 @@ export default function CitationConverter({
                             key={n}
                             type="button"
                             onClick={() => {
+                              if (
+                                n !== maxAuthors &&
+                                enrichedOverlayRef.current &&
+                                Object.keys(enrichedOverlayRef.current.patches).length > 0 &&
+                                !window.confirm(
+                                  'Changing Max Authors resets Open APIs enrichment patches. Continue?',
+                                )
+                              ) {
+                                return;
+                              }
                               setMaxAuthors(n);
                               setPageOffset(0);
                               enrichedOverlayRef.current = null;
                               setEnrichedOverlay(null);
+                              setRetractedIndices([]);
                               if (file) {
                                 fetchPreview(
                                   file,
@@ -2253,6 +2474,7 @@ export default function CitationConverter({
                                   null,
                                   dedupMatchBy,
                                   dedupStrategy,
+                                  { retractedIndices: [] },
                                 );
                               }
                             }}
@@ -2282,11 +2504,14 @@ export default function CitationConverter({
               )}
 
               <ScholarlyEnrichPanel
-                key={`${file.name}-${file.size}-${maxAuthors}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
+                key={`${file.name}-${file.size}-${file.lastModified}-${maxAuthors}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
                 module="citations"
                 file={file}
                 totalRows={preview?.recordCount ?? 0}
                 getSessionId={() => sessionIdRef.current}
+                onSessionExpired={() => {
+                  sessionIdRef.current = null;
+                }}
                 collectionHandle={collectionHandle}
                 maxAuthors={maxAuthors}
                 deduplicate={deduplicate}
@@ -2294,6 +2519,7 @@ export default function CitationConverter({
                 dedupStrategy={dedupStrategy}
                 csvEncoding={csvEncoding}
                 outputFormat={target === 'dspace-xlsx' ? 'xlsx' : 'csv'}
+                isMarcTarget={target !== 'dspace-csv' && target !== 'dspace-xlsx'}
                 deletedIndices={Array.from(deletedIndices)}
                 customColumns={customColumns}
                 bulkFill={bulkFill}
@@ -2304,14 +2530,16 @@ export default function CitationConverter({
                   handleDeleteBatch(rows);
                   setSuccess(`Marked ${rows.length} retracted paper(s) deleted — excluded from export.`);
                 }}
-                onEnrichedPatches={(header, patches) => {
+                onEnrichedPatches={(header, patches, retractedRows) => {
                   const nextOverlay =
                     header.length > 0 && Object.keys(patches).length > 0
                       ? { header, patches }
                       : null;
                   enrichedOverlayRef.current = nextOverlay;
                   setEnrichedOverlay(nextOverlay);
-                  // Sync MARC21 Preview immediately so enriched 520/650/024/506/540/856 appear live
+                  setRetractedIndices(retractedRows);
+                  extraPreviewRef.current.retractedIndices = retractedRows;
+                  // Sync MARC21 Preview & QA immediately so enriched 520/650/024/506/540/856 appear live
                   if (file) {
                     fetchPreview(
                       file,
@@ -2325,6 +2553,7 @@ export default function CitationConverter({
                       nextOverlay,
                       dedupMatchBy,
                       dedupStrategy,
+                      { retractedIndices: retractedRows },
                     );
                   }
                 }}
@@ -2335,7 +2564,10 @@ export default function CitationConverter({
                     tool: 'citations',
                     filename: `${file.name} (enriched)`,
                     outputFilename: filename,
-                    outputLabel: 'Enriched DSpace CSV',
+                    outputLabel:
+                      target === 'dspace-xlsx'
+                        ? 'Enriched DSpace Excel (.xlsx)'
+                        : 'Enriched DSpace CSV',
                     recordCount,
                     warningsCount: 0,
                     timestamp: Date.now(),
