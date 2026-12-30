@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { PaintBucket, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { GripVertical, PaintBucket, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { DcBulkFillMap, DcCustomColumn } from '../types';
+import { arrayMove, REORDER_MIME } from '../utils';
 import HoverTip from './HoverTip';
 
 interface DublinCoreColumnsViewProps {
   allColumns: string[];
   excludedColumns: Set<string>;
   onChangeExcluded: (next: Set<string>) => void;
+  hasCustomOrder?: boolean;
+  onReorderColumns?: (nextOrder: string[]) => void;
+  onResetOrder?: () => void;
   customColumns: DcCustomColumn[];
   onChangeCustomColumns: (next: DcCustomColumn[]) => void;
   bulkFill: DcBulkFillMap;
@@ -22,6 +26,9 @@ export default function DublinCoreColumnsView({
   allColumns,
   excludedColumns,
   onChangeExcluded,
+  hasCustomOrder = false,
+  onReorderColumns,
+  onResetOrder,
   customColumns,
   onChangeCustomColumns,
   bulkFill,
@@ -33,6 +40,24 @@ export default function DublinCoreColumnsView({
   const [newColName, setNewColName] = useState('');
   const [newColVal, setNewColVal] = useState('');
   const [customErr, setCustomErr] = useState<string | null>(null);
+  const [armedColIdx, setArmedColIdx] = useState<number | null>(null);
+  const [dragColIdx, setDragColIdx] = useState<number | null>(null);
+  const [overColIdx, setOverColIdx] = useState<number | null>(null);
+
+  const handleReorderCol = (fromIdx: number, toIdx: number) => {
+    if (!onReorderColumns) return;
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= allColumns.length ||
+      toIdx >= allColumns.length
+    ) {
+      return;
+    }
+    if (LOCKED_COLUMNS.has(allColumns[fromIdx]) || LOCKED_COLUMNS.has(allColumns[toIdx])) return;
+    onReorderColumns(arrayMove(allColumns, fromIdx, toIdx));
+  };
 
   const fillableCols = allColumns.filter((c) => c !== 'id' && c !== 'collection');
   const [bulkCol, setBulkCol] = useState<string>(fillableCols[0] || 'dc.publisher');
@@ -106,53 +131,133 @@ export default function DublinCoreColumnsView({
               Output DSpace Columns ({includedCount}/{allColumns.length} included on export)
             </h3>
             <p className="text-[11px] text-zinc-500">
-              Uncheck any Dublin Core column you do not want in your exported CSV/Excel file.
+              Uncheck columns to skip, or drag <span className="font-mono">⋮⋮</span> handles to set exact CSV/Excel export &amp; Data Grid order.
             </p>
           </div>
-          {activeExcludedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onChangeExcluded(new Set())}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[11px] text-[#0F4C81] dark:text-blue-300 cursor-pointer"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Include All</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {hasCustomOrder && onResetOrder && (
+              <button
+                type="button"
+                onClick={onResetOrder}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset Order</span>
+              </button>
+            )}
+            {activeExcludedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onChangeExcluded(new Set())}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[11px] text-[#0F4C81] dark:text-blue-300 cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Include All</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5">
-          {allColumns.map((col) => {
+          {allColumns.map((col, colIdx) => {
             const locked = LOCKED_COLUMNS.has(col);
             const included = !excludedColumns.has(col);
             const isCustom = customColumns.some((c) => c.name === col);
+            const canDrag = Boolean(onReorderColumns && !locked);
+            const isDragged = dragColIdx === colIdx;
+            const isOver = overColIdx === colIdx && dragColIdx !== null && dragColIdx !== colIdx && !locked;
             return (
-              <label
+              <div
                 key={col}
-                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border cursor-pointer ${
-                  included
-                    ? 'border-[#D4D4D4] dark:border-[#323842] bg-[#FAFBFD] dark:bg-[#191D24]'
-                    : 'border-[#E8E8E8] dark:border-[#242932] bg-[#F5F5F5] dark:bg-[#141619] opacity-55'
+                draggable={canDrag && armedColIdx === colIdx}
+                onDragStart={(e) => {
+                  if (!canDrag || armedColIdx !== colIdx) {
+                    e.preventDefault();
+                    return;
+                  }
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData(REORDER_MIME, `col:${colIdx}`);
+                  setDragColIdx(colIdx);
+                }}
+                onDragOver={(e) => {
+                  if (dragColIdx === null || locked) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (overColIdx !== colIdx) setOverColIdx(colIdx);
+                }}
+                onDrop={(e) => {
+                  if (dragColIdx === null || locked) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleReorderCol(dragColIdx, colIdx);
+                  setDragColIdx(null);
+                  setOverColIdx(null);
+                  setArmedColIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragColIdx(null);
+                  setOverColIdx(null);
+                  setArmedColIdx(null);
+                }}
+                className={`flex items-center justify-between gap-1.5 px-2 py-1.5 rounded border transition-colors ${
+                  isDragged ? 'opacity-45' : ''
+                } ${
+                  isOver
+                    ? 'ring-2 ring-[#0F4C81] dark:ring-blue-400 border-[#0F4C81] dark:border-blue-400 bg-[#EEF4FA] dark:bg-[#192434]'
+                    : included
+                      ? 'border-[#D4D4D4] dark:border-[#323842] bg-[#FAFBFD] dark:bg-[#191D24]'
+                      : 'border-[#E8E8E8] dark:border-[#242932] bg-[#F5F5F5] dark:bg-[#141619] opacity-55'
                 }`}
               >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <input
-                    type="checkbox"
-                    disabled={locked}
-                    checked={included}
-                    onChange={() => toggleColumn(col)}
-                    className="accent-[#0F4C81] cursor-pointer disabled:opacity-45"
-                  />
-                  <span className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200 truncate">
-                    {col}
-                  </span>
-                </span>
+                <div className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+                  {canDrag ? (
+                    <button
+                      type="button"
+                      onMouseDown={() => setArmedColIdx(colIdx)}
+                      onMouseUp={() => setArmedColIdx(null)}
+                      onKeyDown={(e) => {
+                        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowLeft') && colIdx > 1) {
+                          e.preventDefault();
+                          handleReorderCol(colIdx, colIdx - 1);
+                        } else if (
+                          e.altKey &&
+                          (e.key === 'ArrowDown' || e.key === 'ArrowRight') &&
+                          colIdx < allColumns.length - 1
+                        ) {
+                          e.preventDefault();
+                          handleReorderCol(colIdx, colIdx + 1);
+                        }
+                      }}
+                      title="Drag to reorder output column (or Alt+↑ / Alt+↓)"
+                      aria-label={`Drag to reorder column ${col}`}
+                      className="p-0.5 text-zinc-300 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                    >
+                      <GripVertical className="h-3 w-3" />
+                    </button>
+                  ) : (
+                    <span className="w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <label className="inline-flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={locked}
+                      checked={included}
+                      onChange={() => toggleColumn(col)}
+                      className="accent-[#0F4C81] cursor-pointer disabled:opacity-45"
+                    />
+                    <span className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200 truncate">
+                      {col}
+                    </span>
+                  </label>
+                </div>
                 {isCustom && (
                   <span className="px-1 py-0.2 rounded bg-blue-50 dark:bg-blue-950/60 font-mono text-[9.5px] text-[#0F4C81] dark:text-blue-300 shrink-0">
                     custom
                   </span>
                 )}
-              </label>
+              </div>
             );
           })}
         </div>

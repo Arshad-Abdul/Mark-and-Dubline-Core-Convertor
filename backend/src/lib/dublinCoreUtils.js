@@ -789,13 +789,19 @@ export function applyDublinCoreUserTransforms(
 
   let outRows = keptIndices.map((idx) => rows[idx]);
 
-  // 6. Optional output column selection (keeps order, skips unchecked columns)
+  // 6. Optional output column selection & custom column order (preserves exact order of includeColumns)
   const parsedInclude = parseJsonSafe(includeColumns, null);
   if (applyColumnFilter && Array.isArray(parsedInclude) && parsedInclude.length > 0) {
-    const incSet = new Set(parsedInclude.map(String));
-    const keepColIndices = header
-      .map((col, idx) => (incSet.has(col) ? idx : -1))
-      .filter((idx) => idx >= 0);
+    const headerIdx = new Map(header.map((col, idx) => [col, idx]));
+    const seenIdx = new Set();
+    const keepColIndices = [];
+    for (const rawCol of parsedInclude) {
+      const idx = headerIdx.get(String(rawCol));
+      if (idx !== undefined && !seenIdx.has(idx)) {
+        seenIdx.add(idx);
+        keepColIndices.push(idx);
+      }
+    }
     if (keepColIndices.length > 0) {
       header = keepColIndices.map((idx) => header[idx]);
       outRows = outRows.map((r) => keepColIndices.map((idx) => r[idx] ?? ''));

@@ -3,10 +3,12 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   BookOpenCheck,
   Check,
   Copy,
   CopyPlus,
+  GripVertical,
   Image as ImageIcon,
   Loader2,
   Pencil,
@@ -19,7 +21,7 @@ import {
 } from 'lucide-react';
 import { fetchBookCoverApi, searchAuthorityApi } from '../api';
 import type { AuthoritySuggestion } from '../api';
-import { copyToClipboard, generateId } from '../utils';
+import { arrayMove, copyToClipboard, generateId, REORDER_MIME } from '../utils';
 import { MARC_CONTROL_TAGS, renderMarcLine } from '../utils/marcHighlight';
 import { getMarcTagLabel } from '../constants/marcTags';
 import HoverTip from './HoverTip';
@@ -501,19 +503,65 @@ export default function MarcBreakerView({
     }));
   };
 
-  const handleMoveSubfield = (fieldId: string, sfIdx: number, direction: -1 | 1) => {
+  const [armedFieldIdx, setArmedFieldIdx] = useState<number | null>(null);
+  const [dragFieldIdx, setDragFieldIdx] = useState<number | null>(null);
+  const [overFieldIdx, setOverFieldIdx] = useState<number | null>(null);
+  const [armedSf, setArmedSf] = useState<{ fieldId: string; idx: number } | null>(null);
+  const [dragSf, setDragSf] = useState<{ fieldId: string; idx: number } | null>(null);
+  const [overSfIdx, setOverSfIdx] = useState<number | null>(null);
+
+  const hasOutOfOrderTags = useMemo(() => {
+    const tagNum = (t: string) => {
+      const n = parseInt(t.trim(), 10);
+      return Number.isNaN(n) ? 999 : n;
+    };
+    for (let i = 1; i < structured.fields.length; i += 1) {
+      if (tagNum(structured.fields[i].tag) < tagNum(structured.fields[i - 1].tag)) {
+        return true;
+      }
+    }
+    return false;
+  }, [structured.fields]);
+
+  const handleSortTags = () => {
+    const tagNum = (t: string) => {
+      const n = parseInt(t.trim(), 10);
+      return Number.isNaN(n) ? 999 : n;
+    };
+    const sorted = [...structured.fields].sort((a, b) => tagNum(a.tag) - tagNum(b.tag));
+    const changed = sorted.some((f, i) => f !== structured.fields[i]);
+    if (!changed) return;
+    mutateStructured((prev) => ({ ...prev, fields: sorted }));
+  };
+
+  const handleReorderField = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= structured.fields.length ||
+      toIdx >= structured.fields.length
+    ) {
+      return;
+    }
     mutateStructured((prev) => ({
       ...prev,
-      fields: prev.fields.map((f) => {
-        if (f.id !== fieldId) return f;
-        const target = sfIdx + direction;
-        if (target < 0 || target >= f.subfields.length) return f;
-        const copy = [...f.subfields];
-        const [item] = copy.splice(sfIdx, 1);
-        copy.splice(target, 0, item);
-        return { ...f, subfields: copy };
-      }),
+      fields: arrayMove(prev.fields, fromIdx, toIdx),
     }));
+  };
+
+  const handleReorderSubfield = (fieldId: string, fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    mutateStructured((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f) =>
+        f.id === fieldId ? { ...f, subfields: arrayMove(f.subfields, fromIdx, toIdx) } : f,
+      ),
+    }));
+  };
+
+  const handleMoveSubfield = (fieldId: string, sfIdx: number, direction: -1 | 1) => {
+    handleReorderSubfield(fieldId, sfIdx, sfIdx + direction);
   };
 
   const handleDuplicateField = (fieldIdx: number) => {
@@ -621,6 +669,32 @@ export default function MarcBreakerView({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {editorMode === 'structured' && structured.fields.length > 1 && (
+            <HoverTip
+              side="bottom"
+              heading="Sort Fields by MARC Tag (001→999)"
+              text={
+                hasOutOfOrderTags
+                  ? 'One or more tags are out of numerical order (e.g. 700 before 245). Click to sort 001→999 while keeping repeatable tags (#1, #2) in their relative order.'
+                  : 'Fields are already in standard numeric 001→999 order. You can still drag any row using its ⋮⋮ grip handle.'
+              }
+            >
+              <button
+                type="button"
+                disabled={!hasOutOfOrderTags}
+                onClick={handleSortTags}
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border cursor-pointer disabled:opacity-45 disabled:cursor-default ${
+                  hasOutOfOrderTags
+                    ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+                    : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                <ArrowUpDown className="h-3 w-3" />
+                <span>Sort Tags</span>
+              </button>
+            </HoverTip>
+          )}
+
           {coverVisible && (
             <HoverTip
               side="bottom"
@@ -816,8 +890,9 @@ export default function MarcBreakerView({
             </div>
           )}
 
-          {/* Leader row */}
-          <div className="px-3 py-2 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center gap-3">
+          {/* Leader row (always locked at top per ISO 2709) */}
+          <div className="px-3 py-2 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center gap-2">
+            <span className="w-4 shrink-0" aria-hidden="true" />
             <span
               title={getMarcTagLabel('LDR')}
               className="font-mono text-xs font-semibold text-[#0D6E6E] dark:text-[#5EEAD4] w-16 shrink-0 cursor-help"
@@ -847,78 +922,148 @@ export default function MarcBreakerView({
             const { occ, total } = occurrenceMeta[idx] || { occ: 1, total: 1 };
             const isExpanded = expandedFieldId === field.id;
             const isDuplicate100 = field.tag === '100' && occ > 1;
+            const isBeingDragged = dragFieldIdx === idx;
+            const showDropBefore =
+              overFieldIdx === idx && dragFieldIdx !== null && dragFieldIdx > idx;
+            const showDropAfter =
+              overFieldIdx === idx && dragFieldIdx !== null && dragFieldIdx < idx;
 
             return (
               <div
                 key={field.id}
-                className={
+                draggable={armedFieldIdx === idx}
+                onDragStart={(e) => {
+                  if (armedFieldIdx !== idx) {
+                    e.preventDefault();
+                    return;
+                  }
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData(REORDER_MIME, `field:${idx}`);
+                  setDragFieldIdx(idx);
+                }}
+                onDragOver={(e) => {
+                  if (dragFieldIdx === null) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (overFieldIdx !== idx) setOverFieldIdx(idx);
+                }}
+                onDrop={(e) => {
+                  if (dragFieldIdx === null) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleReorderField(dragFieldIdx, idx);
+                  setDragFieldIdx(null);
+                  setOverFieldIdx(null);
+                  setArmedFieldIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragFieldIdx(null);
+                  setOverFieldIdx(null);
+                  setArmedFieldIdx(null);
+                }}
+                className={`relative ${
+                  isBeingDragged ? 'opacity-45' : ''
+                } ${
+                  showDropBefore
+                    ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400'
+                    : showDropAfter
+                      ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400'
+                      : ''
+                } ${
                   isExpanded
                     ? 'bg-[#F5F8FC] dark:bg-[#19202B]'
                     : 'hover:bg-[#FAFAFA] dark:hover:bg-[#181C22]'
-                }
+                }`}
               >
                 {/* Compact Field Occurrence Row */}
                 <div className="px-3 py-1.5 flex flex-wrap sm:flex-nowrap items-start justify-between gap-2">
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={isExpanded}
-                    onClick={() => setExpandedFieldId(isExpanded ? null : field.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setExpandedFieldId(isExpanded ? null : field.id);
-                      }
-                    }}
-                    className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-[12px] leading-[1.55] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0F4C81] rounded"
-                  >
-                    <span
-                      title={`=${field.tag}: ${getMarcTagLabel(field.tag)}`}
-                      className="w-16 shrink-0 flex items-center gap-1"
+                  <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onMouseDown={() => setArmedFieldIdx(idx)}
+                      onMouseUp={() => setArmedFieldIdx(null)}
+                      onKeyDown={(e) => {
+                        if (e.altKey && e.key === 'ArrowUp' && idx > 0) {
+                          e.preventDefault();
+                          handleReorderField(idx, idx - 1);
+                        } else if (
+                          e.altKey &&
+                          e.key === 'ArrowDown' &&
+                          idx < structured.fields.length - 1
+                        ) {
+                          e.preventDefault();
+                          handleReorderField(idx, idx + 1);
+                        }
+                      }}
+                      title="Drag to reorder field (or Alt+↑ / Alt+↓)"
+                      aria-label={`Drag to reorder =${field.tag}${total > 1 ? ` #${occ}` : ''}`}
+                      className="mt-0.5 p-0.5 rounded text-zinc-300 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                    >
+                      <GripVertical className="h-3.5 w-3.5" />
+                    </button>
+
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedFieldId(isExpanded ? null : field.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setExpandedFieldId(isExpanded ? null : field.id);
+                        }
+                      }}
+                      className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-[12px] leading-[1.55] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0F4C81] rounded"
                     >
                       <span
-                        className={`font-semibold ${
-                          field.isControl
-                            ? 'text-[#0D6E6E] dark:text-[#5EEAD4]'
-                            : 'text-[#0F4C81] dark:text-[#7DD3FC]'
-                        }`}
+                        title={`=${field.tag}: ${getMarcTagLabel(field.tag)}`}
+                        className="w-16 shrink-0 flex items-center gap-1"
                       >
-                        ={field.tag}
-                      </span>
-                      {total > 1 && (
                         <span
-                          title={`Occurrence ${occ} of ${total} for tag ${field.tag}`}
-                          className={`text-[10px] px-1 rounded tabular-nums ${
-                            isDuplicate100
-                              ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-semibold'
-                              : 'bg-[#EBEBEB] dark:bg-[#252A33] text-zinc-600 dark:text-zinc-400'
+                          className={`font-semibold ${
+                            field.isControl
+                              ? 'text-[#0D6E6E] dark:text-[#5EEAD4]'
+                              : 'text-[#0F4C81] dark:text-[#7DD3FC]'
                           }`}
                         >
-                          #{occ}
+                          ={field.tag}
+                        </span>
+                        {total > 1 && (
+                          <span
+                            title={`Occurrence ${occ} of ${total} for tag ${field.tag}`}
+                            className={`text-[10px] px-1 rounded tabular-nums ${
+                              isDuplicate100
+                                ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-semibold'
+                                : 'bg-[#EBEBEB] dark:bg-[#252A33] text-zinc-600 dark:text-zinc-400'
+                            }`}
+                          >
+                            #{occ}
+                          </span>
+                        )}
+                      </span>
+
+                      {!field.isControl && (
+                        <span className="text-[#B45309] dark:text-[#FBBF24] font-medium w-6 shrink-0">
+                          {field.ind1 || '\\'}
+                          {field.ind2 || '\\'}
                         </span>
                       )}
-                    </span>
 
-                    {!field.isControl && (
-                      <span className="text-[#B45309] dark:text-[#FBBF24] font-medium w-6 shrink-0">
-                        {field.ind1 || '\\'}
-                        {field.ind2 || '\\'}
-                      </span>
-                    )}
-
-                    <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                      {field.isControl ? (
-                        <span className="text-zinc-700 dark:text-zinc-300">{field.value}</span>
-                      ) : (
-                        field.subfields.map((sf) => (
-                          <span key={sf.id} className="mr-1">
-                            <span className="text-[#B91C1C] dark:text-[#F87171] font-semibold">
-                              ${sf.code}
+                      <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                        {field.isControl ? (
+                          <span className="text-zinc-700 dark:text-zinc-300">{field.value}</span>
+                        ) : (
+                          field.subfields.map((sf) => (
+                            <span key={sf.id} className="mr-1">
+                              <span className="text-[#B91C1C] dark:text-[#F87171] font-semibold">
+                                ${sf.code}
+                              </span>
+                              <span className="text-zinc-900 dark:text-zinc-100">{sf.value}</span>
                             </span>
-                            <span className="text-zinc-900 dark:text-zinc-100">{sf.value}</span>
-                          </span>
-                        ))
-                      )}
+                          ))
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1163,8 +1308,87 @@ export default function MarcBreakerView({
                       />
                     ) : (
                       <div className="flex flex-col gap-1.5">
-                        {field.subfields.map((sf, sfIdx) => (
-                          <div key={sf.id} className="flex items-center gap-1.5">
+                        {field.subfields.map((sf, sfIdx) => {
+                          const isSfDragged =
+                            dragSf?.fieldId === field.id && dragSf.idx === sfIdx;
+                          const sfDropBefore =
+                            dragSf?.fieldId === field.id &&
+                            overSfIdx === sfIdx &&
+                            dragSf.idx > sfIdx;
+                          const sfDropAfter =
+                            dragSf?.fieldId === field.id &&
+                            overSfIdx === sfIdx &&
+                            dragSf.idx < sfIdx;
+                          return (
+                          <div
+                            key={sf.id}
+                            draggable={armedSf?.fieldId === field.id && armedSf.idx === sfIdx}
+                            onDragStart={(e) => {
+                              if (armedSf?.fieldId !== field.id || armedSf.idx !== sfIdx) {
+                                e.preventDefault();
+                                return;
+                              }
+                              e.stopPropagation();
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData(REORDER_MIME, `sf:${field.id}:${sfIdx}`);
+                              setDragSf({ fieldId: field.id, idx: sfIdx });
+                            }}
+                            onDragOver={(e) => {
+                              if (dragSf?.fieldId !== field.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (overSfIdx !== sfIdx) setOverSfIdx(sfIdx);
+                            }}
+                            onDrop={(e) => {
+                              if (dragSf?.fieldId !== field.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleReorderSubfield(field.id, dragSf.idx, sfIdx);
+                              setDragSf(null);
+                              setOverSfIdx(null);
+                              setArmedSf(null);
+                            }}
+                            onDragEnd={(e) => {
+                              e.stopPropagation();
+                              setDragSf(null);
+                              setOverSfIdx(null);
+                              setArmedSf(null);
+                            }}
+                            className={`flex items-center gap-1.5 rounded ${
+                              isSfDragged ? 'opacity-45' : ''
+                            } ${
+                              sfDropBefore
+                                ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400 pt-0.5'
+                                : sfDropAfter
+                                  ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400 pb-0.5'
+                                  : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onMouseDown={() => setArmedSf({ fieldId: field.id, idx: sfIdx })}
+                              onMouseUp={() => setArmedSf(null)}
+                              onKeyDown={(e) => {
+                                if (e.altKey && e.key === 'ArrowUp' && sfIdx > 0) {
+                                  e.preventDefault();
+                                  handleReorderSubfield(field.id, sfIdx, sfIdx - 1);
+                                } else if (
+                                  e.altKey &&
+                                  e.key === 'ArrowDown' &&
+                                  sfIdx < field.subfields.length - 1
+                                ) {
+                                  e.preventDefault();
+                                  handleReorderSubfield(field.id, sfIdx, sfIdx + 1);
+                                }
+                              }}
+                              title="Drag to reorder subfield (or Alt+↑ / Alt+↓)"
+                              aria-label={`Drag to reorder subfield $${sf.code}`}
+                              className="p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-grab active:cursor-grabbing shrink-0"
+                            >
+                              <GripVertical className="h-3 w-3" />
+                            </button>
+
                             <div className="inline-flex items-center rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 shrink-0">
                               <span className="font-mono text-xs font-semibold text-[#B91C1C] dark:text-[#F87171]">
                                 $
@@ -1219,7 +1443,8 @@ export default function MarcBreakerView({
                               <X className="h-3 w-3" />
                             </button>
                           </div>
-                        ))}
+                          );
+                        })}
 
                         <div className="pt-1 flex items-center justify-between">
                           <button

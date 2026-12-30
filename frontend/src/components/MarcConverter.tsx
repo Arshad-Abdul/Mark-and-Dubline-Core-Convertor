@@ -12,6 +12,7 @@ import {
   Download,
   FilePlus2,
   GitMerge,
+  GripVertical,
   Loader2,
   RotateCcw,
   Scissors,
@@ -76,7 +77,14 @@ import type {
   PreviewResult,
   ServerLimits,
 } from '../types';
-import { downloadBlob, formatFileSize, generateId } from '../utils';
+import {
+  arrayMove,
+  downloadBlob,
+  formatFileSize,
+  generateId,
+  isExternalFileDrag,
+  REORDER_MIME,
+} from '../utils';
 
 const SETTINGS_KEY = 'marc-convertor-settings';
 const ACCEPTED_EXTENSIONS = '.mrc,.mrk,.csv,.xlsx,.xls,.xml';
@@ -767,15 +775,29 @@ export default function MarcConverter({
     ],
   );
 
-  const handleMoveBatchFile = (fileIdx: number, direction: -1 | 1) => {
-    const target = fileIdx + direction;
-    if (target < 0 || target >= files.length) return;
-    const next = [...files];
-    const [moved] = next.splice(fileIdx, 1);
-    next.splice(target, 0, moved);
+  const [armedFileIdx, setArmedFileIdx] = useState<number | null>(null);
+  const [dragFileIdx, setDragFileIdx] = useState<number | null>(null);
+  const [overFileIdx, setOverFileIdx] = useState<number | null>(null);
+
+  const handleReorderBatchFile = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= files.length ||
+      toIdx >= files.length
+    ) {
+      return;
+    }
+    const activeTarget = files[safeFileIndex];
+    const next = arrayMove(files, fromIdx, toIdx);
     setFiles(next);
-    if (safeFileIndex === fileIdx) setActiveFileIndex(target);
-    else if (safeFileIndex === target) setActiveFileIndex(fileIdx);
+    const nextActiveIdx = next.indexOf(activeTarget);
+    if (nextActiveIdx >= 0) setActiveFileIndex(nextActiveIdx);
+  };
+
+  const handleMoveBatchFile = (fileIdx: number, direction: -1 | 1) => {
+    handleReorderBatchFile(fileIdx, fileIdx + direction);
   };
 
   const handleSelectBatchFile = (fileIdx: number) => {
@@ -906,13 +928,21 @@ export default function MarcConverter({
     commitOperations(operations.filter((op) => op.id !== id));
   };
 
+  const handleReorderOperation = (fromIdx: number, toIdx: number) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= operations.length ||
+      toIdx >= operations.length
+    ) {
+      return;
+    }
+    commitOperations(arrayMove(operations, fromIdx, toIdx));
+  };
+
   const handleMoveOperation = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= operations.length) return;
-    const next = [...operations];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    commitOperations(next);
+    handleReorderOperation(index, index + direction);
   };
 
   const handleClearOperations = () => {
@@ -1905,16 +1935,19 @@ export default function MarcConverter({
   const enabledOpsCount = operations.filter((o) => o.enabled !== false).length;
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current += 1;
     setIsDragging(true);
   };
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setIsDragging(false);
   };
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
@@ -1932,7 +1965,9 @@ export default function MarcConverter({
   return (
     <div
       onDragEnter={handleDragEnter}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (isExternalFileDrag(e)) e.preventDefault();
+      }}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className="relative min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]"
@@ -2016,15 +2051,83 @@ export default function MarcConverter({
                       if (v === DELETED_RECORD_SENTINEL) deletedCount += 1;
                       else editCount += 1;
                     }
+                    const isDraggedFile = dragFileIdx === idx;
+                    const dropBeforeFile =
+                      overFileIdx === idx && dragFileIdx !== null && dragFileIdx > idx;
+                    const dropAfterFile =
+                      overFileIdx === idx && dragFileIdx !== null && dragFileIdx < idx;
                     return (
                       <li
                         key={`${f.name}-${idx}`}
-                        className={`px-2.5 py-1.5 flex items-center justify-between gap-1.5 text-xs border-l-2 ${
+                        draggable={armedFileIdx === idx}
+                        onDragStart={(e) => {
+                          if (armedFileIdx !== idx) {
+                            e.preventDefault();
+                            return;
+                          }
+                          e.stopPropagation();
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData(REORDER_MIME, `file:${idx}`);
+                          setDragFileIdx(idx);
+                        }}
+                        onDragOver={(e) => {
+                          if (dragFileIdx === null) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (overFileIdx !== idx) setOverFileIdx(idx);
+                        }}
+                        onDrop={(e) => {
+                          if (dragFileIdx === null) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleReorderBatchFile(dragFileIdx, idx);
+                          setDragFileIdx(null);
+                          setOverFileIdx(null);
+                          setArmedFileIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragFileIdx(null);
+                          setOverFileIdx(null);
+                          setArmedFileIdx(null);
+                        }}
+                        className={`px-2 py-1.5 flex items-center justify-between gap-1 text-xs border-l-2 ${
+                          isDraggedFile ? 'opacity-45' : ''
+                        } ${
+                          dropBeforeFile
+                            ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400'
+                            : dropAfterFile
+                              ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400'
+                              : ''
+                        } ${
                           isActive
                             ? 'bg-[#E8EEF5] dark:bg-[#1E293B] border-l-[#0F4C81] dark:border-l-blue-400'
                             : 'border-l-transparent hover:bg-[#E7E7E7] dark:hover:bg-[#1D2129]'
                         }`}
                       >
+                        <button
+                          type="button"
+                          onMouseDown={() => setArmedFileIdx(idx)}
+                          onMouseUp={() => setArmedFileIdx(null)}
+                          onKeyDown={(e) => {
+                            if (e.altKey && e.key === 'ArrowUp' && idx > 0) {
+                              e.preventDefault();
+                              handleReorderBatchFile(idx, idx - 1);
+                            } else if (
+                              e.altKey &&
+                              e.key === 'ArrowDown' &&
+                              idx < files.length - 1
+                            ) {
+                              e.preventDefault();
+                              handleReorderBatchFile(idx, idx + 1);
+                            }
+                          }}
+                          title="Drag to reorder Join / Merge & sequential barcode order (or Alt+↑ / Alt+↓)"
+                          aria-label={`Drag to reorder file ${f.name}`}
+                          className="text-zinc-300 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0 p-0.5"
+                        >
+                          <GripVertical className="h-3 w-3" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleSelectBatchFile(idx)}
@@ -3006,6 +3109,7 @@ export default function MarcConverter({
                   onApplyPreset={handleApplyPreset}
                   onToggleOperation={handleToggleOperation}
                   onMoveOperation={handleMoveOperation}
+                  onReorderOperation={handleReorderOperation}
                   onRemoveOperation={handleRemoveOperation}
                   onClearOperations={handleClearOperations}
                   onJumpToDiff={() => handleSelectCenterView('diff')}

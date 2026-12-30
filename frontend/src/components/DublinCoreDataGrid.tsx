@@ -4,6 +4,7 @@ import type { DcBulkFillMap, DcCellEditsMap, DcCustomColumn } from '../types';
 
 interface DublinCoreDataGridProps {
   baseHeader: string[];
+  orderedHeader?: string[];
   rows: string[][];
   rowIndices?: number[];
   pageOffset: number;
@@ -26,6 +27,7 @@ const READONLY_COLS = new Set(['id', 'collection']);
 
 export default function DublinCoreDataGrid({
   baseHeader,
+  orderedHeader,
   rows,
   rowIndices,
   pageOffset,
@@ -50,7 +52,7 @@ export default function DublinCoreDataGrid({
   } | null>(null);
   const [draftVal, setDraftVal] = useState('');
 
-  // Merge base header + enriched extra columns + custom constant columns in deterministic order
+  // Merge base header + enriched extra columns + custom constant columns in deterministic (or user-dragged) order
   const combinedHeader: string[] = [];
   const seenCols = new Set<string>();
   const pushCol = (c: string) => {
@@ -60,6 +62,9 @@ export default function DublinCoreDataGrid({
       combinedHeader.push(c);
     }
   };
+  if (orderedHeader && orderedHeader.length > 0) {
+    for (const c of orderedHeader) pushCol(c);
+  }
   for (const c of baseHeader) pushCol(c);
   if (enrichedOverlay) {
     for (const c of enrichedOverlay.header) pushCol(c);

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Filter,
+  GripVertical,
   Plus,
   Redo2,
   Trash2,
@@ -20,7 +21,7 @@ import type {
   OperationStats,
   WhereOperator,
 } from '../types';
-import { generateId } from '../utils';
+import { generateId, REORDER_MIME } from '../utils';
 import { loadLibraryDefaults } from '../constants/marcPresets';
 import MarcPresetsSection from './marc/MarcPresetsSection';
 import MarcQuickFixesSection from './marc/MarcQuickFixesSection';
@@ -45,6 +46,7 @@ interface MarcBatchToolsPanelProps {
   onApplyPreset: (ops: MarcOperation[], mode: 'replace' | 'append') => void;
   onToggleOperation: (id: string) => void;
   onMoveOperation?: (index: number, direction: -1 | 1) => void;
+  onReorderOperation?: (fromIndex: number, toIndex: number) => void;
   onRemoveOperation: (id: string) => void;
   onClearOperations: () => void;
   onJumpToDiff: () => void;
@@ -176,6 +178,7 @@ export default function MarcBatchToolsPanel({
   onApplyPreset,
   onToggleOperation,
   onMoveOperation,
+  onReorderOperation,
   onRemoveOperation,
   onClearOperations,
   onJumpToDiff,
@@ -184,6 +187,9 @@ export default function MarcBatchToolsPanel({
 }: MarcBatchToolsPanelProps) {
   const [openSection, setOpenSection] = useState<ToolSection | null>(null);
   const [libraryDefaults, setLibraryDefaults] = useState<LibraryDefaults>(loadLibraryDefaults);
+  const [armedOpIdx, setArmedOpIdx] = useState<number | null>(null);
+  const [dragOpIdx, setDragOpIdx] = useState<number | null>(null);
+  const [overOpIdx, setOverOpIdx] = useState<number | null>(null);
 
   // Targeted Subfield & Indicator Ops form
   const [sfMode, setSfMode] = useState<SubfieldOpMode>('add');
@@ -559,11 +565,85 @@ export default function MarcBatchToolsPanel({
         ) : (
           <>
             <ul className="flex flex-col gap-1 mt-1.5">
-              {operations.map((op, opIdx) => (
+              {operations.map((op, opIdx) => {
+                const canDrag = Boolean(onReorderOperation && operations.length > 1);
+                const isDragged = dragOpIdx === opIdx;
+                const dropBefore =
+                  overOpIdx === opIdx && dragOpIdx !== null && dragOpIdx > opIdx;
+                const dropAfter =
+                  overOpIdx === opIdx && dragOpIdx !== null && dragOpIdx < opIdx;
+                return (
                 <li
                   key={op.id}
-                  className="flex items-center justify-between gap-1 px-2 py-1 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619]"
+                  draggable={canDrag && armedOpIdx === opIdx}
+                  onDragStart={(e) => {
+                    if (!canDrag || armedOpIdx !== opIdx) {
+                      e.preventDefault();
+                      return;
+                    }
+                    e.stopPropagation();
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData(REORDER_MIME, `op:${opIdx}`);
+                    setDragOpIdx(opIdx);
+                  }}
+                  onDragOver={(e) => {
+                    if (dragOpIdx === null) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (overOpIdx !== opIdx) setOverOpIdx(opIdx);
+                  }}
+                  onDrop={(e) => {
+                    if (dragOpIdx === null) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (onReorderOperation && dragOpIdx !== opIdx) {
+                      onReorderOperation(dragOpIdx, opIdx);
+                    }
+                    setDragOpIdx(null);
+                    setOverOpIdx(null);
+                    setArmedOpIdx(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragOpIdx(null);
+                    setOverOpIdx(null);
+                    setArmedOpIdx(null);
+                  }}
+                  className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded border bg-white dark:bg-[#141619] ${
+                    isDragged ? 'opacity-45' : ''
+                  } ${
+                    dropBefore
+                      ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400 border-[#DCDCDC] dark:border-[#2E343E]'
+                      : dropAfter
+                        ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400 border-[#DCDCDC] dark:border-[#2E343E]'
+                        : 'border-[#DCDCDC] dark:border-[#2E343E]'
+                  }`}
                 >
+                  {canDrag && (
+                    <button
+                      type="button"
+                      onMouseDown={() => setArmedOpIdx(opIdx)}
+                      onMouseUp={() => setArmedOpIdx(null)}
+                      onKeyDown={(e) => {
+                        if (e.altKey && e.key === 'ArrowUp' && opIdx > 0) {
+                          e.preventDefault();
+                          onReorderOperation?.(opIdx, opIdx - 1);
+                        } else if (
+                          e.altKey &&
+                          e.key === 'ArrowDown' &&
+                          opIdx < operations.length - 1
+                        ) {
+                          e.preventDefault();
+                          onReorderOperation?.(opIdx, opIdx + 1);
+                        }
+                      }}
+                      title="Drag to reorder execution step (or Alt+↑ / Alt+↓)"
+                      aria-label={`Drag to reorder ${op.label}`}
+                      className="text-zinc-300 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0 p-0.5"
+                    >
+                      <GripVertical className="h-3 w-3" />
+                    </button>
+                  )}
                   <label className="flex items-center gap-1.5 min-w-0 cursor-pointer flex-1">
                     <input
                       type="checkbox"
@@ -617,7 +697,8 @@ export default function MarcBatchToolsPanel({
                     </button>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
 
             {stats &&

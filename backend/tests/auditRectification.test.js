@@ -487,4 +487,40 @@ describe('Comprehensive System Deep Audit Rectification Suite', () => {
     setCached('test-oversized-entry', huge, 60_000);
     expect(getCached('test-oversized-entry').hit).toBe(false);
   });
+
+  it('Sort Fields batch op & DSpace custom includeColumns ordering preserve exact user order', () => {
+    const outOfOrder = parseMarcMnemonic(
+      [
+        '=LDR  00200nam a2200085 i 4500',
+        '=100  1\\$aFalola, Toyin',
+        '=700  1\\$aHeaton, Matthew M.',
+        '=245  00$aHistory of Nigeria',
+        '=856  40$uhttps://primary.example.org',
+        '=856  42$uhttps://cover.example.org',
+        '=651  \\0$aNigeria',
+      ].join('\n'),
+    );
+    const { records: sorted, stats } = applyMarcOperations(outOfOrder, [{ type: 'sortFields' }]);
+    expect(stats.modifiedRecords).toBe(1);
+    expect(sorted[0].fields.map((f) => f.tag)).toEqual(['100', '245', '651', '700', '856', '856']);
+    // Same-tag repeatable 856 order preserved
+    expect(sorted[0].fields[4].subfields[0].value).toBe('https://primary.example.org');
+    expect(sorted[0].fields[5].subfields[0].value).toBe('https://cover.example.org');
+
+    // Already sorted record is NOT flagged as modified
+    const { stats: secondStats } = applyMarcOperations(sorted, [{ type: 'sortFields' }]);
+    expect(secondStats.modifiedRecords).toBe(0);
+
+    // Custom DSpace includeColumns ordering reorders both headers and row values
+    const dcRes = applyDublinCoreUserTransforms(
+      ['id', 'collection', 'dc.title', 'dc.date.issued', 'dc.publisher'],
+      [['+', '123/4', 'My Paper', '2026', 'OUP']],
+      {
+        includeColumns: ['id', 'dc.date.issued', 'dc.title', 'dc.publisher'],
+        applyColumnFilter: true,
+      },
+    );
+    expect(dcRes.header).toEqual(['id', 'dc.date.issued', 'dc.title', 'dc.publisher']);
+    expect(dcRes.rows[0]).toEqual(['+', '2026', 'My Paper', 'OUP']);
+  });
 });

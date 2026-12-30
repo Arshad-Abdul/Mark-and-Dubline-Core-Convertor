@@ -1239,6 +1239,27 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
         break;
       }
 
+      case 'sortFields': {
+        items.forEach(({ rec, origIdx }) => {
+          const origFields = rec.fields || [];
+          if (origFields.length <= 1) return;
+          const sorted = sortFieldsByTag(origFields);
+          let changed = false;
+          for (let i = 0; i < origFields.length; i += 1) {
+            if (sorted[i] !== origFields[i]) {
+              changed = true;
+              break;
+            }
+          }
+          if (changed) {
+            rec.fields = sorted;
+            stats.fieldsModified += 1;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
       case 'normalizeLeader': {
         items.forEach(({ rec, origIdx }) => {
           const orig = rec.leader || '';

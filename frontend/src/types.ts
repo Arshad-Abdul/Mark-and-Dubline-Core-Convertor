@@ -305,6 +305,7 @@ export type MarcOperation =
   | { id: string; enabled?: boolean; label: string; type: 'generate008' }
   | { id: string; enabled?: boolean; label: string; type: 'generateRda'; forceOnline?: boolean }
   | { id: string; enabled?: boolean; label: string; type: 'normalizeLeader' }
+  | { id: string; enabled?: boolean; label: string; type: 'sortFields' }
   | {
       id: string;
       enabled?: boolean;

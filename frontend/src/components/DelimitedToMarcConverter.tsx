@@ -11,6 +11,7 @@ import {
   FilePlus2,
   FileSpreadsheet,
   FolderOpen,
+  GripVertical,
   Layers,
   Loader2,
   Pencil,
@@ -63,11 +64,14 @@ import type {
   ServerLimits,
 } from '../types';
 import {
+  arrayMove,
   copyToClipboard,
   downloadBlob,
   formatFileSize,
   generateId,
+  isExternalFileDrag,
   parseContentDispositionFilename,
+  REORDER_MIME,
 } from '../utils';
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
@@ -1011,17 +1015,39 @@ export default function DelimitedToMarcConverter({
     return { rowGroupNumber: rowGroup, tagGroupCounts: counts };
   }, [mappings]);
 
+  const [armedMapIdx, setArmedMapIdx] = useState<number | null>(null);
+  const [dragMapIdx, setDragMapIdx] = useState<number | null>(null);
+  const [overMapIdx, setOverMapIdx] = useState<number | null>(null);
+
+  const handleReorderMapping = (fromIdx: number, toIdx: number) => {
+    setMappings((prev) => {
+      if (
+        fromIdx === toIdx ||
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= prev.length ||
+        toIdx >= prev.length
+      ) {
+        return prev;
+      }
+      return arrayMove(prev, fromIdx, toIdx);
+    });
+  };
+
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current += 1;
     setIsDragging(true);
   };
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setIsDragging(false);
   };
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
@@ -1040,7 +1066,9 @@ export default function DelimitedToMarcConverter({
   return (
     <div
       onDragEnter={handleDragEnter}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (isExternalFileDrag(e)) e.preventDefault();
+      }}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className="relative min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]"
@@ -1428,7 +1456,15 @@ export default function DelimitedToMarcConverter({
                   <table className="w-full border-collapse text-left text-xs">
                     <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
                       <tr>
-                        <th className="py-1.5 px-3 w-10">
+                        <th className="py-1.5 pl-2 pr-1 w-7" aria-label="Reorder">
+                          <HoverTip
+                            side="bottom"
+                            text="Drag rows up or down to change subfield order (e.g. 245$a/$b/$c) and repeated field grouping (952 #1, #2)."
+                          >
+                            <GripVertical className="h-3 w-3 text-zinc-400 cursor-help" />
+                          </HoverTip>
+                        </th>
+                        <th className="py-1.5 px-2 w-10">
                           <HoverTip side="bottom" text="Uncheck a column to skip it during MARC conversion.">
                             <span className="cursor-help">Use</span>
                           </HoverTip>
@@ -1467,12 +1503,82 @@ export default function DelimitedToMarcConverter({
                         const cleanTag = m.tag.trim();
                         const grpNum = rowGroupNumber.get(idx);
                         const hasMultipleGroups = (tagGroupCounts.get(cleanTag) || 0) > 1 && grpNum !== undefined;
+                        const isDraggedMap = dragMapIdx === idx;
+                        const dropBeforeMap =
+                          overMapIdx === idx && dragMapIdx !== null && dragMapIdx > idx;
+                        const dropAfterMap =
+                          overMapIdx === idx && dragMapIdx !== null && dragMapIdx < idx;
                         return (
                           <tr
                             key={m.sourceColumn}
-                            className={m.enabled ? 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]' : 'opacity-55'}
+                            draggable={armedMapIdx === idx}
+                            onDragStart={(e) => {
+                              if (armedMapIdx !== idx) {
+                                e.preventDefault();
+                                return;
+                              }
+                              e.stopPropagation();
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData(REORDER_MIME, `map:${idx}`);
+                              setDragMapIdx(idx);
+                            }}
+                            onDragOver={(e) => {
+                              if (dragMapIdx === null) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (overMapIdx !== idx) setOverMapIdx(idx);
+                            }}
+                            onDrop={(e) => {
+                              if (dragMapIdx === null) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleReorderMapping(dragMapIdx, idx);
+                              setDragMapIdx(null);
+                              setOverMapIdx(null);
+                              setArmedMapIdx(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragMapIdx(null);
+                              setOverMapIdx(null);
+                              setArmedMapIdx(null);
+                            }}
+                            className={`${
+                              isDraggedMap ? 'opacity-45' : m.enabled ? 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]' : 'opacity-55'
+                            } ${
+                              dropBeforeMap
+                                ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400'
+                                : dropAfterMap
+                                  ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400'
+                                  : ''
+                            }`}
                           >
-                            <td className="py-1.5 px-3">
+                            <td className="py-1.5 pl-2 pr-1">
+                              <button
+                                type="button"
+                                onMouseDown={() => setArmedMapIdx(idx)}
+                                onMouseUp={() => setArmedMapIdx(null)}
+                                onKeyDown={(e) => {
+                                  if (e.altKey && e.key === 'ArrowUp' && idx > 0) {
+                                    e.preventDefault();
+                                    handleReorderMapping(idx, idx - 1);
+                                  } else if (
+                                    e.altKey &&
+                                    e.key === 'ArrowDown' &&
+                                    idx < mappings.length - 1
+                                  ) {
+                                    e.preventDefault();
+                                    handleReorderMapping(idx, idx + 1);
+                                  }
+                                }}
+                                title="Drag to reorder column mapping (or Alt+↑ / Alt+↓)"
+                                aria-label={`Drag to reorder mapping ${m.sourceColumn}`}
+                                className="p-0.5 text-zinc-300 dark:text-zinc-600 hover:text-zinc-600 dark:hover:text-zinc-300 cursor-grab active:cursor-grabbing"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                            <td className="py-1.5 px-2">
                               <input
                                 type="checkbox"
                                 checked={m.enabled}

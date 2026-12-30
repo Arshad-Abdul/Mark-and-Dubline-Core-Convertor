@@ -28,7 +28,8 @@ export default function MarcQuickFixesSection({
       | 'normalizeLeader'
       | 'fixRepeatable100'
       | 'normalizeIsbn'
-      | 'generate008',
+      | 'generate008'
+      | 'sortFields',
   ) => operations.some((op) => op.type === type && op.enabled !== false);
 
   return (
@@ -219,6 +220,34 @@ export default function MarcQuickFixesSection({
               </div>
               <div className="text-[11px] text-zinc-500">
                 Builds valid 40-char 008 from pub year (264/260), online status &amp; lang.
+              </div>
+            </button>
+          </HoverTip>
+
+          <HoverTip
+            side="left"
+            block
+            heading="Sort Fields by Tag (001→999)"
+            text="Sorts every record's fields numerically from 001 to 999 (e.g. moving out-of-order 700 below 650) while preserving the exact relative order of repeatable tags (650 #1/#2, 856 #1/#2, 952 #1/#2)."
+          >
+            <button
+              type="button"
+              disabled={hasQuickOp('sortFields')}
+              onClick={() =>
+                onAddOperation({
+                  id: generateId(),
+                  enabled: true,
+                  type: 'sortFields',
+                  label: 'Sort Fields by Tag (001→999)',
+                })
+              }
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+            >
+              <div className="font-medium text-zinc-900 dark:text-zinc-100">
+                Sort Fields by Tag (001→999)
+              </div>
+              <div className="text-[11px] text-zinc-500">
+                Standard numeric tag order across all records (keeps #1/#2 order).
               </div>
             </button>
           </HoverTip>

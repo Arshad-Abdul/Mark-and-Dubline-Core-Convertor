@@ -63,6 +63,7 @@ import {
   downloadBlob,
   formatFileSize,
   generateId,
+  isExternalFileDrag,
   parseContentDispositionFilename,
 } from '../utils';
 
@@ -200,6 +201,7 @@ export default function ScopusConverter({
   const [bulkFill, setBulkFill] = useState<DcBulkFillMap>({});
   const [cellEdits, setCellEdits] = useState<DcCellEditsMap>({});
   const [excludedColumns, setExcludedColumns] = useState<Set<string>>(new Set());
+  const [columnOrder, setColumnOrder] = useState<string[]>([]);
 
   const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
@@ -414,6 +416,7 @@ export default function ScopusConverter({
       setBulkFill({});
       setCellEdits({});
       setExcludedColumns(new Set());
+      setColumnOrder([]);
       setState({ status: 'idle', message: '', recordCount: 0 });
       setActiveView('preview');
       fetchPreview({
@@ -665,12 +668,12 @@ export default function ScopusConverter({
   }, [cellEdits]);
 
   const allOutputColumns = useMemo(() => {
-    const out: string[] = [];
+    const base: string[] = [];
     const seen = new Set<string>();
     const add = (c: string) => {
       if (!seen.has(c)) {
         seen.add(c);
-        out.push(c);
+        base.push(c);
       }
     };
     for (const c of preview?.header || []) add(c);
@@ -680,12 +683,32 @@ export default function ScopusConverter({
     for (const cc of customColumns) {
       if (cc.name.trim()) add(cc.name.trim());
     }
-    return out;
-  }, [customColumns, enrichedOverlay, preview?.header]);
+    if (columnOrder.length === 0) return base;
+    const baseSet = new Set(base);
+    const ordered: string[] = [];
+    const placed = new Set<string>();
+    if (baseSet.has('id')) {
+      ordered.push('id');
+      placed.add('id');
+    }
+    for (const c of columnOrder) {
+      if (baseSet.has(c) && !placed.has(c)) {
+        ordered.push(c);
+        placed.add(c);
+      }
+    }
+    for (const c of base) {
+      if (!placed.has(c)) ordered.push(c);
+    }
+    return ordered;
+  }, [columnOrder, customColumns, enrichedOverlay, preview?.header]);
 
   const includedColumnsList = useMemo(
-    () => (excludedColumns.size > 0 ? allOutputColumns.filter((c) => !excludedColumns.has(c)) : undefined),
-    [allOutputColumns, excludedColumns],
+    () =>
+      excludedColumns.size > 0 || columnOrder.length > 0
+        ? allOutputColumns.filter((c) => !excludedColumns.has(c))
+        : undefined,
+    [allOutputColumns, columnOrder.length, excludedColumns],
   );
 
   const jumpToRowInGrid = useCallback(
@@ -932,16 +955,19 @@ export default function ScopusConverter({
   };
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current += 1;
     setIsDragging(true);
   };
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setIsDragging(false);
   };
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);
@@ -960,7 +986,9 @@ export default function ScopusConverter({
   return (
     <div
       onDragEnter={handleDragEnter}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (isExternalFileDrag(e)) e.preventDefault();
+      }}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className="relative min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]"
@@ -1260,6 +1288,7 @@ export default function ScopusConverter({
                   />
                   <DublinCoreDataGrid
                     baseHeader={preview.header}
+                    orderedHeader={allOutputColumns}
                     rows={preview.rows}
                     rowIndices={preview.rowIndices}
                     pageOffset={preview.offset ?? pageOffset}
@@ -1344,6 +1373,9 @@ export default function ScopusConverter({
                   allColumns={allOutputColumns}
                   excludedColumns={excludedColumns}
                   onChangeExcluded={setExcludedColumns}
+                  hasCustomOrder={columnOrder.length > 0}
+                  onReorderColumns={setColumnOrder}
+                  onResetOrder={() => setColumnOrder([])}
                   customColumns={customColumns}
                   onChangeCustomColumns={(next) => {
                     setCustomColumns(next);

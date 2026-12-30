@@ -69,3 +69,28 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+export const REORDER_MIME = 'application/x-marc-reorder';
+
+/**
+ * Returns true ONLY when the drag event carries OS files (not internal row/column reorder drags).
+ * Prevents full-window "Drop files here" overlays from opening during internal drag-to-reorder.
+ */
+export function isExternalFileDrag(e: { dataTransfer?: DataTransfer | null }): boolean {
+  const types = Array.from(e.dataTransfer?.types || []);
+  if (types.includes(REORDER_MIME)) return false;
+  return types.includes('Files');
+}
+
+/**
+ * Returns a new array with the item at `from` moved to `to` (immutable).
+ */
+export function arrayMove<T>(list: readonly T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) {
+    return [...list];
+  }
+  const next = [...list];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}

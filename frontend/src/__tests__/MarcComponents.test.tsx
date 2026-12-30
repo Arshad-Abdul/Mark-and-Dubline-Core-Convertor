@@ -16,6 +16,7 @@ import DublinCoreDataGrid from '../components/DublinCoreDataGrid';
 import MarcLinksView from '../components/marc/MarcLinksView';
 import MarcKoha952Section from '../components/marc/MarcKoha952Section';
 import MarcHoldingsView from '../components/marc/MarcHoldingsView';
+import MarcQuickFixesSection from '../components/marc/MarcQuickFixesSection';
 import {
   applyPresetToMappings,
   BUILTIN_DELIMITED_PRESETS,
@@ -922,5 +923,75 @@ describe('MARC21 Workbench Core UI Components', () => {
     const keepBtn = screen.getByRole('button', { name: /Keep Richest Only/i });
     fireEvent.click(keepBtn);
     expect(onKeepOnlyIndex).toHaveBeenCalledWith(0, [1]);
+  });
+
+  it('MarcBreakerView supports drag/keyboard field & subfield reordering and 1-click Sort Tags (001->999)', () => {
+    const onSaveEdit = vi.fn();
+    const mrk = [
+      '=LDR  00200nam a2200085 i 4500',
+      '=100  1\\$aFalola, Toyin',
+      '=700  1\\$aHeaton, Matthew M.',
+      '=245  00$aHistory of Nigeria',
+      '=651  \\0$aNigeria',
+    ].join('\n');
+
+    render(
+      <MarcBreakerView
+        recordIndex={0}
+        mrkText={mrk}
+        isManuallyEdited={false}
+        onSaveEdit={onSaveEdit}
+        onRevertEdit={vi.fn()}
+      />,
+    );
+
+    // 700 is out of order before 245 -> Sort Tags button is enabled
+    const sortBtn = screen.getByRole('button', { name: /Sort Tags/i });
+    expect(sortBtn).not.toBeDisabled();
+    fireEvent.click(sortBtn);
+
+    // Now reorder =651 up via keyboard handle (Alt+ArrowUp) before =245
+    const drag651 = screen.getByRole('button', { name: /Drag to reorder =651/i });
+    fireEvent.keyDown(drag651, { key: 'ArrowUp', altKey: true });
+
+    // Apply and confirm saved order: 100, 651, 245, 700
+    fireEvent.click(screen.getByRole('button', { name: /Apply Changes/i }));
+    expect(onSaveEdit).toHaveBeenCalledTimes(1);
+    const savedLines = (onSaveEdit.mock.calls[0][1] as string).split('\n').map((l) => l.slice(0, 4));
+    expect(savedLines).toEqual(['=LDR', '=100', '=651', '=245', '=700']);
+  });
+
+  it('DublinCoreColumnsView supports column reordering via handle and MarcQuickFixesSection queues Sort Fields', () => {
+    const onReorderColumns = vi.fn();
+    render(
+      <DublinCoreColumnsView
+        allColumns={['id', 'collection', 'dc.title', 'dc.publisher']}
+        excludedColumns={new Set()}
+        onChangeExcluded={vi.fn()}
+        hasCustomOrder={false}
+        onReorderColumns={onReorderColumns}
+        onResetOrder={vi.fn()}
+        customColumns={[]}
+        onChangeCustomColumns={vi.fn()}
+        bulkFill={{}}
+        onChangeBulkFill={vi.fn()}
+      />,
+    );
+
+    const dragPub = screen.getByRole('button', { name: /Drag to reorder column dc\.publisher/i });
+    fireEvent.keyDown(dragPub, { key: 'ArrowUp', altKey: true });
+    expect(onReorderColumns).toHaveBeenCalledWith(['id', 'collection', 'dc.publisher', 'dc.title']);
+
+    const onAddOp = vi.fn();
+    render(
+      <MarcQuickFixesSection
+        isOpen={true}
+        onToggle={vi.fn()}
+        operations={[]}
+        onAddOperation={onAddOp}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Sort Fields by Tag/i }));
+    expect(onAddOp).toHaveBeenCalledWith(expect.objectContaining({ type: 'sortFields' }));
   });
 });
