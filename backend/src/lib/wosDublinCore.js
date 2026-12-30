@@ -3,6 +3,7 @@ import { loadTabularRecords } from './tabularLoader.js';
 import { parseDeletedIndices } from './dublinCoreToMarc.js';
 import { assertRecordLimit } from './httpUtils.js';
 import {
+  applyDublinCoreDeduplication,
   buildLookup,
   detectDublinCoreDuplicates,
   formatIssn,
@@ -169,6 +170,8 @@ export async function wosToDublinCoreCsv(
     previewOffset = 0,
     searchQuery = '',
     deduplicate = false,
+    dedupMatchBy = 'smart',
+    dedupStrategy = 'richest',
     deletedIndices = null,
   } = {},
 ) {
@@ -191,12 +194,20 @@ export async function wosToDublinCoreCsv(
     if (res.truncatedAuthor) truncatedAuthorCount += 1;
     return res.mapped;
   });
-  const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped, {
+  const dupInfo = detectDublinCoreDuplicates(allMapped, {
     idKey: safeIdField,
     idLabel: 'WoS UT',
+    matchBy: dedupMatchBy,
   });
 
-  const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
+  const activeMapped = deduplicate
+    ? applyDublinCoreDeduplication(allMapped, {
+        idKey: safeIdField,
+        idLabel: 'WoS UT',
+        matchBy: dedupMatchBy,
+        strategy: dedupStrategy,
+      }).rows
+    : allMapped;
 
   if (previewLimit > 0) {
     const q = String(searchQuery || '').trim().toLowerCase();
@@ -223,8 +234,11 @@ export async function wosToDublinCoreCsv(
       filteredCount: filtered.length,
       recordCount: activeMapped.length,
       originalRecordCount: records.length,
-      duplicateCount: duplicates.length,
-      duplicates: duplicates.slice(0, 100),
+      duplicateCount: dupInfo.duplicateCount,
+      duplicates: dupInfo.duplicates.slice(0, 100),
+      duplicateReasons: dupInfo.duplicateReasons,
+      duplicateGroups: dupInfo.duplicateGroups,
+      truncatedGroups: dupInfo.truncatedGroups,
       truncatedAuthorCount,
       detectedColumns,
     };
@@ -258,8 +272,10 @@ export async function wosToDublinCoreCsv(
     rows,
     recordCount: exportMapped.length,
     originalRecordCount: records.length,
-    duplicateCount: duplicates.length,
-    duplicates: duplicates.slice(0, 100),
+    duplicateCount: dupInfo.duplicateCount,
+    duplicates: dupInfo.duplicates.slice(0, 100),
+    duplicateReasons: dupInfo.duplicateReasons,
+    duplicateGroups: dupInfo.duplicateGroups,
     truncatedAuthorCount,
     detectedColumns,
   };

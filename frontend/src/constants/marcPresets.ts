@@ -190,15 +190,14 @@ export function buildBuiltinPresets(lib: LibraryDefaults): TaskPreset[] {
     },
     {
       id: 'builtin-dedup-clean',
-      name: 'Deduplicate & Clean (ISBN 020 / Title)',
-      description: 'Normalize ISBN-13, dedup by =020 & =245, fix Leader & 100→700',
+      name: 'Deduplicate & Merge 952 Holdings',
+      description: 'Normalize ISBN-13, Smart Dedup (020/024/245 · Merge 952), fix Leader & 100→700',
       builtIn: true,
       operations: [
         { id: 'dd1', enabled: true, type: 'normalizeIsbn', label: 'Normalize ISBN-10 → ISBN-13 (020$a)' },
-        { id: 'dd2', enabled: true, type: 'deduplicate', by: '020', label: 'Deduplicate by =020 (ISBN)' },
-        { id: 'dd3', enabled: true, type: 'deduplicate', by: '245', label: 'Deduplicate by =245 (Title)' },
-        { id: 'dd4', enabled: true, type: 'normalizeLeader', label: 'Normalize Leader (UTF-8 / 24 chars)' },
-        { id: 'dd5', enabled: true, type: 'fixRepeatable100', label: 'Move extra 100 → 700 (keep 1st)' },
+        { id: 'dd2', enabled: true, type: 'deduplicate', by: 'smart', strategy: 'merge952', label: 'Deduplicate (Smart · Merge 952)' },
+        { id: 'dd3', enabled: true, type: 'normalizeLeader', label: 'Normalize Leader (UTF-8 / 24 chars)' },
+        { id: 'dd4', enabled: true, type: 'fixRepeatable100', label: 'Move extra 100 → 700 (keep 1st)' },
       ],
     },
   ];
@@ -249,10 +248,10 @@ export const PRESET_HELP_DETAILS: Record<string, { text: string; steps: string[]
     ],
   },
   'builtin-dedup-clean': {
-    text: 'Standardizes ISBNs first, then removes duplicate records sharing the same ISBN (020) or Title (245).',
+    text: 'Standardizes ISBNs first, then smart-deduplicates records sharing the same ISBN (020), DOI (024), or Title (245) while merging all Koha 952 copy holdings into 1 biblio.',
     steps: [
       'Convert ISBN-10 → ISBN-13 so matching editions collapse cleanly',
-      'Deduplicate by =020 (ISBN), then by =245 (Title)',
+      'Smart Deduplicate (020 ISBN + 024 DOI + 245 Title) & Merge 952 Holdings',
       'Normalize Leader & move duplicate 100 → 700',
     ],
   },

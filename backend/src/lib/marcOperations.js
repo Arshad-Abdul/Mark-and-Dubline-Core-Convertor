@@ -1,4 +1,5 @@
 import { formatFieldContent, isControlTag, parseFieldContent } from './fieldFormat.js';
+import { deduplicateMarcItems } from './marcDedup.js';
 import { parseMarcMnemonic, writeMarcMnemonic } from './marcMnemonic.js';
 import { expectedNonFilingIndicator, getRecordLanguage } from './validate.js';
 
@@ -939,19 +940,16 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
       }
 
       case 'deduplicate': {
-        const by = ['001', '020', '245'].includes(op.by) ? op.by : '001';
-        const seen = new Set();
-        const deduped = [];
-        for (const item of items) {
-          const key = buildDedupKey(item.rec, by);
-          if (key && seen.has(key)) {
-            stats.duplicatesRemoved += 1;
-            continue;
-          }
-          if (key) seen.add(key);
-          deduped.push(item);
+        const by = ['001', '020', '024', '245', '952p', 'smart'].includes(op.by) ? op.by : '001';
+        const strategy = ['first', 'last', 'richest', 'merge', 'merge952'].includes(op.strategy)
+          ? op.strategy
+          : 'first';
+        const res = deduplicateMarcItems(items, { by, strategy });
+        items = res.items;
+        stats.duplicatesRemoved += res.duplicatesRemoved;
+        for (const origIdx of res.modifiedOrigIndices) {
+          modifiedOrigSet.add(origIdx);
         }
-        items = deduped;
         break;
       }
 

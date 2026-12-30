@@ -17,13 +17,21 @@ import {
 } from 'lucide-react';
 import { apiUrl, deleteUploadSession, readErrorMessage } from '../api';
 import { DEFAULT_SERVER_LIMITS, validateFilesAgainstLimits } from '../constants/csvEncoding';
+import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
 import {
   createSampleFile,
   downloadSampleFile,
   SAMPLE_SNIPPETS,
   VENDOR_CSV_SAMPLE_FILENAME,
 } from '../constants/sampleFiles';
-import type { DelimitedColumnMapping, HistoryEntry, ServerLimits } from '../types';
+import type {
+  DelimitedColumnMapping,
+  DuplicateGroup,
+  HistoryEntry,
+  MarcDedupMatchBy,
+  MarcDedupStrategy,
+  ServerLimits,
+} from '../types';
 import {
   copyToClipboard,
   downloadBlob,
@@ -35,6 +43,7 @@ import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
 import RowSelectionBar from './RowSelectionBar';
+import DuplicatesInspectorView from './DuplicatesInspectorView';
 
 interface DelimitedPreviewRecord {
   index: number;
@@ -49,7 +58,7 @@ interface DelimitedToMarcProps {
   onOpenInMarcWorkbench?: (file: File, sourceLabel: string) => void;
 }
 
-type MapperView = 'map' | 'preview';
+type MapperView = 'map' | 'preview' | 'duplicates';
 type TargetMarcFormat = 'mrc' | 'mrk' | 'marcxml';
 
 const CONTROL_TAGS = new Set(['001', '002', '003', '004', '005', '006', '007', '008', '009']);
@@ -72,6 +81,15 @@ export default function DelimitedToMarcConverter({
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [isOpeningWorkbench, setIsOpeningWorkbench] = useState(false);
   const [activeView, setActiveView] = useState<MapperView>('map');
+
+  // Duplicate detection & 952 holdings merge controls
+  const [deduplicate, setDeduplicate] = useState(false);
+  const [dedupMatchBy, setDedupMatchBy] = useState<MarcDedupMatchBy>('smart');
+  const [dedupStrategy, setDedupStrategy] = useState<MarcDedupStrategy>('merge952');
+  const [duplicateCount, setDuplicateCount] = useState(0);
+  const [duplicateReasons, setDuplicateReasons] = useState<Record<string, number>>({});
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
+  const [truncatedGroups, setTruncatedGroups] = useState(false);
 
   // Output & enrichment options
   const [outputFormat, setOutputFormat] = useState<TargetMarcFormat>('mrc');
@@ -134,6 +152,11 @@ export default function DelimitedToMarcConverter({
         setFilteredCount(0);
         setPreviewOffset(0);
         setPreviewQuery('');
+        setDeduplicate(false);
+        setDuplicateCount(0);
+        setDuplicateReasons({});
+        setDuplicateGroups([]);
+        setTruncatedGroups(false);
         setError(null);
         setSuccess(null);
         return;
@@ -150,6 +173,11 @@ export default function DelimitedToMarcConverter({
       setFile(next);
       setDeletedIndices(new Set());
       setSelectedIndices(new Set());
+      setDeduplicate(false);
+      setDuplicateCount(0);
+      setDuplicateReasons({});
+      setDuplicateGroups([]);
+      setTruncatedGroups(false);
       setIsLoading(true);
       setPreviewOffset(0);
       setPreviewQuery('');
@@ -180,6 +208,10 @@ export default function DelimitedToMarcConverter({
           setMappings(data.mappings || []);
           setPreviewMrk(data.previewMrk || '');
           setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
+          setDuplicateCount(data.duplicateCount ?? 0);
+          setDuplicateReasons(data.duplicateReasons || {});
+          setDuplicateGroups(Array.isArray(data.duplicateGroups) ? data.duplicateGroups : []);
+          setTruncatedGroups(Boolean(data.truncatedGroups));
         })
         .catch((err) => {
           if (!controller.signal.aborted) {
@@ -194,12 +226,25 @@ export default function DelimitedToMarcConverter({
   );
 
   const appendBuildParams = useCallback(
-    (form: FormData) => {
+    (
+      form: FormData,
+      overrides?: {
+        deduplicate?: boolean;
+        dedupMatchBy?: MarcDedupMatchBy;
+        dedupStrategy?: MarcDedupStrategy;
+      },
+    ) => {
+      const effDedup = overrides?.deduplicate ?? deduplicate;
+      const effMatch = overrides?.dedupMatchBy ?? dedupMatchBy;
+      const effStrat = overrides?.dedupStrategy ?? dedupStrategy;
       form.append('mappings', JSON.stringify(mappings));
       form.append('generateLeader', String(generateLeader));
       form.append('generate008', String(generate008));
       form.append('generateRda', String(generateRda));
       form.append('fix245Indicators', String(fix245Indicators));
+      form.append('deduplicate', String(effDedup));
+      form.append('dedupMatchBy', effMatch);
+      form.append('dedupStrategy', effStrat);
       if (enrichByIsbn) form.append('enrichByIsbn', 'true');
       if (includeCoverLink) form.append('includeCoverLink', 'true');
       if (enrichByIsbn || includeCoverLink) form.append('enrichLimit', String(enrichLimit));
@@ -208,6 +253,9 @@ export default function DelimitedToMarcConverter({
       }
     },
     [
+      dedupMatchBy,
+      dedupStrategy,
+      deduplicate,
       enrichByIsbn,
       enrichLimit,
       fix245Indicators,
@@ -225,6 +273,11 @@ export default function DelimitedToMarcConverter({
       nextOffset = previewOffset,
       nextLimit = previewLimit,
       nextQuery = previewQuery,
+      dedupOverrides?: {
+        deduplicate?: boolean;
+        dedupMatchBy?: MarcDedupMatchBy;
+        dedupStrategy?: MarcDedupStrategy;
+      },
     ) => {
       if (!file) return;
       previewAbortRef.current?.abort();
@@ -237,7 +290,7 @@ export default function DelimitedToMarcConverter({
           const form = new FormData();
           if (useSession) form.append('sessionId', useSession);
           else form.append('file', file);
-          appendBuildParams(form);
+          appendBuildParams(form, dedupOverrides);
           form.append('offset', String(nextOffset));
           form.append('limit', String(nextLimit));
           if (nextQuery.trim()) form.append('query', nextQuery.trim());
@@ -261,6 +314,10 @@ export default function DelimitedToMarcConverter({
         setFilteredCount((prev) => data.filteredRecords ?? data.totalRecords ?? prev);
         setPreviewMrk(data.previewMrk || '');
         setPreviewRecords(Array.isArray(data.previewRecords) ? data.previewRecords : []);
+        if (data.duplicateCount !== undefined) setDuplicateCount(data.duplicateCount);
+        if (data.duplicateReasons) setDuplicateReasons(data.duplicateReasons);
+        if (Array.isArray(data.duplicateGroups)) setDuplicateGroups(data.duplicateGroups);
+        if (data.truncatedGroups !== undefined) setTruncatedGroups(Boolean(data.truncatedGroups));
       } catch (err) {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Preview failed.');
@@ -272,15 +329,18 @@ export default function DelimitedToMarcConverter({
     [appendBuildParams, file, previewLimit, previewOffset, previewQuery],
   );
 
-  // Auto-refresh Live .mrk Preview whenever user toggles MARC options, pagination, search, or mappings
+  // Auto-refresh Live .mrk Preview / Duplicates Inspector whenever MARC options, pagination, search, or mappings change
   useEffect(() => {
-    if (activeView !== 'preview' || !file || mappings.length === 0) return;
+    if ((activeView !== 'preview' && activeView !== 'duplicates') || !file || mappings.length === 0) return;
     const timer = setTimeout(() => {
       refreshMarcPreview(previewOffset, previewLimit, previewQuery);
     }, 220);
     return () => clearTimeout(timer);
   }, [
     activeView,
+    dedupMatchBy,
+    dedupStrategy,
+    deduplicate,
     file,
     fix245Indicators,
     generate008,
@@ -293,6 +353,54 @@ export default function DelimitedToMarcConverter({
     previewQuery,
     refreshMarcPreview,
   ]);
+
+  const handleDedupSettingsChange = (
+    nextDedup: boolean,
+    nextMatchBy: MarcDedupMatchBy = dedupMatchBy,
+    nextStrategy: MarcDedupStrategy = dedupStrategy,
+  ) => {
+    const indicesChanged =
+      nextDedup !== deduplicate ||
+      (nextDedup && (nextMatchBy !== dedupMatchBy || nextStrategy !== dedupStrategy));
+    setDeduplicate(nextDedup);
+    setDedupMatchBy(nextMatchBy);
+    setDedupStrategy(nextStrategy);
+    if (indicesChanged) {
+      setDeletedIndices(new Set());
+      setSelectedIndices(new Set());
+      setPreviewOffset(0);
+    }
+    if (file && activeView === 'map') {
+      refreshMarcPreview(0, previewLimit, previewQuery, {
+        deduplicate: nextDedup,
+        dedupMatchBy: nextMatchBy,
+        dedupStrategy: nextStrategy,
+      });
+    }
+  };
+
+  const handleBulkDeleteIndices = (indices: number[]) => {
+    if (indices.length === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.add(idx);
+      return next;
+    });
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.delete(idx);
+      return next;
+    });
+  };
+
+  const handleBulkRestoreIndices = (indices: number[]) => {
+    if (indices.length === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.delete(idx);
+      return next;
+    });
+  };
 
   const toggleSelectRow = (idx: number) => {
     setSelectedIndices((prev) => {
@@ -644,6 +752,25 @@ export default function DelimitedToMarcConverter({
                     Live .mrk Preview ({recordCount.toLocaleString()})
                   </button>
                 </HoverTip>
+                <HoverTip
+                  side="bottom"
+                  className="h-full flex"
+                  text="Inspect grouped duplicate books (ISBN-10/13, Control #, DOI, Title, Barcode 952$p), merge multiple copies into 1 Koha biblio with all 952 holdings, or selectively delete duplicates."
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeView === 'duplicates'}
+                    onClick={() => setActiveView('duplicates')}
+                    className={`h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+                      activeView === 'duplicates'
+                        ? 'border-[#0F4C81] dark:border-blue-400 text-[#0F4C81] dark:text-blue-300 bg-white dark:bg-[#141619]'
+                        : 'border-transparent text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    Duplicates{duplicateCount > 0 ? ` (${duplicateCount})` : ''}
+                  </button>
+                </HoverTip>
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
@@ -817,6 +944,40 @@ export default function DelimitedToMarcConverter({
                     </tbody>
                   </table>
                 </div>
+              ) : activeView === 'duplicates' ? (
+                <DuplicatesInspectorView
+                  groups={duplicateGroups}
+                  totalDuplicates={duplicateCount}
+                  reasons={duplicateReasons}
+                  truncatedGroups={truncatedGroups}
+                  matchBy={dedupMatchBy}
+                  matchByOptions={MARC_MATCH_BY_OPTIONS}
+                  onChangeMatchBy={(next) =>
+                    handleDedupSettingsChange(deduplicate, next as MarcDedupMatchBy, dedupStrategy)
+                  }
+                  strategy={dedupStrategy}
+                  strategyOptions={MARC_DEDUP_STRATEGY_OPTIONS}
+                  onChangeStrategy={(next) =>
+                    handleDedupSettingsChange(deduplicate, dedupMatchBy, next as MarcDedupStrategy)
+                  }
+                  isLoading={isPreviewing}
+                  autoDedupActive={deduplicate}
+                  onApplyAutoDedup={() =>
+                    handleDedupSettingsChange(!deduplicate, dedupMatchBy, dedupStrategy)
+                  }
+                  applyAutoLabel={
+                    deduplicate ? 'Auto-Dedup / Merge Active ✓' : 'Apply Auto-Dedup / Merge'
+                  }
+                  deletedIndices={deletedIndices}
+                  onDeleteIndices={handleBulkDeleteIndices}
+                  onRestoreIndices={handleBulkRestoreIndices}
+                  onInspectRecord={(rowIdx) => {
+                    setPreviewQuery('');
+                    setPreviewOffset(Math.floor(rowIdx / previewLimit) * previewLimit);
+                    setActiveView('preview');
+                  }}
+                  filename={file.name}
+                />
               ) : (
                 <div className="h-full flex flex-col">
                   <PaginationToolbar
@@ -1105,6 +1266,77 @@ export default function DelimitedToMarcConverter({
                   />
                 </div>
               </HoverTip>
+
+              {(duplicateCount > 0 || deduplicate) && (
+                <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-amber-900 dark:text-amber-200">
+                      {duplicateCount.toLocaleString()} duplicate{duplicateCount === 1 ? '' : 's'} found
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('duplicates')}
+                      className="text-[11px] underline text-amber-800 dark:text-amber-300 cursor-pointer"
+                    >
+                      Inspect &amp; Resolve
+                    </button>
+                  </div>
+                  <HoverTip
+                    side="left"
+                    block
+                    heading="Auto-Deduplicate & Merge 952 Holdings"
+                    text="Consolidates duplicate ISBN/Title rows automatically using your chosen Match By and Strategy (e.g. Merge 952 Holdings combines multiple book copies into 1 Koha biblio with all barcodes preserved)."
+                  >
+                    <label className="flex items-center gap-2 text-amber-900 dark:text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deduplicate}
+                        onChange={(e) => handleDedupSettingsChange(e.target.checked)}
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Auto-deduplicate / merge on export</span>
+                    </label>
+                  </HoverTip>
+                  <div className="grid grid-cols-1 gap-1.5 text-[11px]">
+                    <select
+                      aria-label="Spreadsheet duplicate match rule"
+                      value={dedupMatchBy}
+                      onChange={(e) =>
+                        handleDedupSettingsChange(
+                          deduplicate,
+                          e.target.value as MarcDedupMatchBy,
+                          dedupStrategy,
+                        )
+                      }
+                      className="px-1.5 py-1 rounded border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {MARC_MATCH_BY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          Match: {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Spreadsheet duplicate merge strategy"
+                      value={dedupStrategy}
+                      onChange={(e) =>
+                        handleDedupSettingsChange(
+                          deduplicate,
+                          dedupMatchBy,
+                          e.target.value as MarcDedupStrategy,
+                        )
+                      }
+                      className="px-1.5 py-1 rounded border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {MARC_DEDUP_STRATEGY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"

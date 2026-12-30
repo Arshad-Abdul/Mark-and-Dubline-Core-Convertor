@@ -58,6 +58,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
+    const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
+    const dedupStrategy = String(req.body.dedupStrategy || 'richest').trim();
     const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
     const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
     const query = String(req.body.query || '').trim();
@@ -72,6 +74,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       collectionHandle,
       maxAuthors,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
@@ -79,6 +83,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
       enrichedHeader,
       patches,
       previewLimit: Math.min(limit, 50),
@@ -97,6 +103,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       rowIndices: dc.rowIndices,
       duplicateCount: dc.duplicateCount,
       duplicates: dc.duplicates,
+      duplicateReasons: dc.duplicateReasons,
+      duplicateGroups: dc.duplicateGroups,
+      truncatedGroups: dc.truncatedGroups,
       header: dc.header,
       rows: dc.rows,
       previewCount: dc.rows.length,
@@ -124,6 +133,8 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const deduplicate = req.body.deduplicate === 'true';
+    const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
+    const dedupStrategy = String(req.body.dedupStrategy || 'richest').trim();
     const { enrichedHeader, patches } = parseEnrichedOverlay(
       req.body.enrichedHeader,
       req.body.patches,
@@ -137,6 +148,8 @@ router.post('/convert', upload.single('file'), async (req, res) => {
         collectionHandle,
         maxAuthors,
         deduplicate,
+        dedupMatchBy,
+        dedupStrategy,
         deletedIndices: req.body.deletedIndices,
       });
       setDownloadHeaders(res, `${baseName}_dublin_core.csv`, getCsvContentType(csvEncoding));
@@ -147,6 +160,8 @@ router.post('/convert', upload.single('file'), async (req, res) => {
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
       enrichedHeader,
       patches,
       deletedIndices: req.body.deletedIndices,

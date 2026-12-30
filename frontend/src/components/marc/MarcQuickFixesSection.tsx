@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { MarcOperation } from '../../types';
+import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../../constants/dedupOptions';
+import type { MarcDedupMatchBy, MarcDedupStrategy, MarcOperation } from '../../types';
 import { generateId } from '../../utils';
 import HoverTip from '../HoverTip';
 
@@ -17,7 +18,8 @@ export default function MarcQuickFixesSection({
   operations,
   onAddOperation,
 }: MarcQuickFixesSectionProps) {
-  const [dedupBy, setDedupBy] = useState<'001' | '020' | '245'>('001');
+  const [dedupBy, setDedupBy] = useState<MarcDedupMatchBy>('smart');
+  const [dedupStrategy, setDedupStrategy] = useState<MarcDedupStrategy>('merge952');
 
   const hasQuickOp = (
     type:
@@ -224,34 +226,68 @@ export default function MarcQuickFixesSection({
           <HoverTip
             side="left"
             block
-            heading="Remove Duplicate Records"
-            text="Keeps the first occurrence and drops later duplicate records that have the exact same Control Number (001), ISBN (020$a), or Title (245$a)."
+            heading="Smart Deduplicate & Merge 952 Holdings"
+            text="Matches duplicate MARC records by Smart (ISBN-10/13 + DOI + Title), ISBN (020), Control # (001), DOI (024), Title (245), or Barcode (952$p) and applies your chosen strategy — including merging multiple copies' 952 holdings into 1 Koha biblio."
           >
-            <div className="w-full pt-1.5 mt-1 border-t border-[#EBEBEB] dark:border-[#242932] flex items-center gap-1.5">
+            <div className="w-full pt-2 mt-1 border-t border-[#EBEBEB] dark:border-[#242932] flex flex-col gap-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Deduplicate / Merge Holdings
+              </div>
               <select
                 aria-label="Deduplicate key"
                 value={dedupBy}
-                onChange={(e) => setDedupBy(e.target.value as '001' | '020' | '245')}
-                className="flex-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-800 dark:text-zinc-200"
+                onChange={(e) => setDedupBy(e.target.value as MarcDedupMatchBy)}
+                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-[11px] font-mono text-zinc-800 dark:text-zinc-200"
               >
-                <option value="001">Dedup by 001 (Control #)</option>
-                <option value="020">Dedup by 020$a (ISBN)</option>
-                <option value="245">Dedup by 245$a (Title)</option>
+                {MARC_MATCH_BY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    Match: {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Deduplicate strategy"
+                value={dedupStrategy}
+                onChange={(e) => setDedupStrategy(e.target.value as MarcDedupStrategy)}
+                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-[11px] text-zinc-800 dark:text-zinc-200"
+              >
+                {MARC_DEDUP_STRATEGY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const mShort =
+                    dedupBy === 'smart'
+                      ? 'Smart'
+                      : dedupBy === '952p'
+                        ? '952$p'
+                        : `=${dedupBy}`;
+                  const sShort =
+                    dedupStrategy === 'merge952'
+                      ? 'Merge 952'
+                      : dedupStrategy === 'merge'
+                        ? 'Merge Best + 952'
+                        : dedupStrategy === 'richest'
+                          ? 'Keep Richest'
+                          : dedupStrategy === 'last'
+                            ? 'Keep Last'
+                            : 'Keep First';
                   onAddOperation({
                     id: generateId(),
                     enabled: true,
                     type: 'deduplicate',
                     by: dedupBy,
-                    label: `Deduplicate by =${dedupBy}`,
-                  })
-                }
-                className="px-2.5 py-1 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 cursor-pointer shrink-0"
+                    strategy: dedupStrategy,
+                    label: `Deduplicate (${mShort} · ${sShort})`,
+                  });
+                }}
+                className="w-full py-1 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 cursor-pointer"
               >
-                Add
+                + Queue Deduplicate Rule
               </button>
             </div>
           </HoverTip>

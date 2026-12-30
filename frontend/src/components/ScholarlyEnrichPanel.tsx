@@ -20,6 +20,8 @@ interface ScholarlyEnrichPanelProps {
   collectionHandle: string;
   maxAuthors: number;
   deduplicate: boolean;
+  dedupMatchBy?: string;
+  dedupStrategy?: string;
   wosIdField?: string;
   csvEncoding: string;
   deletedIndices?: number[];
@@ -55,6 +57,8 @@ export default function ScholarlyEnrichPanel({
   collectionHandle,
   maxAuthors,
   deduplicate,
+  dedupMatchBy,
+  dedupStrategy,
   wosIdField,
   csvEncoding,
   deletedIndices,
@@ -137,6 +141,8 @@ export default function ScholarlyEnrichPanel({
           collectionHandle,
           maxAuthors,
           deduplicate,
+          dedupMatchBy,
+          dedupStrategy,
           wosIdField,
           csvEncoding,
           enrichAbstracts,
@@ -224,6 +230,8 @@ export default function ScholarlyEnrichPanel({
         collectionHandle,
         maxAuthors,
         deduplicate,
+        dedupMatchBy,
+        dedupStrategy,
         wosIdField,
         csvEncoding,
         enrichedHeader,

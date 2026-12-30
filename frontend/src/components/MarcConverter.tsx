@@ -30,6 +30,7 @@ import MarcTagsView from './marc/MarcTagsView';
 import MarcValidationView from './marc/MarcValidationView';
 import MarcLinksView from './marc/MarcLinksView';
 import MarcCopyCatalogModal from './marc/MarcCopyCatalogModal';
+import DuplicatesInspectorView from './DuplicatesInspectorView';
 import HoverTip from './HoverTip';
 import {
   checkMarcLinks,
@@ -41,14 +42,17 @@ import {
   fetchAllRecordsPage,
   joinMarcFiles,
   previewFile,
+  scanMarcDuplicatesApi,
   splitMarcFile,
 } from '../api';
+import type { MarcDuplicateScanResult } from '../api';
 import {
   CSV_ENCODING_OPTIONS,
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
   validateFilesAgainstLimits,
 } from '../constants/csvEncoding';
+import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
 import { DELETED_RECORD_SENTINEL, FORMATS } from '../types';
 import type {
   AllRecordItem,
@@ -56,6 +60,8 @@ import type {
   FixableWarningKind,
   HistoryEntry,
   LinkAuditResponse,
+  MarcDedupMatchBy,
+  MarcDedupStrategy,
   MarcFormat,
   MarcOperation,
   PreviewResult,
@@ -81,7 +87,7 @@ interface MarcConverterProps {
   registerOpenHandler?: (fn: ((file: File, sourceLabel: string) => void) | null) => void;
 }
 
-type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'validation' | 'links';
+type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'validation' | 'duplicates' | 'links';
 type RightPane = 'tools' | 'export';
 
 const VALID_FORMATS = new Set<string>(FORMATS.map((f) => f.id));
@@ -169,7 +175,14 @@ export default function MarcConverter({
   const [splitChunkSize, setSplitChunkSize] = useState('1000');
   const [isSplitting, setIsSplitting] = useState(false);
   const [batchMode, setBatchMode] = useState<'individual' | 'join'>('individual');
-  const [joinDedupBy, setJoinDedupBy] = useState<'none' | '001' | '020' | '245'>('none');
+  const [joinDedupBy, setJoinDedupBy] = useState<'none' | MarcDedupMatchBy>('none');
+  const [joinDedupStrategy, setJoinDedupStrategy] = useState<MarcDedupStrategy>('merge952');
+
+  // Interactive Duplicates Inspector state
+  const [dedupMatchBy, setDedupMatchBy] = useState<MarcDedupMatchBy>('smart');
+  const [dedupStrategy, setDedupStrategy] = useState<MarcDedupStrategy>('merge952');
+  const [marcDupScan, setMarcDupScan] = useState<MarcDuplicateScanResult | null>(null);
+  const [isScanningDups, setIsScanningDups] = useState(false);
 
   // All Records (.mrk) continuous view state (with Global Search & Error Recovery)
   const [allRecordsState, setAllRecordsState] = useState<{
@@ -214,6 +227,8 @@ export default function MarcConverter({
   const abortRef = useRef<AbortController | null>(null);
   const linkAbortRef = useRef<AbortController | null>(null);
   const enrichAbortRef = useRef<AbortController | null>(null);
+  const dupScanAbortRef = useRef<AbortController | null>(null);
+  const dedupMatchByRef = useRef<MarcDedupMatchBy>('smart');
   const sessionByFileRef = useRef<Record<string, string>>({});
   const knownTagsRef = useRef<Set<string>>(new Set());
   const breakerDirtyRef = useRef(false);
@@ -236,6 +251,7 @@ export default function MarcConverter({
       abortRef.current?.abort();
       linkAbortRef.current?.abort();
       enrichAbortRef.current?.abort();
+      dupScanAbortRef.current?.abort();
     };
   }, []);
 
@@ -419,12 +435,14 @@ export default function MarcConverter({
         recordEdits: targetEdits,
         kohaMode: targetKohaMode,
         skipSummaries,
+        dedupMatchBy: dedupMatchByRef.current,
         sessionId: resetTags ? null : sessionByFileRef.current[fileKey] || null,
         signal: controller.signal,
       })
         .then((result) => {
           if (controller.signal.aborted) return;
           if (result.sessionId) sessionByFileRef.current[fileKey] = result.sessionId;
+          setMarcDupScan(null);
           setPreview((prev) => ({
             ...result,
             summaries: result.summaries ?? prev?.summaries,
@@ -472,9 +490,12 @@ export default function MarcConverter({
           return;
         }
       }
-      // Abort any in-flight link check or chunked enrichment before replacing/clearing files
+      // Abort any in-flight link check, duplicate scan, or chunked enrichment before replacing/clearing files
       linkAbortRef.current?.abort();
       enrichAbortRef.current?.abort();
+      dupScanAbortRef.current?.abort();
+      setMarcDupScan(null);
+      setIsScanningDups(false);
       // Clean up server temp cache for removed/closed files immediately
       const remainingKeys = new Set(nextFiles.map((f) => `${f.name}-${f.size}`));
       for (const [k, sid] of Object.entries(sessionByFileRef.current)) {
@@ -671,6 +692,9 @@ export default function MarcConverter({
     if (!confirmDiscardUnsaved('switch files')) return;
     linkAbortRef.current?.abort();
     enrichAbortRef.current?.abort();
+    dupScanAbortRef.current?.abort();
+    setMarcDupScan(null);
+    setIsScanningDups(false);
     setActiveFileIndex(fileIdx);
     setActiveIndex(0);
     setNavFilter('all');
@@ -920,7 +944,14 @@ export default function MarcConverter({
     } else if (fixable === 'generate008') {
       handleAddOperation({ id: generateId(), enabled: true, type: 'generate008', label: 'Generate 008 fixed field (if missing)' });
     } else if (fixable === 'deduplicate') {
-      handleAddOperation({ id: generateId(), enabled: true, type: 'deduplicate', by: '001', label: 'Deduplicate by =001' });
+      handleAddOperation({
+        id: generateId(),
+        enabled: true,
+        type: 'deduplicate',
+        by: '001',
+        strategy: 'merge952',
+        label: 'Deduplicate (=001 · Merge 952)',
+      });
     } else if (fixable === 'fixRepeatable100') {
       handleAddOperation({ id: generateId(), enabled: true, type: 'fixRepeatable100', label: 'Move extra 100 → 700 (keep 1st)' });
     }
@@ -1021,6 +1052,7 @@ export default function MarcConverter({
           joinDedupBy,
           buildExportOptions(false),
           perFileEdits,
+          joinDedupBy !== 'none' ? joinDedupStrategy : undefined,
         );
         downloadBlob(result.blob, result.filename);
         setSuccess(
@@ -1278,6 +1310,80 @@ export default function MarcConverter({
     if (!confirmDiscardUnsaved('switch views')) return;
     setCenterView(viewKey);
   };
+
+  const handleChangeMarcDedupMatchBy = async (nextMatch: MarcDedupMatchBy) => {
+    setDedupMatchBy(nextMatch);
+    dedupMatchByRef.current = nextMatch;
+    if (!activeFile) return;
+    dupScanAbortRef.current?.abort();
+    const controller = new AbortController();
+    dupScanAbortRef.current = controller;
+    setIsScanningDups(true);
+    try {
+      const res = await scanMarcDuplicatesApi(activeFile, {
+        matchBy: nextMatch,
+        operations: operations.filter((o) => o.enabled !== false),
+        recordEdits,
+        sessionId: sessionByFileRef.current[activeFileKey] || null,
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        setMarcDupScan(res);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Duplicate scan failed.');
+      }
+    } finally {
+      if (!controller.signal.aborted) setIsScanningDups(false);
+    }
+  };
+
+  const handleQueueMarcAutoDedup = () => {
+    const mShort =
+      dedupMatchBy === 'smart'
+        ? 'Smart'
+        : dedupMatchBy === '952p'
+          ? '952$p'
+          : `=${dedupMatchBy}`;
+    const sShort =
+      dedupStrategy === 'merge952'
+        ? 'Merge 952'
+        : dedupStrategy === 'merge'
+          ? 'Merge Best + 952'
+          : dedupStrategy === 'richest'
+            ? 'Keep Richest'
+            : dedupStrategy === 'last'
+              ? 'Keep Last'
+              : 'Keep First';
+    handleAddOperation({
+      id: generateId(),
+      enabled: true,
+      type: 'deduplicate',
+      by: dedupMatchBy,
+      strategy: dedupStrategy,
+      label: `Deduplicate (${mShort} · ${sShort})`,
+    });
+    setSuccess(
+      `Queued Deduplicate (${mShort} · ${sShort}) in Batch Tools — inspect Diff tab or Undo anytime.`,
+    );
+  };
+
+  const activeDupGroups = marcDupScan?.duplicateGroups ?? preview?.duplicateGroups ?? [];
+  const activeDupCount = marcDupScan?.duplicateCount ?? preview?.duplicateCount ?? 0;
+  const activeDupReasons = marcDupScan?.duplicateReasons ?? preview?.duplicateReasons ?? {};
+  const activeDupTruncated = marcDupScan?.truncatedGroups ?? preview?.truncatedGroups ?? false;
+
+  const deletedOrigSet = useMemo(() => {
+    const s = new Set<number>();
+    for (const [k, v] of Object.entries(recordEdits)) {
+      if (v === DELETED_RECORD_SENTINEL) {
+        const n = Number(k);
+        if (Number.isInteger(n) && n >= 0) s.add(n);
+      }
+    }
+    return s;
+  }, [recordEdits]);
 
   const handleAllRecordsPageChange = (nextOffset: number, nextLimit?: number) => {
     setAllRecordsOffset(nextOffset);
@@ -1874,6 +1980,11 @@ export default function MarcConverter({
                       'MARC21 & Koha quality audit with 1-click Auto-fix buttons, ISBN/DOI enrichment, and Excel QA report export.',
                     ],
                     [
+                      'duplicates',
+                      `Duplicates${activeDupCount > 0 ? ` (${activeDupCount})` : ''}`,
+                      'Inspect grouped duplicate records (ISBN-10/13, Control # 001, DOI, Title, Barcode 952$p), merge multiple Koha 952 copies into 1 biblio, or selectively delete duplicates.',
+                    ],
+                    [
                       'links',
                       `Links${linkAudit ? ` (${linkAudit.summary.broken > 0 ? `${linkAudit.summary.broken} err` : `${linkAudit.summary.ok} ok`})` : ''}`,
                       'Test 856$u eBook URLs live to catch broken 404 links, timeouts, or restricted publisher URLs.',
@@ -2189,6 +2300,38 @@ export default function MarcConverter({
                     />
                   )}
 
+                  {centerView === 'duplicates' && (
+                    <DuplicatesInspectorView
+                      groups={activeDupGroups}
+                      totalDuplicates={activeDupCount}
+                      reasons={activeDupReasons}
+                      truncatedGroups={activeDupTruncated}
+                      matchBy={dedupMatchBy}
+                      matchByOptions={MARC_MATCH_BY_OPTIONS}
+                      onChangeMatchBy={(next) =>
+                        handleChangeMarcDedupMatchBy(next as MarcDedupMatchBy)
+                      }
+                      strategy={dedupStrategy}
+                      strategyOptions={MARC_DEDUP_STRATEGY_OPTIONS}
+                      onChangeStrategy={(next) => setDedupStrategy(next as MarcDedupStrategy)}
+                      isLoading={isScanningDups || isPreviewLoading}
+                      autoDedupActive={operations.some(
+                        (op) => op.type === 'deduplicate' && op.enabled !== false,
+                      )}
+                      onApplyAutoDedup={handleQueueMarcAutoDedup}
+                      applyAutoLabel="Queue Dedup / Merge Rule"
+                      deletedIndices={deletedOrigSet}
+                      useOrigIndex={true}
+                      onDeleteIndices={(indices) => handleDeleteRecordsByOrig(indices)}
+                      onRestoreIndices={handleRestoreDeleted}
+                      onInspectRecord={(rowIdx) => {
+                        handleSelectRecord(rowIdx);
+                        setCenterView('breaker');
+                      }}
+                      filename={activeFile?.name || 'marc_catalog'}
+                    />
+                  )}
+
                   {centerView === 'links' && (
                     <MarcLinksView
                       linkAudit={linkAudit}
@@ -2458,23 +2601,51 @@ export default function MarcConverter({
                         </HoverTip>
                       </div>
                       {batchMode === 'join' && (
-                        <div>
-                          <label htmlFor="join-dedup" className="block text-[10px] text-zinc-500 mb-0.5">
-                            Cross-file deduplication
-                          </label>
-                          <select
-                            id="join-dedup"
-                            value={joinDedupBy}
-                            onChange={(e) =>
-                              setJoinDedupBy(e.target.value as 'none' | '001' | '020' | '245')
-                            }
-                            className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
-                          >
-                            <option value="none">Keep all records</option>
-                            <option value="001">Deduplicate by 001 (Control #)</option>
-                            <option value="020">Deduplicate by 020$a (ISBN)</option>
-                            <option value="245">Deduplicate by 245$a (Title)</option>
-                          </select>
+                        <div className="flex flex-col gap-1.5">
+                          <div>
+                            <label htmlFor="join-dedup" className="block text-[10px] text-zinc-500 mb-0.5">
+                              Cross-file deduplication
+                            </label>
+                            <select
+                              id="join-dedup"
+                              value={joinDedupBy}
+                              onChange={(e) =>
+                                setJoinDedupBy(e.target.value as 'none' | MarcDedupMatchBy)
+                              }
+                              className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                            >
+                              <option value="none">Keep all records</option>
+                              {MARC_MATCH_BY_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {joinDedupBy !== 'none' && (
+                            <div>
+                              <label
+                                htmlFor="join-dedup-strategy"
+                                className="block text-[10px] text-zinc-500 mb-0.5"
+                              >
+                                Merge / keep strategy
+                              </label>
+                              <select
+                                id="join-dedup-strategy"
+                                value={joinDedupStrategy}
+                                onChange={(e) =>
+                                  setJoinDedupStrategy(e.target.value as MarcDedupStrategy)
+                                }
+                                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
+                              >
+                                {MARC_DEDUP_STRATEGY_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2708,6 +2879,15 @@ export default function MarcConverter({
               className="text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
             >
               {deletedSummaries.length} deleted
+            </button>
+          )}
+          {activeDupCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setCenterView('duplicates')}
+              className="text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+            >
+              {activeDupCount} duplicate{activeDupCount === 1 ? '' : 's'}
             </button>
           )}
           {preview && preview.warningsCount > 0 && (

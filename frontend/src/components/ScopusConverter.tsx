@@ -26,6 +26,8 @@ import ScholarlyEnrichPanel from './ScholarlyEnrichPanel';
 import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
 import RowSelectionBar from './RowSelectionBar';
+import DuplicatesInspectorView from './DuplicatesInspectorView';
+import { DC_DEDUP_STRATEGY_OPTIONS, SCOPUS_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
 import {
   DEFAULT_SERVER_LIMITS,
   getCsvEncodingMeta,
@@ -37,7 +39,15 @@ import {
   SAMPLE_SNIPPETS,
   SCOPUS_SAMPLE_FILENAME,
 } from '../constants/sampleFiles';
-import type { CsvEncoding, DublinCoreDuplicate, HistoryEntry, ServerLimits } from '../types';
+import type {
+  CsvEncoding,
+  DcDedupMatchBy,
+  DcDedupStrategy,
+  DublinCoreDuplicate,
+  DuplicateGroup,
+  HistoryEntry,
+  ServerLimits,
+} from '../types';
 import {
   copyToClipboard,
   downloadBlob,
@@ -62,6 +72,9 @@ interface PreviewData {
   rowIndices?: number[];
   duplicateCount?: number;
   duplicates?: DublinCoreDuplicate[];
+  duplicateReasons?: Record<string, number>;
+  duplicateGroups?: DuplicateGroup[];
+  truncatedGroups?: boolean;
   truncatedAuthorCount?: number;
   detectedColumns: string[];
   header: string[];
@@ -123,6 +136,8 @@ export default function ScopusConverter({
   const [collectionHandle, setCollectionHandle] = useState<string>(loadSavedHandle);
   const [csvEncoding, setCsvEncoding] = useState<CsvEncoding>('utf8');
   const [deduplicate, setDeduplicate] = useState<boolean>(false);
+  const [dedupMatchBy, setDedupMatchBy] = useState<DcDedupMatchBy>('smart');
+  const [dedupStrategy, setDedupStrategy] = useState<DcDedupStrategy>('richest');
   const [activeView, setActiveView] = useState<ScopusView>('preview');
   const [copiedCli, setCopiedCli] = useState(false);
 
@@ -168,6 +183,8 @@ export default function ScopusConverter({
       targetOffset = 0,
       targetLimit = 50,
       targetQuery = '',
+      targetMatchBy = 'smart',
+      targetStrategy = 'richest',
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -193,6 +210,8 @@ export default function ScopusConverter({
         form.append('maxAuthors', String(targetMaxAuthors));
         form.append('collectionHandle', targetHandle.trim());
         form.append('deduplicate', String(targetDedup));
+        form.append('dedupMatchBy', targetMatchBy);
+        form.append('dedupStrategy', targetStrategy);
         form.append('offset', String(targetOffset));
         form.append('limit', String(targetLimit));
         if (targetQuery.trim()) form.append('query', targetQuery.trim());
@@ -263,6 +282,8 @@ export default function ScopusConverter({
       setFile(next);
       setPreviewError(null);
       setDeduplicate(false);
+      setDedupMatchBy('smart');
+      setDedupStrategy('richest');
       setPageOffset(0);
       setSearchQuery('');
       setEnrichedOverlay(null);
@@ -270,7 +291,7 @@ export default function ScopusConverter({
       setSelectedIndices(new Set());
       setState({ status: 'idle', message: '', recordCount: 0 });
       setActiveView('preview');
-      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '');
+      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '', 'smart', 'richest');
     },
     [collectionHandle, deletedIndices.size, enrichedOverlay, fetchPreview, file, limits, maxAuthors, pageLimit],
   );
@@ -279,16 +300,58 @@ export default function ScopusConverter({
     setMaxAuthors(n);
     setPageOffset(0);
     setEnrichedOverlay(null);
-    if (file) fetchPreview(file, n, collectionHandle, deduplicate, true, 0, pageLimit, searchQuery);
+    if (file) fetchPreview(file, n, collectionHandle, deduplicate, true, 0, pageLimit, searchQuery, dedupMatchBy, dedupStrategy);
   };
 
-  const handleDeduplicateChange = (checked: boolean) => {
+  const handleDeduplicateChange = (
+    checked: boolean,
+    nextMatchBy: DcDedupMatchBy = dedupMatchBy,
+    nextStrategy: DcDedupStrategy = dedupStrategy,
+  ) => {
     setDeduplicate(checked);
+    setDedupMatchBy(nextMatchBy);
+    setDedupStrategy(nextStrategy);
     setPageOffset(0);
     setEnrichedOverlay(null);
     setDeletedIndices(new Set());
     setSelectedIndices(new Set());
-    if (file) fetchPreview(file, maxAuthors, collectionHandle, checked, true, 0, pageLimit, searchQuery);
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        checked,
+        true,
+        0,
+        pageLimit,
+        searchQuery,
+        nextMatchBy,
+        nextStrategy,
+      );
+    }
+  };
+
+  const handleDeleteBatch = (indices: number[]) => {
+    if (indices.length === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.add(idx);
+      return next;
+    });
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.delete(idx);
+      return next;
+    });
+  };
+
+  const handleRestoreBatch = (indices: number[]) => {
+    if (indices.length === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.delete(idx);
+      return next;
+    });
   };
 
   const toggleSelectRow = (idx: number) => {
@@ -337,6 +400,8 @@ export default function ScopusConverter({
         collectionHandle,
         maxAuthors,
         deduplicate,
+        dedupMatchBy,
+        dedupStrategy,
         enrichedHeader: enrichedOverlay?.header,
         patches: enrichedOverlay?.patches,
         deletedIndices: Array.from(deletedIndices),
@@ -372,10 +437,12 @@ export default function ScopusConverter({
           nextOffset,
           resolvedLimit,
           searchQuery,
+          dedupMatchBy,
+          dedupStrategy,
         );
       }
     },
-    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
+    [collectionHandle, dedupMatchBy, dedupStrategy, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
   );
 
   const handleSearchChange = useCallback(
@@ -392,10 +459,12 @@ export default function ScopusConverter({
           0,
           pageLimit,
           nextQuery,
+          dedupMatchBy,
+          dedupStrategy,
         );
       }
     },
-    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
+    [collectionHandle, dedupMatchBy, dedupStrategy, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
   );
 
   const handleHandleChange = (val: string) => {
@@ -424,6 +493,8 @@ export default function ScopusConverter({
           collectionHandle,
           maxAuthors,
           deduplicate,
+          dedupMatchBy,
+          dedupStrategy,
           csvEncoding,
           enrichedHeader: enrichedOverlay.header,
           patches: enrichedOverlay.patches,
@@ -456,6 +527,8 @@ export default function ScopusConverter({
         form.append('collectionHandle', collectionHandle.trim());
         form.append('csvEncoding', csvEncoding);
         form.append('deduplicate', String(deduplicate));
+        form.append('dedupMatchBy', dedupMatchBy);
+        form.append('dedupStrategy', dedupStrategy);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
         return fetch(apiUrl('/api/scopus-to-dc'), { method: 'POST', body: form });
       };
@@ -910,43 +983,38 @@ export default function ScopusConverter({
               })()}
 
               {activeView === 'duplicates' && (
-                <div className="h-full overflow-auto">
-                  {(preview?.duplicates || []).length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="h-5 w-5" />
-                      <span>No duplicate DOIs, Scopus EIDs, or titles detected.</span>
-                    </div>
-                  ) : (
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
-                        <tr>
-                          <th className="py-1.5 px-4 font-mono w-20">Row</th>
-                          <th className="py-1.5 px-3 font-mono w-24">Matches</th>
-                          <th className="py-1.5 px-3 font-mono w-28">Matched By</th>
-                          <th className="py-1.5 px-3 font-mono">Key</th>
-                          <th className="py-1.5 px-4">Title</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                        {(preview?.duplicates || []).map((d, i) => (
-                          <tr key={i} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                            <td className="py-1.5 px-4 font-mono text-zinc-500 tabular-nums">#{d.rowIndex + 1}</td>
-                            <td className="py-1.5 px-3 font-mono text-zinc-500 tabular-nums">#{d.firstIndex + 1}</td>
-                            <td className="py-1.5 px-3 font-mono font-semibold text-amber-700 dark:text-amber-400">
-                              {d.reason}
-                            </td>
-                            <td className="py-1.5 px-3 font-mono text-[11px] text-zinc-700 dark:text-zinc-300 max-w-[200px] truncate">
-                              {d.key}
-                            </td>
-                            <td className="py-1.5 px-4 text-zinc-800 dark:text-zinc-200 max-w-[300px] truncate">
-                              {d.title}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                <DuplicatesInspectorView
+                  groups={preview?.duplicateGroups || []}
+                  totalDuplicates={preview?.duplicateCount ?? 0}
+                  reasons={preview?.duplicateReasons || {}}
+                  truncatedGroups={preview?.truncatedGroups}
+                  matchBy={dedupMatchBy}
+                  matchByOptions={SCOPUS_MATCH_BY_OPTIONS}
+                  onChangeMatchBy={(next) =>
+                    handleDeduplicateChange(deduplicate, next as DcDedupMatchBy, dedupStrategy)
+                  }
+                  strategy={dedupStrategy}
+                  strategyOptions={DC_DEDUP_STRATEGY_OPTIONS}
+                  onChangeStrategy={(next) =>
+                    handleDeduplicateChange(deduplicate, dedupMatchBy, next as DcDedupStrategy)
+                  }
+                  isLoading={isPreviewLoading}
+                  autoDedupActive={deduplicate}
+                  onApplyAutoDedup={() =>
+                    handleDeduplicateChange(!deduplicate, dedupMatchBy, dedupStrategy)
+                  }
+                  applyAutoLabel={
+                    deduplicate
+                      ? 'Auto-Dedup Active (Click to Undo)'
+                      : dedupStrategy === 'merge'
+                        ? 'Merge All Duplicates'
+                        : 'Apply Auto-Dedup on Export'
+                  }
+                  deletedIndices={deletedIndices}
+                  onDeleteIndices={handleDeleteBatch}
+                  onRestoreIndices={handleRestoreBatch}
+                  filename={file.name}
+                />
               )}
 
               {activeView === 'columns' && (
@@ -1086,35 +1154,59 @@ export default function ScopusConverter({
               </HoverTip>
 
               {(preview?.duplicateCount ?? 0) > 0 && (
-                <HoverTip
-                  side="left"
-                  block
-                  text="When checked, keeps the first copy and removes later duplicate rows (matched by DOI, Scopus EID, or Title) from the exported CSV."
-                >
-                  <div className="w-full p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
-                      <span className="font-semibold">
-                        {preview?.duplicateCount} duplicate{preview?.duplicateCount === 1 ? '' : 's'} found
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveView('duplicates')}
-                        className="underline cursor-pointer"
-                      >
-                        Inspect
-                      </button>
-                    </div>
-                    <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={deduplicate}
-                        onChange={(e) => handleDeduplicateChange(e.target.checked)}
-                        className="accent-[#0F4C81]"
-                      />
-                      <span>Remove duplicate rows on export</span>
-                    </label>
+                <div className="w-full p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
+                    <span className="font-semibold">
+                      {preview?.duplicateCount} duplicate{preview?.duplicateCount === 1 ? '' : 's'} found
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('duplicates')}
+                      className="font-medium underline cursor-pointer"
+                    >
+                      Inspect &amp; Resolve
+                    </button>
                   </div>
-                </HoverTip>
+                  <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={deduplicate}
+                      onChange={(e) => handleDeduplicateChange(e.target.checked)}
+                      className="accent-[#0F4C81]"
+                    />
+                    <span>Auto-remove / merge duplicates</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                    <select
+                      aria-label="Scopus duplicate match criterion"
+                      value={dedupMatchBy}
+                      onChange={(e) =>
+                        handleDeduplicateChange(deduplicate, e.target.value as DcDedupMatchBy, dedupStrategy)
+                      }
+                      className="px-1.5 py-1 rounded border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {SCOPUS_MATCH_BY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Scopus duplicate strategy"
+                      value={dedupStrategy}
+                      onChange={(e) =>
+                        handleDeduplicateChange(deduplicate, dedupMatchBy, e.target.value as DcDedupStrategy)
+                      }
+                      className="px-1.5 py-1 rounded border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {DC_DEDUP_STRATEGY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               )}
 
               <CsvEncodingPicker
@@ -1126,7 +1218,7 @@ export default function ScopusConverter({
               />
 
               <ScholarlyEnrichPanel
-                key={`${file.name}-${maxAuthors}-${deduplicate}`}
+                key={`${file.name}-${maxAuthors}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
                 module="scopus"
                 file={file}
                 totalRows={preview?.recordCount ?? 0}
@@ -1134,6 +1226,8 @@ export default function ScopusConverter({
                 collectionHandle={collectionHandle}
                 maxAuthors={maxAuthors}
                 deduplicate={deduplicate}
+                dedupMatchBy={dedupMatchBy}
+                dedupStrategy={dedupStrategy}
                 csvEncoding={csvEncoding}
                 deletedIndices={Array.from(deletedIndices)}
                 onEnrichedPatches={(header, patches) => {

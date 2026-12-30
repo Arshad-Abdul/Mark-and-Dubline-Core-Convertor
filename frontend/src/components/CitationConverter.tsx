@@ -40,7 +40,15 @@ import {
   RIS_SAMPLE_FILENAME,
   SAMPLE_SNIPPETS,
 } from '../constants/sampleFiles';
-import type { CsvEncoding, DublinCoreDuplicate, HistoryEntry, ServerLimits } from '../types';
+import type {
+  CsvEncoding,
+  DcDedupMatchBy,
+  DcDedupStrategy,
+  DublinCoreDuplicate,
+  DuplicateGroup,
+  HistoryEntry,
+  ServerLimits,
+} from '../types';
 import {
   copyToClipboard,
   downloadBlob,
@@ -52,6 +60,8 @@ import MarcSyntaxBlock from './MarcSyntaxBlock';
 import HoverTip from './HoverTip';
 import PaginationToolbar from './PaginationToolbar';
 import RowSelectionBar from './RowSelectionBar';
+import DuplicatesInspectorView from './DuplicatesInspectorView';
+import { CITATION_MATCH_BY_OPTIONS, DC_DEDUP_STRATEGY_OPTIONS } from '../constants/dedupOptions';
 
 interface CitationMarcPreviewRecord {
   index: number;
@@ -71,6 +81,9 @@ interface CitationPreview {
   rowIndices?: number[];
   duplicateCount: number;
   duplicates: DublinCoreDuplicate[];
+  duplicateReasons?: Record<string, number>;
+  duplicateGroups?: DuplicateGroup[];
+  truncatedGroups?: boolean;
   header: string[];
   rows: string[][];
   previewCount: number;
@@ -123,6 +136,8 @@ export default function CitationConverter({
   const [maxAuthors, setMaxAuthors] = useState(20);
   const [csvEncoding, setCsvEncoding] = useState<CsvEncoding>('utf8');
   const [deduplicate, setDeduplicate] = useState(false);
+  const [dedupMatchBy, setDedupMatchBy] = useState<DcDedupMatchBy>('smart');
+  const [dedupStrategy, setDedupStrategy] = useState<DcDedupStrategy>('richest');
   const [activeView, setActiveView] = useState<CitationView>('dc');
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedMrk, setCopiedMrk] = useState(false);
@@ -190,6 +205,8 @@ export default function CitationConverter({
       targetLimit = 50,
       targetQuery = '',
       overlayOverride?: { header: string[]; patches: Record<number, string[]> } | null,
+      targetMatchBy = 'smart',
+      targetStrategy = 'richest',
     ) => {
       abortRef.current?.abort();
       if (!targetFile) {
@@ -217,6 +234,8 @@ export default function CitationConverter({
         form.append('maxAuthors', String(targetMaxAuthors));
         form.append('collectionHandle', targetHandle.trim());
         form.append('deduplicate', String(targetDedup));
+        form.append('dedupMatchBy', targetMatchBy);
+        form.append('dedupStrategy', targetStrategy);
         form.append('offset', String(targetOffset));
         form.append('limit', String(targetLimit));
         if (targetQuery.trim()) form.append('query', targetQuery.trim());
@@ -294,6 +313,8 @@ export default function CitationConverter({
       }
       setFile(next);
       setDeduplicate(false);
+      setDedupMatchBy('smart');
+      setDedupStrategy('richest');
       setPageOffset(0);
       setSearchQuery('');
       enrichedOverlayRef.current = null;
@@ -304,10 +325,63 @@ export default function CitationConverter({
       setSuccess(null);
       setError(null);
       setActiveView(target === 'dspace-csv' ? 'dc' : 'marc');
-      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '', null);
+      fetchPreview(next, maxAuthors, collectionHandle, false, false, 0, pageLimit, '', null, 'smart', 'richest');
     },
     [collectionHandle, deletedIndices.size, fetchPreview, file, limits, maxAuthors, pageLimit, target],
   );
+
+  const handleDeduplicateChange = (
+    checked: boolean,
+    nextMatchBy: DcDedupMatchBy = dedupMatchBy,
+    nextStrategy: DcDedupStrategy = dedupStrategy,
+  ) => {
+    setDeduplicate(checked);
+    setDedupMatchBy(nextMatchBy);
+    setDedupStrategy(nextStrategy);
+    setPageOffset(0);
+    enrichedOverlayRef.current = null;
+    setEnrichedOverlay(null);
+    setDeletedIndices(new Set());
+    setSelectedIndices(new Set());
+    if (file) {
+      fetchPreview(
+        file,
+        maxAuthors,
+        collectionHandle,
+        checked,
+        true,
+        0,
+        pageLimit,
+        searchQuery,
+        null,
+        nextMatchBy,
+        nextStrategy,
+      );
+    }
+  };
+
+  const handleDeleteBatch = (indices: number[]) => {
+    if (indices.length === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.add(idx);
+      return next;
+    });
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.delete(idx);
+      return next;
+    });
+  };
+
+  const handleRestoreBatch = (indices: number[]) => {
+    if (indices.length === 0) return;
+    setDeletedIndices((prev) => {
+      const next = new Set(prev);
+      for (const idx of indices) next.delete(idx);
+      return next;
+    });
+  };
 
   const handleTargetChange = (nextTarget: ExportTarget) => {
     setTarget(nextTarget);
@@ -367,6 +441,8 @@ export default function CitationConverter({
         form.append('maxAuthors', String(maxAuthors));
         form.append('collectionHandle', collectionHandle.trim());
         form.append('deduplicate', String(deduplicate));
+        form.append('dedupMatchBy', dedupMatchBy);
+        form.append('dedupStrategy', dedupStrategy);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
         if (
           enrichedOverlay &&
@@ -412,10 +488,13 @@ export default function CitationConverter({
           nextOffset,
           resolvedLimit,
           searchQuery,
+          undefined,
+          dedupMatchBy,
+          dedupStrategy,
         );
       }
     },
-    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
+    [collectionHandle, dedupMatchBy, dedupStrategy, deduplicate, fetchPreview, file, maxAuthors, pageLimit, searchQuery],
   );
 
   const handleSearchChange = useCallback(
@@ -432,10 +511,13 @@ export default function CitationConverter({
           0,
           pageLimit,
           nextQuery,
+          undefined,
+          dedupMatchBy,
+          dedupStrategy,
         );
       }
     },
-    [collectionHandle, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
+    [collectionHandle, dedupMatchBy, dedupStrategy, deduplicate, fetchPreview, file, maxAuthors, pageLimit],
   );
 
   const handleHandleChange = (val: string) => {
@@ -469,6 +551,8 @@ export default function CitationConverter({
           collectionHandle,
           maxAuthors,
           deduplicate,
+          dedupMatchBy,
+          dedupStrategy,
           csvEncoding,
           enrichedHeader: enrichedOverlay.header,
           patches: enrichedOverlay.patches,
@@ -498,6 +582,8 @@ export default function CitationConverter({
         form.append('collectionHandle', collectionHandle.trim());
         form.append('csvEncoding', csvEncoding);
         form.append('deduplicate', String(deduplicate));
+        form.append('dedupMatchBy', dedupMatchBy);
+        form.append('dedupStrategy', dedupStrategy);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
         if (hasEnriched && enrichedOverlay) {
           form.append('enrichedHeader', JSON.stringify(enrichedOverlay.header));
@@ -1622,39 +1708,38 @@ export default function CitationConverter({
               )}
 
               {activeView === 'duplicates' && (
-                <div className="h-full overflow-auto">
-                  {(preview?.duplicates || []).length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="h-5 w-5" />
-                      <span>No duplicate DOIs or titles detected.</span>
-                    </div>
-                  ) : (
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
-                        <tr>
-                          <th className="py-1.5 px-4 font-mono w-20">Row</th>
-                          <th className="py-1.5 px-3 font-mono w-24">Matches</th>
-                          <th className="py-1.5 px-3 font-mono w-28">Matched By</th>
-                          <th className="py-1.5 px-3 font-mono">Key</th>
-                          <th className="py-1.5 px-4">Title</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                        {(preview?.duplicates || []).map((d, i) => (
-                          <tr key={i} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                            <td className="py-1.5 px-4 font-mono text-zinc-500">#{d.rowIndex + 1}</td>
-                            <td className="py-1.5 px-3 font-mono text-zinc-500">#{d.firstIndex + 1}</td>
-                            <td className="py-1.5 px-3 font-mono font-semibold text-amber-700 dark:text-amber-400">
-                              {d.reason}
-                            </td>
-                            <td className="py-1.5 px-3 font-mono text-[11px] max-w-[200px] truncate">{d.key}</td>
-                            <td className="py-1.5 px-4 max-w-[300px] truncate">{d.title}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                <DuplicatesInspectorView
+                  groups={preview?.duplicateGroups || []}
+                  totalDuplicates={preview?.duplicateCount ?? 0}
+                  reasons={preview?.duplicateReasons || {}}
+                  truncatedGroups={preview?.truncatedGroups}
+                  matchBy={dedupMatchBy}
+                  matchByOptions={CITATION_MATCH_BY_OPTIONS}
+                  onChangeMatchBy={(next) =>
+                    handleDeduplicateChange(deduplicate, next as DcDedupMatchBy, dedupStrategy)
+                  }
+                  strategy={dedupStrategy}
+                  strategyOptions={DC_DEDUP_STRATEGY_OPTIONS}
+                  onChangeStrategy={(next) =>
+                    handleDeduplicateChange(deduplicate, dedupMatchBy, next as DcDedupStrategy)
+                  }
+                  isLoading={isLoading}
+                  autoDedupActive={deduplicate}
+                  onApplyAutoDedup={() =>
+                    handleDeduplicateChange(!deduplicate, dedupMatchBy, dedupStrategy)
+                  }
+                  applyAutoLabel={
+                    deduplicate
+                      ? 'Auto-Dedup Active (Click to Undo)'
+                      : dedupStrategy === 'merge'
+                        ? 'Merge All Duplicates'
+                        : 'Apply Auto-Dedup on Export'
+                  }
+                  deletedIndices={deletedIndices}
+                  onDeleteIndices={handleDeleteBatch}
+                  onRestoreIndices={handleRestoreBatch}
+                  filename={file.name}
+                />
               )}
             </div>
           </section>
@@ -1717,49 +1802,59 @@ export default function CitationConverter({
               </div>
 
               {(preview?.duplicateCount ?? 0) > 0 && (
-                <HoverTip
-                  side="left"
-                  block
-                  text="When checked, keeps the first reference and removes later duplicates (matched by DOI or Title) before exporting."
-                >
-                  <div className="w-full p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
-                      <span className="font-semibold">{preview?.duplicateCount} duplicate(s) found</span>
-                      <button type="button" onClick={() => setActiveView('duplicates')} className="underline cursor-pointer">
-                        Inspect
-                      </button>
-                    </div>
-                    <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={deduplicate}
-                        onChange={(e) => {
-                          setDeduplicate(e.target.checked);
-                          setPageOffset(0);
-                          enrichedOverlayRef.current = null;
-                          setEnrichedOverlay(null);
-                          setDeletedIndices(new Set());
-                          setSelectedIndices(new Set());
-                          if (file) {
-                            fetchPreview(
-                              file,
-                              maxAuthors,
-                              collectionHandle,
-                              e.target.checked,
-                              true,
-                              0,
-                              pageLimit,
-                              searchQuery,
-                              null,
-                            );
-                          }
-                        }}
-                        className="accent-[#0F4C81]"
-                      />
-                      <span>Remove duplicate entries on export</span>
-                    </label>
+                <div className="w-full p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
+                    <span className="font-semibold">
+                      {preview?.duplicateCount} duplicate{preview?.duplicateCount === 1 ? '' : 's'} found
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('duplicates')}
+                      className="font-medium underline cursor-pointer"
+                    >
+                      Inspect &amp; Resolve
+                    </button>
                   </div>
-                </HoverTip>
+                  <label className="flex items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={deduplicate}
+                      onChange={(e) => handleDeduplicateChange(e.target.checked)}
+                      className="accent-[#0F4C81]"
+                    />
+                    <span>Auto-remove / merge duplicates</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                    <select
+                      aria-label="Citation duplicate match criterion"
+                      value={dedupMatchBy}
+                      onChange={(e) =>
+                        handleDeduplicateChange(deduplicate, e.target.value as DcDedupMatchBy, dedupStrategy)
+                      }
+                      className="px-1.5 py-1 rounded border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {CITATION_MATCH_BY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Citation duplicate strategy"
+                      value={dedupStrategy}
+                      onChange={(e) =>
+                        handleDeduplicateChange(deduplicate, dedupMatchBy, e.target.value as DcDedupStrategy)
+                      }
+                      className="px-1.5 py-1 rounded border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {DC_DEDUP_STRATEGY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               )}
 
               {target === 'dspace-csv' && (
@@ -1814,6 +1909,8 @@ export default function CitationConverter({
                                   pageLimit,
                                   searchQuery,
                                   null,
+                                  dedupMatchBy,
+                                  dedupStrategy,
                                 );
                               }
                             }}
@@ -1841,7 +1938,7 @@ export default function CitationConverter({
               )}
 
               <ScholarlyEnrichPanel
-                key={`${file.name}-${file.size}-${maxAuthors}-${deduplicate}`}
+                key={`${file.name}-${file.size}-${maxAuthors}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
                 module="citations"
                 file={file}
                 totalRows={preview?.recordCount ?? 0}
@@ -1849,6 +1946,8 @@ export default function CitationConverter({
                 collectionHandle={collectionHandle}
                 maxAuthors={maxAuthors}
                 deduplicate={deduplicate}
+                dedupMatchBy={dedupMatchBy}
+                dedupStrategy={dedupStrategy}
                 csvEncoding={csvEncoding}
                 deletedIndices={Array.from(deletedIndices)}
                 onEnrichedPatches={(header, patches) => {
@@ -1870,6 +1969,8 @@ export default function CitationConverter({
                       pageLimit,
                       searchQuery,
                       nextOverlay,
+                      dedupMatchBy,
+                      dedupStrategy,
                     );
                   }
                 }}

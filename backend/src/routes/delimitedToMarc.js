@@ -74,12 +74,17 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
       sessionId,
       ...info,
       totalRecords: built.totalRecords,
+      originalRecords: built.originalRecords,
       filteredRecords: built.filteredRecords,
       offset: built.offset,
       limit: built.limit,
       previewCount: built.records.length,
       previewMrk: writeMarcMnemonic(built.records).trimEnd(),
       previewRecords: summarizeMarcRecordsForPreview(built.records, built.rowIndices),
+      duplicateCount: built.duplicateCount,
+      duplicateReasons: built.duplicateReasons,
+      duplicateGroups: built.duplicateGroups,
+      truncatedGroups: built.truncatedGroups,
       warnings: validateRecords(built.records),
     });
   } catch (err) {
@@ -129,6 +134,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      deduplicate: req.body.deduplicate === 'true',
+      dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
+      dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
@@ -142,12 +150,17 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     res.json({
       sessionId,
       totalRecords: built.totalRecords,
+      originalRecords: built.originalRecords,
       filteredRecords: built.filteredRecords,
       offset: built.offset,
       limit: built.limit,
       previewCount: records.length,
       previewMrk: writeMarcMnemonic(records).trimEnd(),
       previewRecords: summarizeMarcRecordsForPreview(records, built.rowIndices),
+      duplicateCount: built.duplicateCount,
+      duplicateReasons: built.duplicateReasons,
+      duplicateGroups: built.duplicateGroups,
+      truncatedGroups: built.truncatedGroups,
       warnings: validateRecords(records),
     });
   } catch (err) {
@@ -175,6 +188,9 @@ router.post('/convert', upload.single('file'), async (req, res) => {
       generateRda: req.body.generateRda !== 'false',
       fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      deduplicate: req.body.deduplicate === 'true',
+      dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
+      dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
       deletedIndices: req.body.deletedIndices,
     });
     const enrichLimit = parseInt(req.body.enrichLimit || '50', 10) || 50;

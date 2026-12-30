@@ -195,6 +195,8 @@ async function loadBaseDublinCoreGrid(req) {
   const maxAuthors = Math.max(0, parseInt(req.body.maxAuthors || '0', 10) || 0);
   const collectionHandle = String(req.body.collectionHandle || '').trim();
   const deduplicate = req.body.deduplicate === 'true';
+  const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
+  const dedupStrategy = String(req.body.dedupStrategy || 'richest').trim();
   const wosIdField = String(req.body.wosIdField || 'dc.identifier.wos').trim();
 
   let baseGrid;
@@ -204,6 +206,8 @@ async function loadBaseDublinCoreGrid(req) {
       maxAuthors,
       collectionHandle,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
     });
   } else if (sourceModule === 'wos') {
     baseGrid = await wosToDublinCoreCsv(fileBuffer, {
@@ -212,6 +216,8 @@ async function loadBaseDublinCoreGrid(req) {
       collectionHandle,
       wosIdField,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
     });
   } else {
     baseGrid = citationsToDublinCore(fileBuffer, {
@@ -219,6 +225,8 @@ async function loadBaseDublinCoreGrid(req) {
       maxAuthors,
       collectionHandle,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
     });
   }
 

@@ -185,7 +185,14 @@ export type MarcOperation =
   | { id: string; enabled?: boolean; label: string; type: 'generate008' }
   | { id: string; enabled?: boolean; label: string; type: 'generateRda'; forceOnline?: boolean }
   | { id: string; enabled?: boolean; label: string; type: 'normalizeLeader' }
-  | { id: string; enabled?: boolean; label: string; type: 'deduplicate'; by: '001' | '020' | '245' }
+  | {
+      id: string;
+      enabled?: boolean;
+      label: string;
+      type: 'deduplicate';
+      by: MarcDedupMatchBy;
+      strategy?: MarcDedupStrategy;
+    }
   | {
       id: string;
       enabled?: boolean;
@@ -216,6 +223,38 @@ export interface TaskPreset {
   operations: MarcOperation[];
 }
 
+export type DcDedupMatchBy = 'smart' | 'doi' | 'id' | 'title-year' | 'title';
+export type DcDedupStrategy = 'richest' | 'merge' | 'first' | 'last';
+export type MarcDedupMatchBy = 'smart' | '020' | '001' | '024' | '245' | '952p';
+export type MarcDedupStrategy = 'first' | 'last' | 'richest' | 'merge' | 'merge952';
+
+export interface DuplicateGroupItem {
+  rowIndex: number;
+  origIndex?: number;
+  title: string;
+  year?: string;
+  doi?: string;
+  identifier?: string;
+  authorPreview?: string;
+  filledFields: number;
+  totalFields: number;
+  holdingsCount?: number;
+  hasAbstract?: boolean;
+  hasCallNo?: boolean;
+  hasSubjects?: boolean;
+  hasDoi?: boolean;
+  score: number;
+  recommended: boolean;
+}
+
+export interface DuplicateGroup {
+  groupId: string;
+  reason: string;
+  key: string;
+  recommendedKeepIndex: number;
+  items: DuplicateGroupItem[];
+}
+
 export interface DublinCoreDuplicate {
   rowIndex: number;
   firstIndex: number;
@@ -239,6 +278,10 @@ export interface PreviewResult {
   warningsCount: number;
   truncatedWarnings?: boolean;
   kohaReadiness?: KohaReadiness;
+  duplicateCount?: number;
+  duplicateReasons?: Record<string, number>;
+  duplicateGroups?: DuplicateGroup[];
+  truncatedGroups?: boolean;
   summaries?: RecordSummary[];
   deletedSummaries?: RecordSummary[];
   activeRecordIndex?: number;

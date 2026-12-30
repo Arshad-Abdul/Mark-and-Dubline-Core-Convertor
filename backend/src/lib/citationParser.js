@@ -1,6 +1,7 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { decodeTextBuffer } from './csvEncoding.js';
 import {
+  applyDublinCoreDeduplication,
   detectDublinCoreDuplicates,
   formatIssn,
   multiJoin,
@@ -387,6 +388,8 @@ export function citationsToDublinCore(
     collectionHandle = '',
     maxAuthors = 0,
     deduplicate = false,
+    dedupMatchBy = 'smart',
+    dedupStrategy = 'richest',
     deletedIndices = null,
     previewLimit = 0,
     previewOffset = 0,
@@ -396,9 +399,14 @@ export function citationsToDublinCore(
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
   const HEADER = ['id', 'collection', ...CITATION_DC_ELEMENTS];
   const allMapped = entries.map((e) => citationToDcMap(e, maxAuthors));
-  const { duplicates, uniqueIndices } = detectDublinCoreDuplicates(allMapped);
+  const dupInfo = detectDublinCoreDuplicates(allMapped, { matchBy: dedupMatchBy });
 
-  const activeMapped = deduplicate ? uniqueIndices.map((idx) => allMapped[idx]) : allMapped;
+  const activeMapped = deduplicate
+    ? applyDublinCoreDeduplication(allMapped, {
+        matchBy: dedupMatchBy,
+        strategy: dedupStrategy,
+      }).rows
+    : allMapped;
 
   if (previewLimit > 0) {
     const q = String(searchQuery || '').trim().toLowerCase();
@@ -426,8 +434,11 @@ export function citationsToDublinCore(
       filteredCount: filtered.length,
       recordCount: activeMapped.length,
       originalRecordCount: entries.length,
-      duplicateCount: duplicates.length,
-      duplicates: duplicates.slice(0, 100),
+      duplicateCount: dupInfo.duplicateCount,
+      duplicates: dupInfo.duplicates.slice(0, 100),
+      duplicateReasons: dupInfo.duplicateReasons,
+      duplicateGroups: dupInfo.duplicateGroups,
+      truncatedGroups: dupInfo.truncatedGroups,
     };
   }
 
@@ -460,8 +471,10 @@ export function citationsToDublinCore(
     rows,
     recordCount: exportMapped.length,
     originalRecordCount: entries.length,
-    duplicateCount: duplicates.length,
-    duplicates: duplicates.slice(0, 100),
+    duplicateCount: dupInfo.duplicateCount,
+    duplicates: dupInfo.duplicates.slice(0, 100),
+    duplicateReasons: dupInfo.duplicateReasons,
+    duplicateGroups: dupInfo.duplicateGroups,
   };
 }
 
@@ -523,11 +536,53 @@ export function applyDcPatchesToCitations(entries, enrichedHeader = [], patches 
   });
 }
 
+function deduplicateCitationEntries(entries, mappedForDedup, { matchBy = 'smart', strategy = 'richest' } = {}) {
+  const dedup = applyDublinCoreDeduplication(mappedForDedup, { matchBy, strategy });
+  const dupInfo = detectDublinCoreDuplicates(mappedForDedup, { matchBy, maxGroups: 50000 });
+  const kept = dedup.keptIndices.map((idx) => ({ ...entries[idx], keywords: [...(entries[idx].keywords || [])] }));
+  if (strategy !== 'merge' || dupInfo.duplicateGroups.length === 0) {
+    return kept;
+  }
+  const byOrig = new Map();
+  dedup.keptIndices.forEach((origIdx, pos) => byOrig.set(origIdx, kept[pos]));
+  for (const grp of dupInfo.duplicateGroups) {
+    const winner = byOrig.get(grp.recommendedKeepIndex);
+    if (!winner) continue;
+    const seenKw = new Set((winner.keywords || []).map((k) => k.toLowerCase()));
+    for (const item of grp.items) {
+      if (item.rowIndex === grp.recommendedKeepIndex) continue;
+      const other = entries[item.rowIndex];
+      if (!other) continue;
+      if (!winner.abstract && other.abstract) winner.abstract = other.abstract;
+      if (other.abstract && winner.abstract && other.abstract.length > winner.abstract.length + 40) {
+        winner.abstract = other.abstract;
+      }
+      if (!winner.doi && other.doi) winner.doi = other.doi;
+      if (!winner.issn && other.issn) winner.issn = other.issn;
+      if (!winner.isbn && other.isbn) winner.isbn = other.isbn;
+      if (!winner.publisher && other.publisher) winner.publisher = other.publisher;
+      if (!winner.place && other.place) winner.place = other.place;
+      if (!winner.pages && other.pages) winner.pages = other.pages;
+      if (!winner.url && other.url) winner.url = other.url;
+      if (winner.authors.length === 0 && other.authors.length > 0) winner.authors = [...other.authors];
+      for (const kw of other.keywords || []) {
+        if (kw && !seenKw.has(kw.toLowerCase())) {
+          seenKw.add(kw.toLowerCase());
+          winner.keywords.push(kw);
+        }
+      }
+    }
+  }
+  return kept;
+}
+
 export function citationsToMarcRecords(
   buffer,
   {
     filename = '',
     deduplicate = false,
+    dedupMatchBy = 'smart',
+    dedupStrategy = 'richest',
     enrichedHeader = [],
     patches = {},
     deletedIndices = null,
@@ -538,8 +593,12 @@ export function citationsToMarcRecords(
 ) {
   const { detectedFormat, entries } = parseCitationBuffer(buffer, filename);
   const mappedForDedup = entries.map((e) => citationToDcMap(e));
-  const { uniqueIndices } = detectDublinCoreDuplicates(mappedForDedup);
-  const baseActive = deduplicate ? uniqueIndices.map((idx) => entries[idx]) : entries;
+  const baseActive = deduplicate
+    ? deduplicateCitationEntries(entries, mappedForDedup, {
+        matchBy: dedupMatchBy,
+        strategy: dedupStrategy,
+      })
+    : entries;
   const activeAll = applyDcPatchesToCitations(baseActive, enrichedHeader, patches);
 
   let activeSlice;

@@ -3,6 +3,7 @@ import { isControlTag } from './fieldFormat.js';
 import { applyMarcOperations } from './marcOperations.js';
 import { expectedNonFilingIndicator } from './validate.js';
 import { parseDeletedIndices } from './dublinCoreToMarc.js';
+import { deduplicateMarcItems, detectMarcDuplicates } from './marcDedup.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 const AUTO_MAP_RULES = [
@@ -156,6 +157,9 @@ export async function buildMarcFromDelimitedMapping(
     generateRda = true,
     fix245Indicators = true,
     kohaItemType942c = '',
+    deduplicate = false,
+    dedupMatchBy = 'smart',
+    dedupStrategy = 'merge952',
     deletedIndices = null,
     previewLimit = 0,
     previewOffset = 0,
@@ -228,34 +232,8 @@ export async function buildMarcFromDelimitedMapping(
     targetGroup.cols.push({ m, subCode });
   }
 
-  const q = String(searchQuery || '').trim().toLowerCase();
-  const indexedRows = rows.map((row, idx) => ({ row, idx }));
-  let filteredIndexed;
-  if (previewLimit > 0) {
-    filteredIndexed = q
-      ? indexedRows.filter(({ row }) =>
-          Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(q)),
-        )
-      : indexedRows;
-  } else {
-    const deletedSet = parseDeletedIndices(deletedIndices);
-    filteredIndexed =
-      deletedSet.size > 0
-        ? indexedRows.filter(({ idx }) => !deletedSet.has(idx))
-        : indexedRows;
-    if (filteredIndexed.length === 0) {
-      const err = new Error(
-        'No records remain to export (all records were deleted). Restore at least one record before exporting.',
-      );
-      err.status = 400;
-      throw err;
-    }
-  }
-  const safeOffset = previewLimit > 0 ? Math.max(0, Math.min(filteredIndexed.length, previewOffset || 0)) : 0;
-  const sliceIndexed =
-    previewLimit > 0 ? filteredIndexed.slice(safeOffset, safeOffset + previewLimit) : filteredIndexed;
-  const rowIndices = sliceIndexed.map((s) => s.idx);
-  const builtRecords = sliceIndexed.map(({ row }) => {
+  // Helper that turns any spreadsheet row into a lightweight canonical MARC record
+  const buildRawRecordForRow = (row) => {
     const fields = [];
 
     // 1. Control fields (001-009)
@@ -398,7 +376,57 @@ export async function buildMarcFromDelimitedMapping(
       leader: generateLeader ? '00000nam a2200000 i 4500' : '',
       fields: sortFields(fields),
     };
-  });
+  };
+
+  // Build lightweight records for fast duplicate detection across the full sheet
+  const allRawItems = rows.map((row, idx) => ({ rec: buildRawRecordForRow(row), origIdx: idx, row }));
+  const dupInfo = detectMarcDuplicates(
+    allRawItems.map((it) => it.rec),
+    { matchBy: dedupMatchBy },
+  );
+
+  // Optional smart deduplication / 952 holdings consolidation BEFORE preview slice or export
+  const workingItems = deduplicate
+    ? deduplicateMarcItems(allRawItems, {
+        by: dedupMatchBy,
+        strategy: dedupStrategy,
+      }).items
+    : allRawItems;
+
+  const q = String(searchQuery || '').trim().toLowerCase();
+  let filteredItems;
+  if (previewLimit > 0) {
+    filteredItems = q
+      ? workingItems.filter(({ row, rec }) =>
+          Object.values(row || {}).some((v) => String(v ?? '').toLowerCase().includes(q)) ||
+          (rec.fields || []).some((f) =>
+            (f.subfields || []).some((s) => String(s.value || '').toLowerCase().includes(q)),
+          ),
+        )
+      : workingItems;
+  } else {
+    const deletedSet = parseDeletedIndices(deletedIndices);
+    filteredItems =
+      deletedSet.size > 0
+        ? workingItems.filter((_, idx) => !deletedSet.has(idx))
+        : workingItems;
+    if (filteredItems.length === 0) {
+      const err = new Error(
+        'No records remain to export (all records were deleted). Restore at least one record before exporting.',
+      );
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  const safeOffset = previewLimit > 0 ? Math.max(0, Math.min(filteredItems.length, previewOffset || 0)) : 0;
+  const sliceItems =
+    previewLimit > 0 ? filteredItems.slice(safeOffset, safeOffset + previewLimit) : filteredItems;
+
+  // Use working index (0..workingItems.length-1) so deletion matches active working list cleanly
+  const workingIndexByItem = new Map(workingItems.map((it, idx) => [it, idx]));
+  const rowIndices = sliceItems.map((it) => workingIndexByItem.get(it) ?? it.origIdx);
+  const builtRecords = sliceItems.map((it) => it.rec);
 
   const postOps = [];
   if (generateLeader) postOps.push({ type: 'normalizeLeader' });
@@ -410,9 +438,14 @@ export async function buildMarcFromDelimitedMapping(
   return {
     records: finalRecords,
     rowIndices,
-    totalRecords: rows.length,
-    filteredRecords: filteredIndexed.length,
+    totalRecords: workingItems.length,
+    originalRecords: rows.length,
+    filteredRecords: filteredItems.length,
     offset: safeOffset,
-    limit: previewLimit || rows.length,
+    limit: previewLimit || workingItems.length,
+    duplicateCount: dupInfo.duplicateCount,
+    duplicateReasons: dupInfo.duplicateReasons,
+    duplicateGroups: dupInfo.duplicateGroups,
+    truncatedGroups: dupInfo.truncatedGroups,
   };
 }

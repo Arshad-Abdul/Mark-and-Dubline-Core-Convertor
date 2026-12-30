@@ -67,6 +67,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     const collectionHandle = String(req.body.collectionHandle || '').trim();
     const wosIdField = resolveWosIdField(req.body.wosIdField);
     const deduplicate = req.body.deduplicate === 'true';
+    const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
+    const dedupStrategy = String(req.body.dedupStrategy || 'richest').trim();
     const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
     const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
     const query = String(req.body.query || '').trim();
@@ -82,6 +84,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       originalRecordCount,
       duplicateCount,
       duplicates,
+      duplicateReasons,
+      duplicateGroups,
+      truncatedGroups,
       truncatedAuthorCount,
       detectedColumns,
     } = await wosToDublinCoreCsv(fileBuffer, {
@@ -90,6 +95,8 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       collectionHandle,
       wosIdField,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
       previewLimit: limit,
       previewOffset: offset,
       searchQuery: query,
@@ -106,6 +113,9 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       rowIndices,
       duplicateCount,
       duplicates,
+      duplicateReasons,
+      duplicateGroups,
+      truncatedGroups,
       truncatedAuthorCount,
       detectedColumns,
       header,
@@ -131,6 +141,8 @@ router.post('/', upload.single('file'), async (req, res) => {
     const wosIdField = resolveWosIdField(req.body.wosIdField);
     const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
     const deduplicate = req.body.deduplicate === 'true';
+    const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
+    const dedupStrategy = String(req.body.dedupStrategy || 'richest').trim();
 
     const { csv, recordCount, originalRecordCount } = await wosToDublinCoreCsv(fileBuffer, {
       filename: originalname,
@@ -138,6 +150,8 @@ router.post('/', upload.single('file'), async (req, res) => {
       collectionHandle,
       wosIdField,
       deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
       deletedIndices: req.body.deletedIndices,
     });
     assertRecordLimit(originalRecordCount);

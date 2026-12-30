@@ -9,6 +9,7 @@ import {
   writeOutput,
 } from '../lib/convert.js';
 import { applyMarcOperations } from '../lib/marcOperations.js';
+import { detectMarcDuplicates } from '../lib/marcDedup.js';
 import { validateRecords } from '../lib/validate.js';
 import { buildMarcQaWorkbook, checkRecordLinks, enrichMarcRecords } from '../lib/marcAudit.js';
 import { getCsvContentType } from '../lib/csvEncoding.js';
@@ -170,6 +171,7 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
 
     const options = parseConvertOptions(req.body);
     const dedupBy = String(req.body.deduplicateBy || 'none').trim();
+    const dedupStrategy = String(req.body.dedupStrategy || 'richest').trim();
     let perFileEdits = {};
     if (req.body.perFileEdits) {
       try {
@@ -181,8 +183,11 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
 
     const nonDedupOps = (options.operations || []).filter((o) => o && o.type !== 'deduplicate');
     const dedupOps = (options.operations || []).filter((o) => o && o.type === 'deduplicate');
-    if (['001', '020', '245'].includes(dedupBy) && !dedupOps.some((o) => o.by === dedupBy)) {
-      dedupOps.push({ type: 'deduplicate', by: dedupBy });
+    if (
+      ['001', '020', '024', '245', '952p', 'smart'].includes(dedupBy) &&
+      !dedupOps.some((o) => o.by === dedupBy)
+    ) {
+      dedupOps.push({ type: 'deduplicate', by: dedupBy, strategy: dedupStrategy });
     }
 
     const combined = [];
@@ -362,6 +367,32 @@ router.post('/enrich', upload.single('file'), async (req, res) => {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
     res.status(status).json({ error: err.message || 'Metadata enrichment failed.' });
+  } finally {
+    if (req.file && req.file.path) {
+      await fs.unlink(req.file.path).catch(console.error);
+    }
+  }
+});
+
+/**
+ * POST /api/marc/duplicates
+ * Scans active MARC records using the selected matchBy criterion ('smart' | '020' | '001' | '024' | '245' | '952p')
+ * and returns grouped duplicate clusters with richness badges & recommended keep index.
+ */
+router.post('/duplicates', upload.single('file'), async (req, res) => {
+  try {
+    const { records, origIndices } = await loadProcessedRecordsFromRequest(req);
+    const matchBy = String(req.body.matchBy || 'smart').trim();
+    const dupInfo = detectMarcDuplicates(records, { matchBy, origIndices });
+    res.json({
+      matchBy,
+      recordCount: records.length,
+      ...dupInfo,
+    });
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Duplicate scan failed.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

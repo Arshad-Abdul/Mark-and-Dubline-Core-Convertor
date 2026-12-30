@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import { parseInput, detectFormatFromFilename, listTags } from '../lib/convert.js';
 import { recordsToGrid } from '../lib/tabular.js';
 import { computeKohaReadiness, validateRecordsDetailed } from '../lib/validate.js';
+import { detectMarcDuplicates } from '../lib/marcDedup.js';
 import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import {
   applyMarcOperations,
@@ -103,6 +104,8 @@ router.post('/', upload.single('file'), async (req, res) => {
 
     const detailedWarnings = validateRecordsDetailed(records, { kohaMode });
     const kohaReadiness = computeKohaReadiness(records);
+    const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
+    const dupInfo = detectMarcDuplicates(records, { matchBy: dedupMatchBy, origIndices });
     const warnings = detailedWarnings.map((w) => w.message);
     const tags = listTags(records);
     const { header, labelRow, rows } = recordsToGrid(records.slice(0, TABLE_PREVIEW_LIMIT));
@@ -133,6 +136,10 @@ router.post('/', upload.single('file'), async (req, res) => {
       warningsCount: detailedWarnings.length,
       truncatedWarnings: detailedWarnings.length > 200,
       kohaReadiness,
+      duplicateCount: dupInfo.duplicateCount,
+      duplicateReasons: dupInfo.duplicateReasons,
+      duplicateGroups: dupInfo.duplicateGroups,
+      truncatedGroups: dupInfo.truncatedGroups,
       ...(summaries ? { summaries } : {}),
       deletedSummaries,
       activeRecordIndex: safeIndex,

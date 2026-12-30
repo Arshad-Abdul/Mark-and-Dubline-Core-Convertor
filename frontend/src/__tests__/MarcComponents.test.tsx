@@ -9,6 +9,8 @@ import { DEFAULT_LIBRARY_DEFAULTS } from '../constants/marcPresets';
 import MarcCopyCatalogModal from '../components/marc/MarcCopyCatalogModal';
 import PaginationToolbar from '../components/PaginationToolbar';
 import RowSelectionBar from '../components/RowSelectionBar';
+import DuplicatesInspectorView from '../components/DuplicatesInspectorView';
+import { MARC_DEDUP_STRATEGY_OPTIONS, MARC_MATCH_BY_OPTIONS } from '../constants/dedupOptions';
 
 describe('MARC21 Workbench Core UI Components', () => {
   it('MarcBreakerView displays occurrence badges (#1/#2), MARC tag tooltip, and converts duplicate 100 -> 700', () => {
@@ -299,5 +301,124 @@ describe('MARC21 Workbench Core UI Components', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Restore All/i }));
     expect(onRestoreAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('DuplicatesInspectorView filters by reason, changes Match By/Strategy, and marks non-recommended duplicates deleted', () => {
+    const onChangeMatchBy = vi.fn();
+    const onChangeStrategy = vi.fn();
+    const onDeleteIndices = vi.fn();
+    const onRestoreIndices = vi.fn();
+    const onApplyAutoDedup = vi.fn();
+    const onInspectRecord = vi.fn();
+
+    render(
+      <DuplicatesInspectorView
+        groups={[
+          {
+            groupId: 'isbn:9780201633610',
+            reason: 'ISBN (020)',
+            key: '9780201633610',
+            recommendedKeepIndex: 1,
+            items: [
+              {
+                rowIndex: 0,
+                origIndex: 0,
+                title: 'Design Patterns',
+                identifier: '0201633612',
+                year: '1995',
+                score: 30,
+                filledFields: 5,
+                totalFields: 5,
+                holdingsCount: 1,
+                recommended: false,
+              },
+              {
+                rowIndex: 1,
+                origIndex: 1,
+                title: 'Design Patterns: Elements of Reusable Object-Oriented Software',
+                identifier: '9780201633610',
+                year: '1995',
+                score: 85,
+                filledFields: 14,
+                totalFields: 14,
+                holdingsCount: 2,
+                hasAbstract: true,
+                hasCallNo: true,
+                hasSubjects: true,
+                recommended: true,
+              },
+            ],
+          },
+          {
+            groupId: 'title:clean code',
+            reason: 'Title (245)',
+            key: 'clean code',
+            recommendedKeepIndex: 4,
+            items: [
+              {
+                rowIndex: 4,
+                origIndex: 4,
+                title: 'Clean Code',
+                score: 60,
+                filledFields: 10,
+                totalFields: 10,
+                recommended: true,
+              },
+              {
+                rowIndex: 5,
+                origIndex: 5,
+                title: 'Clean Code',
+                score: 20,
+                filledFields: 4,
+                totalFields: 4,
+                recommended: false,
+              },
+            ],
+          },
+        ]}
+        totalDuplicates={2}
+        reasons={{ 'ISBN (020)': 1, 'Title (245)': 1 }}
+        matchBy="smart"
+        matchByOptions={MARC_MATCH_BY_OPTIONS}
+        onChangeMatchBy={onChangeMatchBy}
+        strategy="merge952"
+        strategyOptions={MARC_DEDUP_STRATEGY_OPTIONS}
+        onChangeStrategy={onChangeStrategy}
+        onApplyAutoDedup={onApplyAutoDedup}
+        deletedIndices={new Set()}
+        useOrigIndex={true}
+        onDeleteIndices={onDeleteIndices}
+        onRestoreIndices={onRestoreIndices}
+        onInspectRecord={onInspectRecord}
+        filename="catalog.mrk"
+      />,
+    );
+
+    // Shows Recommended Keep badge and holdings badge
+    expect(screen.getAllByText(/Recommended Keep/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/2× 952/i)).toBeInTheDocument();
+
+    // Filter by ISBN (020) pill -> hides Clean Code group
+    fireEvent.click(screen.getByRole('button', { name: /ISBN \(020\)/i }));
+    expect(screen.queryByText('Clean Code')).not.toBeInTheDocument();
+
+    // Click Mark 1 Duplicate Deleted -> marks only non-recommended origIndex 0
+    fireEvent.click(screen.getByRole('button', { name: /Mark 1 Duplicate Deleted/i }));
+    expect(onDeleteIndices).toHaveBeenCalledWith([0]);
+
+    // Change Match By & Strategy
+    fireEvent.change(screen.getByLabelText(/Duplicate match criterion/i), {
+      target: { value: '952p' },
+    });
+    expect(onChangeMatchBy).toHaveBeenCalledWith('952p');
+
+    fireEvent.change(screen.getByLabelText(/Duplicate resolution strategy/i), {
+      target: { value: 'merge' },
+    });
+    expect(onChangeStrategy).toHaveBeenCalledWith('merge');
+
+    // Click Apply Auto-Dedup / Merge
+    fireEvent.click(screen.getByRole('button', { name: /Apply Auto-Dedup \/ Merge/i }));
+    expect(onApplyAutoDedup).toHaveBeenCalledTimes(1);
   });
 });

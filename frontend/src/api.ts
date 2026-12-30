@@ -1,6 +1,7 @@
 import type {
   AllRecordsPageResult,
   ConvertOptions,
+  DuplicateGroup,
   EnrichResponse,
   LinkAuditResponse,
   MarcFormat,
@@ -174,14 +175,16 @@ export async function splitMarcFile(
 export async function joinMarcFiles(
   files: File[],
   outputFormat: MarcFormat,
-  deduplicateBy: 'none' | '001' | '020' | '245',
+  deduplicateBy: 'none' | '001' | '020' | '024' | '245' | '952p' | 'smart',
   options?: ConvertOptions,
   perFileEdits?: Record<string, Record<number, string>>,
+  dedupStrategy?: string,
 ): Promise<ConvertResult> {
   const form = new FormData();
   for (const file of files) form.append('files', file);
   form.append('outputFormat', outputFormat);
   form.append('deduplicateBy', deduplicateBy);
+  if (dedupStrategy) form.append('dedupStrategy', dedupStrategy);
   appendOptions(form, options);
   if (perFileEdits && Object.keys(perFileEdits).length > 0) {
     form.append('perFileEdits', JSON.stringify(perFileEdits));
@@ -243,6 +246,7 @@ export interface PreviewRequestOptions {
   recordEdits?: Record<number, string>;
   kohaMode?: boolean;
   skipSummaries?: boolean;
+  dedupMatchBy?: string;
   sessionId?: string | null;
   signal?: AbortSignal;
 }
@@ -263,6 +267,9 @@ export async function previewFile(
     }
     if (options.skipSummaries) {
       form.append('skipSummaries', 'true');
+    }
+    if (options.dedupMatchBy) {
+      form.append('dedupMatchBy', options.dedupMatchBy);
     }
     if (options.operations && options.operations.length > 0) {
       form.append('operations', JSON.stringify(options.operations));
@@ -600,6 +607,8 @@ export async function enrichDublinCoreApi(params: {
   collectionHandle: string;
   maxAuthors: number;
   deduplicate: boolean;
+  dedupMatchBy?: string;
+  dedupStrategy?: string;
   wosIdField?: string;
   csvEncoding?: string;
   enrichAbstracts: boolean;
@@ -620,6 +629,8 @@ export async function enrichDublinCoreApi(params: {
     form.append('collectionHandle', params.collectionHandle.trim());
     form.append('maxAuthors', String(params.maxAuthors));
     form.append('deduplicate', String(params.deduplicate));
+    if (params.dedupMatchBy) form.append('dedupMatchBy', params.dedupMatchBy);
+    if (params.dedupStrategy) form.append('dedupStrategy', params.dedupStrategy);
     if (params.wosIdField) form.append('wosIdField', params.wosIdField);
     if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
     form.append('enrichAbstracts', String(params.enrichAbstracts));
@@ -660,6 +671,8 @@ export async function exportEnrichedDublinCoreApi(params: {
   collectionHandle: string;
   maxAuthors: number;
   deduplicate: boolean;
+  dedupMatchBy?: string;
+  dedupStrategy?: string;
   wosIdField?: string;
   csvEncoding?: string;
   enrichedHeader: string[];
@@ -674,6 +687,8 @@ export async function exportEnrichedDublinCoreApi(params: {
     form.append('collectionHandle', params.collectionHandle.trim());
     form.append('maxAuthors', String(params.maxAuthors));
     form.append('deduplicate', String(params.deduplicate));
+    if (params.dedupMatchBy) form.append('dedupMatchBy', params.dedupMatchBy);
+    if (params.dedupStrategy) form.append('dedupStrategy', params.dedupStrategy);
     if (params.wosIdField) form.append('wosIdField', params.wosIdField);
     if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
     form.append('enrichedHeader', JSON.stringify(params.enrichedHeader));
@@ -707,6 +722,8 @@ export async function exportDcAsMarcApi(params: {
   collectionHandle: string;
   maxAuthors: number;
   deduplicate: boolean;
+  dedupMatchBy?: string;
+  dedupStrategy?: string;
   wosIdField?: string;
   enrichedHeader?: string[];
   patches?: Record<number, string[]>;
@@ -722,6 +739,8 @@ export async function exportDcAsMarcApi(params: {
     form.append('collectionHandle', params.collectionHandle.trim());
     form.append('maxAuthors', String(params.maxAuthors));
     form.append('deduplicate', String(params.deduplicate));
+    if (params.dedupMatchBy) form.append('dedupMatchBy', params.dedupMatchBy);
+    if (params.dedupStrategy) form.append('dedupStrategy', params.dedupStrategy);
     form.append('outputFormat', outputFormat);
     if (params.wosIdField) form.append('wosIdField', params.wosIdField);
     if (params.enrichedHeader && params.enrichedHeader.length > 0) {
@@ -751,4 +770,47 @@ export async function exportDcAsMarcApi(params: {
   );
   const recordCount = Number(res.headers.get('X-Record-Count') || '0');
   return { blob: await res.blob(), filename, recordCount };
+}
+
+export interface MarcDuplicateScanResult {
+  matchBy: string;
+  recordCount: number;
+  duplicateCount: number;
+  duplicateReasons: Record<string, number>;
+  duplicateGroups: DuplicateGroup[];
+  truncatedGroups?: boolean;
+}
+
+export async function scanMarcDuplicatesApi(
+  file: File,
+  params: {
+    matchBy: string;
+    operations?: MarcOperation[];
+    recordEdits?: Record<number, string>;
+    sessionId?: string | null;
+    signal?: AbortSignal;
+  },
+): Promise<MarcDuplicateScanResult> {
+  const send = async (useSession: string | null) => {
+    const form = new FormData();
+    if (useSession) form.append('sessionId', useSession);
+    else form.append('file', file);
+    form.append('matchBy', params.matchBy);
+    if (params.operations && params.operations.length > 0) {
+      form.append('operations', JSON.stringify(params.operations));
+    }
+    if (params.recordEdits && Object.keys(params.recordEdits).length > 0) {
+      form.append('recordEdits', JSON.stringify(params.recordEdits));
+    }
+    return fetch(apiUrl('/api/marc/duplicates'), {
+      method: 'POST',
+      body: form,
+      signal: params.signal,
+    });
+  };
+
+  let res = await send(params.sessionId || null);
+  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Duplicate scan failed'));
+  return res.json();
 }
