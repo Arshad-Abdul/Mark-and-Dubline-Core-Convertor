@@ -60,6 +60,30 @@ export default function HoverTip({
     }, delayMs);
   }, [clearTimer, delayMs, disabled]);
 
+  const showOnMouse = useCallback(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      // Skip synthetic mouseenter triggered by taps on touch-only phones/tablets
+      if (window.matchMedia('(hover: none)').matches) return;
+    }
+    show();
+  }, [show]);
+
+  const showOnKeyboardFocus = useCallback(
+    (e: React.FocusEvent<HTMLDivElement>) => {
+      // Show on keyboard Tab focus, skip touch/mouse click focus
+      const target = e.target as HTMLElement | null;
+      if (target && typeof target.matches === 'function') {
+        try {
+          if (!target.matches(':focus-visible')) return;
+        } catch {
+          // Fallback for browsers without :focus-visible
+        }
+      }
+      show();
+    },
+    [show],
+  );
+
   const hide = useCallback(() => {
     clearTimer();
     setOpen(false);
@@ -142,11 +166,12 @@ export default function HoverTip({
     <div
       ref={triggerRef}
       className={wrapperCls}
-      onMouseEnter={show}
+      onMouseEnter={showOnMouse}
       onMouseLeave={hide}
-      onFocusCapture={show}
+      onFocusCapture={showOnKeyboardFocus}
       onBlurCapture={hide}
       onMouseDown={hide}
+      onTouchStart={hide}
       aria-describedby={open ? tipId : undefined}
     >
       {children}

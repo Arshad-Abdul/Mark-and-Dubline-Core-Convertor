@@ -908,7 +908,7 @@ export default function DelimitedToMarcConverter({
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative h-full flex flex-col bg-white dark:bg-[#141619]"
+      className="relative min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]"
     >
       <input
         ref={fileInputRef}
@@ -1052,7 +1052,7 @@ export default function DelimitedToMarcConverter({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center Mapping & Preview Pane */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0">
+            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
               <div role="tablist" aria-label="Field mapper views" className="flex items-center gap-0.5 h-full">
                 <HoverTip
                   side="bottom"
@@ -2358,7 +2358,7 @@ export default function DelimitedToMarcConverter({
         </div>
       )}
 
-      <footer className="h-7 px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
         <div className="flex items-center gap-3 truncate">
           <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No spreadsheet open'}</span>
           {recordCount > 0 && (
@@ -2370,7 +2370,7 @@ export default function DelimitedToMarcConverter({
             </>
           )}
         </div>
-        <span className="shrink-0">Excel / CSV → MARC21 · UTF-8 · max {limits.maxFileSizeMb} MB</span>
+        <span className="hidden sm:inline shrink-0">Excel / CSV → MARC21 · UTF-8 · max {limits.maxFileSizeMb} MB</span>
       </footer>
     </div>
   );

@@ -177,8 +177,8 @@ export default function MarcHoldingsView({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:flex-initial">
             <Search className="h-3 w-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -188,7 +188,7 @@ export default function MarcHoldingsView({
                 onChangeQuery(e.target.value);
               }}
               placeholder="Search barcode, title, call #, branch…"
-              className="w-56 pl-6 pr-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-full sm:w-56 pl-6 pr-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
           </div>
           {totalRows > limit && (
@@ -259,7 +259,7 @@ export default function MarcHoldingsView({
                     : 'No 952 holdings found. Use Koha 952 Holdings Builder in Batch Tools to add items.'}
           </div>
         ) : (
-          <table className="w-full border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
             <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
               <tr>
                 <th className="py-1.5 px-2.5 font-mono w-16">Bib #</th>

@@ -875,7 +875,7 @@ export default function WosConverter({
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative h-full flex flex-col bg-white dark:bg-[#141619]"
+      className="relative min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]"
     >
       <input
         ref={fileInputRef}
@@ -1675,7 +1675,7 @@ export default function WosConverter({
       )}
 
       {/* Bottom Status Bar */}
-      <footer className="h-7 px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
         <div className="flex items-center gap-3 truncate">
           <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No file open'}</span>
           {preview && (
@@ -1691,7 +1691,7 @@ export default function WosConverter({
             </>
           )}
         </div>
-        <span className="shrink-0">
+        <span className="hidden sm:inline shrink-0">
           DSpace 5–8 · ISSN + eISSN · {outputFormat === 'xlsx' ? 'Excel .xlsx' : getCsvEncodingMeta(csvEncoding).shortLabel} · max{' '}
           {limits.maxFileSizeMb} MB
         </span>

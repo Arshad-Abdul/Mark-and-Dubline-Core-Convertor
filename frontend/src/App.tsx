@@ -1,10 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, History as HistoryIcon, Moon, Sun } from 'lucide-react';
+import { AlertTriangle, BookOpen, History as HistoryIcon, Moon, Sun } from 'lucide-react';
 import MarcConverter from './components/MarcConverter';
 import DelimitedToMarcConverter from './components/DelimitedToMarcConverter';
 import ScopusConverter from './components/ScopusConverter';
 import WosConverter from './components/WosConverter';
 import CitationConverter from './components/CitationConverter';
+import GuidePage from './components/GuidePage';
 import History from './components/History';
 import HoverTip from './components/HoverTip';
 import { checkHealth } from './api';
@@ -70,6 +71,7 @@ const TABS = SHOW_BOOK_CATALOG ? ALL_TABS : ALL_TABS.filter((t) => t.id !== 'boo
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('marc');
+  const [guideOpen, setGuideOpen] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [apiOffline, setApiOffline] = useState(false);
@@ -116,8 +118,14 @@ export default function App() {
   );
 
   const handleOpenInMarcWorkbench = useCallback((file: File, sourceLabel: string) => {
+    setGuideOpen(false);
     setMode('marc');
     marcOpenHandlerRef.current?.(file, sourceLabel);
+  }, []);
+
+  const handleSelectWorkspace = useCallback((nextMode: AppMode) => {
+    setGuideOpen(false);
+    setMode(nextMode);
   }, []);
 
   const handleRecordHistory = useCallback((entry: HistoryEntry) => {
@@ -125,23 +133,24 @@ export default function App() {
   }, []);
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 antialiased">
-      {/* Compact 40px Desktop Command Bar */}
-      <header className="h-10 px-3 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#EBEBEB] dark:bg-[#1E2127] flex items-center justify-between gap-3 shrink-0 select-none">
-        <div className="flex items-center gap-4 h-full min-w-0">
-          <span className="font-mono text-xs font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
-            MARC Workbench
+    <div className="h-app-shell flex flex-col overflow-hidden bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 antialiased">
+      {/* Compact 40px Responsive Desktop & Mobile Command Bar */}
+      <header className="h-10 px-2 sm:px-3 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#EBEBEB] dark:bg-[#1E2127] flex items-center justify-between gap-2 sm:gap-3 shrink-0 select-none">
+        <div className="flex items-center gap-2 sm:gap-4 h-full min-w-0 flex-1">
+          <span className="font-mono text-xs font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap shrink-0">
+            <span className="hidden sm:inline">MARC Workbench</span>
+            <span className="sm:hidden">MARC</span>
           </span>
 
           <nav
             role="tablist"
             aria-label="Conversion workspaces"
-            className="flex items-center h-full gap-0.5 overflow-x-auto"
+            className="flex items-center h-full gap-0.5 overflow-x-auto no-scrollbar overscroll-x-contain min-w-0"
           >
             {TABS.map(({ id, label, shortLabel, tip }, idx) => {
-              const isSelected = mode === id;
+              const isSelected = !guideOpen && mode === id;
               return (
-                <HoverTip key={id} side="bottom" className="h-full flex" heading={label} text={tip}>
+                <HoverTip key={id} side="bottom" className="h-full flex shrink-0" heading={label} text={tip}>
                   <button
                     id={`tab-${id}`}
                     type="button"
@@ -149,24 +158,24 @@ export default function App() {
                     aria-selected={isSelected}
                     aria-controls={`panel-${id}`}
                     tabIndex={isSelected ? 0 : -1}
-                    onClick={() => setMode(id)}
+                    onClick={() => handleSelectWorkspace(id)}
                     onKeyDown={(e) => {
                       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
                         e.preventDefault();
                         const delta = e.key === 'ArrowRight' ? 1 : -1;
                         const nextTab = TABS[(idx + delta + TABS.length) % TABS.length];
-                        setMode(nextTab.id);
+                        handleSelectWorkspace(nextTab.id);
                         document.getElementById(`tab-${nextTab.id}`)?.focus();
                       }
                     }}
-                    className={`h-full px-3 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`h-full px-2 sm:px-3 text-xs font-medium border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
                       isSelected
                         ? 'border-[#0F4C81] dark:border-blue-400 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 font-semibold'
                         : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white/50 dark:hover:bg-white/5'
                     }`}
                   >
-                    <span className="hidden sm:inline">{label}</span>
-                    <span className="sm:hidden">{shortLabel}</span>
+                    <span className="hidden md:inline">{label}</span>
+                    <span className="md:hidden">{shortLabel}</span>
                   </button>
                 </HoverTip>
               );
@@ -174,7 +183,27 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <HoverTip
+            side="bottom"
+            heading="User Guide & MARC21 Reference"
+            text="Step-by-step guides for all 5 modules, format standards (MARC21, Dublin Core, Koha 952), supported file types, and a searchable 40+ MARC tag encyclopedia."
+          >
+            <button
+              type="button"
+              onClick={() => setGuideOpen((v) => !v)}
+              aria-pressed={guideOpen}
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
+                guideOpen
+                  ? 'border-[#0F4C81] dark:border-blue-500 bg-[#0F4C81] dark:bg-blue-600 text-white'
+                  : 'border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Guide</span>
+            </button>
+          </HoverTip>
+
           <HoverTip
             side="bottom"
             text="View a log of your recent conversions, record counts, and exported filenames in this browser."
@@ -182,7 +211,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 cursor-pointer tabular-nums"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 cursor-pointer tabular-nums"
             >
               <HistoryIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">History</span>
@@ -231,38 +260,71 @@ export default function App() {
         </div>
       )}
 
-      {/* Full-viewport active workspace */}
+      {/* Full-viewport active workspace (scrolls naturally on mobile/tablet; fixed desktop IDE on lg+) */}
       <main className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
-        <div id="panel-marc" role="tabpanel" aria-labelledby="tab-marc" className={mode === 'marc' ? 'h-full' : 'hidden'}>
+        {guideOpen && (
+          <div className="min-h-full lg:h-full">
+            <GuidePage
+              limits={serverLimits}
+              onNavigateModule={(nextMode) => handleSelectWorkspace(nextMode)}
+            />
+          </div>
+        )}
+        <div
+          id="panel-marc"
+          role="tabpanel"
+          aria-labelledby="tab-marc"
+          className={!guideOpen && mode === 'marc' ? 'min-h-full lg:h-full' : 'hidden'}
+        >
           <MarcConverter
             onRecordHistory={handleRecordHistory}
             limits={serverLimits}
-            isActive={mode === 'marc'}
+            isActive={!guideOpen && mode === 'marc'}
             registerOpenHandler={registerMarcOpenHandler}
           />
         </div>
-        <div id="panel-scopus" role="tabpanel" aria-labelledby="tab-scopus" className={mode === 'scopus' ? 'h-full' : 'hidden'}>
+        <div
+          id="panel-scopus"
+          role="tabpanel"
+          aria-labelledby="tab-scopus"
+          className={!guideOpen && mode === 'scopus' ? 'min-h-full lg:h-full' : 'hidden'}
+        >
           <ScopusConverter
             onRecordHistory={handleRecordHistory}
             limits={serverLimits}
             onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
           />
         </div>
-        <div id="panel-wos" role="tabpanel" aria-labelledby="tab-wos" className={mode === 'wos' ? 'h-full' : 'hidden'}>
+        <div
+          id="panel-wos"
+          role="tabpanel"
+          aria-labelledby="tab-wos"
+          className={!guideOpen && mode === 'wos' ? 'min-h-full lg:h-full' : 'hidden'}
+        >
           <WosConverter
             onRecordHistory={handleRecordHistory}
             limits={serverLimits}
             onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
           />
         </div>
-        <div id="panel-delimited" role="tabpanel" aria-labelledby="tab-delimited" className={mode === 'delimited' ? 'h-full' : 'hidden'}>
+        <div
+          id="panel-delimited"
+          role="tabpanel"
+          aria-labelledby="tab-delimited"
+          className={!guideOpen && mode === 'delimited' ? 'min-h-full lg:h-full' : 'hidden'}
+        >
           <DelimitedToMarcConverter
             onRecordHistory={handleRecordHistory}
             limits={serverLimits}
             onOpenInMarcWorkbench={handleOpenInMarcWorkbench}
           />
         </div>
-        <div id="panel-citations" role="tabpanel" aria-labelledby="tab-citations" className={mode === 'citations' ? 'h-full' : 'hidden'}>
+        <div
+          id="panel-citations"
+          role="tabpanel"
+          aria-labelledby="tab-citations"
+          className={!guideOpen && mode === 'citations' ? 'min-h-full lg:h-full' : 'hidden'}
+        >
           <CitationConverter
             onRecordHistory={handleRecordHistory}
             limits={serverLimits}
@@ -270,7 +332,12 @@ export default function App() {
           />
         </div>
         {SHOW_BOOK_CATALOG && (
-          <div id="panel-book" role="tabpanel" aria-labelledby="tab-book" className={mode === 'book' ? 'h-full overflow-auto p-6' : 'hidden'}>
+          <div
+            id="panel-book"
+            role="tabpanel"
+            aria-labelledby="tab-book"
+            className={!guideOpen && mode === 'book' ? 'min-h-full lg:h-full overflow-auto p-6' : 'hidden'}
+          >
             <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading…</div>}>
               <BookCatalogConverter onRecordHistory={handleRecordHistory} />
             </Suspense>

@@ -74,4 +74,30 @@ describe('App Shell — Tab Order, Purpose Lines, Accessibility & History', () =
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: /Recent conversions/i })).not.toBeInTheDocument();
   });
+
+  it('opens Guide & MARC21 Reference page with section navigation, dropdowns, tag search, and module launcher', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /Guide/i }));
+    expect(screen.getByText(/User Guide & MARC21 Reference/i)).toBeInTheDocument();
+
+    // Navigate to MARC21 Tag Reference section and filter for 952
+    fireEvent.click(screen.getByRole('button', { name: /MARC21 Tag Reference/i }));
+    fireEvent.change(screen.getByLabelText(/Filter MARC tags/i), { target: { value: '952' } });
+    expect(screen.getByText(/Koha Holdings \/ Item Data/i)).toBeInTheDocument();
+    expect(screen.getByText(/Barcode \/ Accession Number/i)).toBeInTheDocument();
+
+    // Navigate to Supported File Types and filter by Citation
+    fireEvent.click(screen.getByRole('button', { name: /Supported File Types/i }));
+    fireEvent.change(screen.getByLabelText(/Filter file types by category/i), {
+      target: { value: 'Citation' },
+    });
+    expect(screen.getAllByText('.bib').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('.ris').length).toBeGreaterThanOrEqual(1);
+
+    // Use Quick Launch Module dropdown to jump directly to BibTeX / RIS workspace
+    fireEvent.change(screen.getByLabelText(/Launch a workspace module/i), {
+      target: { value: 'citations' },
+    });
+    expect(document.getElementById('tab-citations')).toHaveAttribute('aria-selected', 'true');
+  });
 });

@@ -16,6 +16,34 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Dynamic viewport height with fallback so iOS Safari / Android Chrome URL bars never clip the footer */
+.h-app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.pb-safe {
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+}
+
+/* Hide horizontal scrollbar on compact mobile tab strips while preserving touch swipe */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+button,
+a,
+select,
+input[type="checkbox"],
+input[type="radio"] {
+  touch-action: manipulation;
 }
 
 body {

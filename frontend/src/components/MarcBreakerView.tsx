@@ -580,7 +580,7 @@ export default function MarcBreakerView({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {coverVisible && (
             <HoverTip
               side="bottom"
@@ -789,7 +789,7 @@ export default function MarcBreakerView({
               aria-label="MARC Leader"
               value={structured.leader}
               onChange={(e) => mutateStructured((prev) => ({ ...prev, leader: e.target.value }))}
-              className="flex-1 font-mono text-xs px-2 py-1 rounded border border-[#E0E0E0] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="flex-1 min-w-0 font-mono text-xs px-2 py-1 rounded border border-[#E0E0E0] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
             <span
               className={`font-mono text-[10px] shrink-0 tabular-nums ${
@@ -818,7 +818,7 @@ export default function MarcBreakerView({
                 }
               >
                 {/* Compact Field Occurrence Row */}
-                <div className="px-3 py-1.5 flex items-start justify-between gap-2">
+                <div className="px-3 py-1.5 flex flex-wrap sm:flex-nowrap items-start justify-between gap-2">
                   <div
                     role="button"
                     tabIndex={0}
@@ -1034,7 +1034,7 @@ export default function MarcBreakerView({
                             className="px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-[#F7F9FB] dark:hover:bg-[#1A2029]"
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[9px] font-semibold shrink-0">
                                   {hit.source}
                                 </span>

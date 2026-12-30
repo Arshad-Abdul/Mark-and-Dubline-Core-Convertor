@@ -194,6 +194,7 @@ export default function MarcConverter({
   const [kohaMode, setKohaMode] = useState(false);
   const [tagFilterMode, setTagFilterMode] = useState<'none' | 'missing' | 'has'>('none');
   const [tagFilterCode, setTagFilterCode] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(true);
   const [holdingsNavFilter, setHoldingsNavFilter] = useState<
     'none' | 'has952' | 'missing952' | 'multi952' | 'missingBarcode' | 'duplicateBarcode'
   >('none');
@@ -1684,7 +1685,7 @@ export default function MarcConverter({
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative h-full flex flex-col bg-white dark:bg-[#141619]"
+      className="relative min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]"
     >
       <input
         ref={fileInputRef}
@@ -1724,7 +1725,23 @@ export default function MarcConverter({
         /* ACTIVE 3-PANE WORKBENCH (BOTH SINGLE & BULK MULTI-FILE SUPPORT FULL INSPECT/EDIT!) */
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* LEFT PANE: Batch File Selector (when 2+ files) + Record Navigator for active file */}
-          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[#DCDCDC] dark:border-[#262B33] bg-[#F5F5F5] dark:bg-[#181B20] flex flex-col max-h-64 lg:max-h-none">
+          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[#DCDCDC] dark:border-[#262B33] bg-[#F5F5F5] dark:bg-[#181B20] flex flex-col lg:max-h-none">
+            {/* Mobile/Tablet collapse bar for Left Record Navigator */}
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-expanded={mobileNavOpen}
+              className="lg:hidden px-3 py-1.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#EDEDED] dark:bg-[#1E2127] flex items-center justify-between text-xs font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer"
+            >
+              <span>
+                Records Navigator ({preview?.recordCount?.toLocaleString() ?? 0} bibs
+                {holdingsSummary ? ` · ${holdingsSummary.totalItems.toLocaleString()} items` : ''})
+              </span>
+              <span className="font-mono text-[10.5px] text-[#0F4C81] dark:text-blue-300">
+                {mobileNavOpen ? 'Hide ▲' : 'Show ▼'}
+              </span>
+            </button>
+            <div className={`${mobileNavOpen ? 'flex max-h-64 lg:max-h-none' : 'hidden lg:flex'} flex-1 min-h-0 flex-col`}>
             {files.length > 1 && (
               <div className="border-b border-[#DCDCDC] dark:border-[#262B33] flex flex-col max-h-40 shrink-0 bg-[#EFEFEF] dark:bg-[#15181D]">
                 <div className="px-2.5 py-1.5 border-b border-[#DCDCDC] dark:border-[#262B33] flex items-center justify-between text-[11px]">
@@ -2210,11 +2227,12 @@ export default function MarcConverter({
                 </>
               )}
             </div>
+            </div>
           </aside>
 
-          {/* CENTER PANE: View Toolbar + 7 Views */}
+          {/* CENTER PANE: View Toolbar + 9 Views */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
+            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
               <div role="tablist" aria-label="MARC workspace views" className="flex items-center gap-0.5 h-full">
                 {(
                   [
@@ -3163,7 +3181,7 @@ export default function MarcConverter({
       />
 
       {/* IDE-STYLE BOTTOM STATUS BAR */}
-      <footer className="h-7 px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 overflow-x-auto tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 overflow-x-auto no-scrollbar tabular-nums">
         <div className="flex items-center gap-3 whitespace-nowrap">
           <span>
             {files.length === 0
