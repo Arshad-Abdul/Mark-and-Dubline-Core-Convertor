@@ -35,6 +35,17 @@ export interface GuideFormatItem {
   whenToUse: string;
 }
 
+export interface GuideChecklistItem {
+  id: string;
+  title: string;
+  badge: string;
+  summary: string;
+  points: string[];
+  exampleLabel?: string;
+  exampleCode?: string;
+  isMarcExample?: boolean;
+}
+
 export type MarcTagGroup =
   | 'control'
   | 'numbers'
@@ -72,120 +83,330 @@ export interface GuideWorkflowRecipe {
 
 export interface GuideFaqItem {
   id: string;
+  category: 'Koha' | 'DSpace' | 'MARC21' | 'General';
   question: string;
   answer: string;
 }
+
+export const BULK_UPLOAD_RECOMMENDATIONS = [
+  {
+    platform: 'Koha ILS (Bulk Book / eBook Staging)',
+    bestFormat: '.mrc (MARC21 Binary · UTF-8)',
+    secondary: 'Split .zip (500–1,000 records per .mrc file) for large uploads',
+    avoid: 'Do NOT upload .mrk, .csv, or .xlsx directly into Koha — convert them to .mrc first.',
+    keyRule: 'Leader pos 9 must be "a" (UTF-8), 942$c & 952$a/$b/$y must match Koha codes, and every 952$p barcode must be unique.',
+  },
+  {
+    platform: 'DSpace Institutional Repository (Bulk Metadata Import)',
+    bestFormat: '.csv (UTF-8 without BOM)',
+    secondary: 'Use || between multiple authors or subjects; set id = + for new items',
+    avoid: 'Do NOT upload .xlsx into DSpace CLI (use .xlsx only for Excel viewing/reports); avoid UTF-8 with BOM for DSpace CLI.',
+    keyRule: 'Fill your DSpace Collection Handle (e.g. 123456789/42) in the collection column before running dspace metadata-import.',
+  },
+  {
+    platform: 'Microsoft Excel Review / Stock Verification / NAAC & NIRF Reports',
+    bestFormat: '.xlsx (Formatted Excel Workbook)',
+    secondary: 'Or .csv (UTF-8 with BOM) if plain CSV is required',
+    avoid: 'Opening plain .csv directly in Excel can corrupt 13-digit ISBNs into 9.78E+12 and drop leading zeros from barcodes.',
+    keyRule: 'Our .xlsx export locks every cell as Text (@) so ISBNs, DOIs, ISSNs, and 000123 barcodes stay 100% exact.',
+  },
+];
 
 export const GUIDE_MODULES: GuideModuleItem[] = [
   {
     id: 'marc',
     name: 'MARC21 Workbench',
-    tagline: 'Full MarcEdit-grade visual editor, validator, batch processor, holdings manager & converter for library catalog files.',
-    bestFor: 'Vendor eBook MARC files (OUP, Springer, CUP, Wiley), Koha catalog exports, cataloging QA, batch cleanup, and copy-cataloging.',
-    inputs: ['.mrc', '.mrk', '.xml (MARCXML)', '.csv', '.xlsx', '.xls'],
-    outputs: ['.mrc (ISO 2709)', '.mrk (Mnemonic)', '.xml (MARCXML)', '.csv (4 encodings)', '.xlsx (Text-safe)', '.zip (Split / Batch)'],
+    tagline:
+      'Convert MARC21 files (.mrc, .mrk, MARCXML .xml, and MARC-tagged Excel/CSV) vice versa — plus inspect, edit, validate, clean up, and add Koha 952 holdings & barcodes.',
+    bestFor:
+      'Converting .mrc, .mrk, MARCXML (.xml), and Excel/CSV files that already have MARC tag columns (like 245$a, 100$a, 020$a, 952$a) vice versa into any MARC or spreadsheet format — plus editing records, cleaning vendor eBook files (OUP, Springer, CUP, Wiley), checking Koha readiness, adding 952 holdings/barcodes, and copy-cataloging by ISBN.',
+    inputs: ['.mrc', '.mrk', '.xml (MARCXML)', '.csv (with MARC tag headers)', '.xlsx / .xls (with MARC tag headers)'],
+    outputs: ['.mrc (Best for Koha)', '.mrk (Mnemonic text)', '.xml (MARCXML)', '.csv (4 encodings)', '.xlsx (Text-safe)', '.zip (Split / Batch)'],
     quickSteps: [
-      'Click "Open File(s)…" (or drag & drop 1 to 25 files), OR click "+ ISBN / LoC" to copy-catalog by ISBN/Title, OR click "+ New" to create a blank Koha/RDA record.',
-      'Inspect & edit individual records in Breaker (Structured fields or Raw .mrk), browse all records continuously in All Records, or audit items in Holdings (952).',
-      'Open Batch Tools on the right to queue rules (Subfield/Indicator edits, Quick Fixes, Proxy URLs, Koha 952 Holdings & Barcodes, Delete Records, or Task Presets).',
-      'Review live before/after changes in Diff, check Koha Readiness & 1-click Auto-Fixes in Validation, resolve Duplicates, or test 856$u links in Links.',
-      'Switch right panel to Export → choose target format (.mrc for Koha staging, .xlsx for review, Split .zip for large files) and download.',
+      'Click "Open File(s)…" (or drag & drop 1 to 25 files), OR click "+ ISBN / LoC" to fetch MARC records by ISBN/Title, OR click "+ New" to create a blank Koha/RDA record.',
+      'To convert directly (e.g. .mrc → .xlsx, .xlsx with MARC tags → .mrc, .mrk ↔ .mrc, .xml → .mrc), open the Export panel on the right, pick your target format, and click Export.',
+      'To edit or inspect records first, use Breaker (Structured fields or Raw .mrk), All Records (continuous stream + full-file search), or Holdings (952) Register.',
+      'Open Batch Tools to apply bulk edits (Add/Edit/Delete fields or subfields, EZproxy URLs, Koha 952 Holdings & Barcodes, Quick Fixes, Delete Records, or Task Presets).',
+      'Verify changes in Diff, check Validation (Koha Framework checks + Excel QA Report), resolve Duplicates (with Merge 952 Holdings), or audit 856$u Links before exporting.',
     ],
     keyFeatures: [
-      { title: 'Breaker (Structured + Raw .mrk)', detail: 'Edit tags, indicators, and subfields visually with live Authority Lookup (LCNAF, LCSH, VIAF, OCLC FAST, Wikidata), book cover preview, and ISBN/DOI enrichment.' },
-      { title: 'All Records Stream + Bulk Page Edit', detail: 'Paginated view (50–500/page) across up to 50,000 records with global full-file search, Export Matches, and MarcEditor-style raw page editing.' },
-      { title: 'Koha 952 Holdings Builder & Register', detail: 'Add 1–50 copies per bib, fill missing $p barcodes in existing 952s without duplicates, control exact zero-padding, auto-pull $g price / $u URL, detect duplicate barcodes, and export an Accession Register (.csv / .xlsx).' },
-      { title: 'Smart Duplicates & 952 Consolidation', detail: 'Match by ISBN-10/13, 001, 024 DOI, Title 245, or Barcode 952$p, and consolidate multi-copy records using Merge 952 Holdings.' },
-      { title: 'Validation, QA Report & Resumable Link Audit', detail: 'Toggle Koha Framework checks, download a 4-sheet QA Report (.xlsx), and probe 856$u URLs in 50/100/200 batches with CSV export & 1-click Delete Broken.' },
-      { title: 'Customizable Task Presets & Library Defaults', detail: 'Configure your branch code, location, item types, and EZproxy once — all 6 built-in presets and custom saved recipes adapt automatically.' },
+      {
+        title: 'Any-to-Any Vice-Versa MARC Converter',
+        detail: 'Converts .mrc ↔ .mrk ↔ MARCXML (.xml) ↔ MARC-tagged CSV/Excel (.csv / .xlsx) cleanly with optional lossless indicator columns (245$ind) and repeated item blocks (952 #1, #2).',
+      },
+      {
+        title: 'Breaker (Structured + Raw .mrk) & Authority Lookup',
+        detail: 'Edit any tag, indicator, or subfield visually with live LCNAF/LCSH/VIAF/OCLC FAST/Wikidata authority lookup, book cover preview, and ISBN/DOI metadata fill.',
+      },
+      {
+        title: 'Koha 952 Holdings & Smart Barcode Builder',
+        detail: 'Add 1–50 copies per title, fill missing $p barcodes in existing 952 items without duplicates, choose exact zero-padding (None, 3, 4, 5, 6 digits), auto-pull $g price / $u URL, detect duplicate barcodes, and export an Accession Register.',
+      },
+      {
+        title: 'All Records Stream + Bulk Page Edit',
+        detail: 'View and search up to 50,000 records smoothly (50–500 per page), export matching subsets, or bulk-edit a page in raw MarcEditor text mode.',
+      },
+      {
+        title: 'Smart Duplicates, Validation & Link Audit',
+        detail: 'Deduplicate by ISBN-10/13, 001, DOI, Title, or 952$p barcode, merge multi-copy 952 holdings, download a 4-sheet QA Report (.xlsx), and check 856$u URLs in resumable batches.',
+      },
+      {
+        title: 'Bulk Multi-File Join, Split (.zip) & Task Presets',
+        detail: 'Merge up to 25 files, split large .mrc files into Koha-safe 500/1,000-record chunks (.zip), and run customizable Task Presets using your Library Defaults.',
+      },
     ],
-    proTip: 'Always configure Library Defaults inside Task Presets first, and check the Diff tab before exporting — every batch rule has full Undo/Redo and never mutates your original file.',
+    proTip:
+      'Use MARC21 Workbench when your Excel/CSV already has MARC tag column headers (like 245$a, 020$a, 952$a). If your Excel sheet has plain column names like "Title", "Author", "ISBN" without MARC tags, use the Excel/CSV → MARC module instead!',
   },
   {
     id: 'scopus',
     name: 'Scopus → DSpace Dublin Core',
-    tagline: 'Convert single or multiple Scopus research exports into clean, DSpace-ready Dublin Core CSV or formatted Excel.',
-    bestFor: 'Institutional repository uploads, NAAC/NIRF publication reports, faculty output archiving, and merging multi-year Scopus exports (beyond Scopus’s 2,000-row cap).',
+    tagline:
+      'Turn single or multiple Scopus research exports (.csv, .xlsx, .xls, .tsv) into a DSpace-ready Dublin Core CSV or Excel report.',
+    bestFor:
+      'Converting Scopus article/conference export spreadsheets into DSpace bulk-import CSV (UTF-8 without BOM) or NAAC/NIRF Excel reports, including merging multiple yearly Scopus exports beyond Scopus’s 2,000-row limit.',
     inputs: ['.csv', '.xlsx', '.xls', '.tsv', '.txt (multi-file merge supported)'],
-    outputs: ['DSpace Dublin Core .csv (4 encodings)', 'Formatted .xlsx', 'MARC21 handoff → Workbench'],
+    outputs: ['DSpace Dublin Core .csv (Best for DSpace)', 'Formatted .xlsx (Reports)', 'Open in MARC21 Workbench'],
     quickSteps: [
-      'Upload one or multiple Scopus export files (e.g., scopus_2023.csv + scopus_2024.csv) — multiple files auto-merge with unioned columns.',
-      'Browse the paginated Data Grid; double-click any cell to inline-edit typos, titles, years, or document types.',
-      'Check the QA tab for missing titles, missing authors, invalid years, missing DOIs/abstracts, or >32K cells, and resolve duplicates in the Duplicates tab.',
-      'Use Columns tab to uncheck unwanted fields, add fixed institutional columns (e.g. dc.contributor.department = CSE), or Bulk Fill missing values.',
-      'Optionally enrich missing abstracts, OA PDF links, CC licenses, and CrossRef retraction alerts via Free Open APIs (and delete retracted papers in 1 click).',
-      'Optional: filter by Year Range (e.g. 2024–2026) and export matching rows, or download the full DSpace CSV / Excel (.xlsx) — or click Open in MARC21 Workbench.',
+      'Upload one or multiple Scopus export files (e.g. scopus_2024.csv + scopus_2025.csv) — multiple files merge automatically.',
+      'Browse the paginated Data Grid and double-click any cell to edit typos, titles, years, or document types inline.',
+      'Check the QA tab for missing titles, missing authors, invalid years, missing DOIs/abstracts, or oversized cells, and resolve duplicates in Duplicates.',
+      'Open the Columns tab to exclude unwanted fields, add constant institutional columns (e.g. dc.contributor.department = CSE), or Bulk Fill blank cells.',
+      'Optionally enrich missing abstracts, OA PDF links, CC licenses, and check retracted papers (with 1-click Delete Retracted).',
+      'Export full records or a Year Range subset (e.g. 2024–2026) as DSpace CSV (UTF-8 without BOM) or Excel (.xlsx), or send to MARC21 Workbench.',
     ],
     keyFeatures: [
-      { title: 'Multi-File Auto-Merge', detail: 'Bypass Scopus 2,000-row export caps by dropping multiple files together and deduplicating across years automatically.' },
-      { title: 'Inline Editing, Custom Columns & Bulk Fill', detail: 'Edit cells directly in the grid, append fixed department/campus columns, or fill blank dc.rights / dc.publisher cells across all rows.' },
-      { title: 'DSpace Pre-Import QA Tab', detail: 'Catches missing dc.title, invalid years ("In press"), >32K Excel-breaking cells, and CrossRef retractions before DSpace import fails.' },
-      { title: 'Resumable Open APIs Enrichment', detail: 'Pulls missing abstracts, DOIs, OA PDF links, CC licenses, and DOAJ journal verification via OpenAlex, CrossRef, Unpaywall & DOAJ in timeout-safe chunks.' },
+      { title: 'Multi-File Auto-Merge & Cross-File Dedup', detail: 'Drop multiple Scopus exports together to merge unioned columns and deduplicate by DOI, EID, or Title+Year.' },
+      { title: 'Inline Editing, Custom Columns & Bulk Fill', detail: 'Double-click any cell to edit, add department/campus columns, or fill missing dc.rights / dc.publisher values across all rows.' },
+      { title: 'DSpace Pre-Import QA Audit', detail: 'Flags missing dc.title, invalid years ("In press"), >32K Excel-breaking cells, and retracted papers before import.' },
+      { title: 'Year Range Filter & Excel (.xlsx) Export', detail: 'Filter by From–To year and export matching rows as DSpace CSV or text-safe Excel (.xlsx).' },
     ],
-    proTip: 'DSpace Collection Handle (e.g. 123456789/42) is optional — leave it blank if you only need a clean metadata spreadsheet, and pick UTF-8 (No BOM) when importing into DSpace CLI.',
+    proTip:
+      'For direct DSpace upload, export CSV with UTF-8 without BOM. For sharing with faculty or Deans, export .xlsx so DOIs and ISSNs stay clean.',
   },
   {
     id: 'wos',
     name: 'WoS → DSpace Dublin Core',
-    tagline: 'Convert Web of Science exports (including legacy .xls & tab-delimited .txt) into DSpace Dublin Core CSV/Excel.',
-    bestFor: 'Web of Science Core Collection exports (bypassing WoS’s 1,000-record cap via multi-file merge), preserving ISSN + eISSN and WoS Accession Numbers (UT).',
+    tagline:
+      'Convert Web of Science exports (.xls, .xlsx, tab-delimited .txt, .tsv, .csv) into DSpace Dublin Core CSV or Excel.',
+    bestFor:
+      'Converting Web of Science Core Collection exports (including legacy .xls and tab-delimited .txt files) into DSpace bulk-import CSV, preserving ISSN + eISSN and WoS Accession Numbers (UT), and merging multiple 1,000-row WoS exports.',
     inputs: ['.xls', '.xlsx', '.txt (WoS tab-delimited)', '.tsv', '.csv (multi-file merge)'],
-    outputs: ['DSpace Dublin Core .csv', 'Formatted .xlsx', 'MARC21 handoff → Workbench'],
+    outputs: ['DSpace Dublin Core .csv (Best for DSpace)', 'Formatted .xlsx (Reports)', 'Open in MARC21 Workbench'],
     quickSteps: [
-      'Drop one or more Web of Science export files (.xls, .xlsx, .txt) — multiple files merge automatically.',
-      'Choose where to store the WoS Accession Number (UT / WOS:...) — dc.identifier.other or custom column.',
-      'Review Data Grid (double-click to inline edit), audit quality in QA, merge/remove cross-file duplicates in Duplicates, and customize columns in Columns.',
-      'Optionally enrich abstracts, OA licenses & retractions via Open APIs, then export as DSpace CSV, Excel (.xlsx), or send to MARC21 Workbench.',
+      'Drop one or more Web of Science export files (.xls, .xlsx, .txt) — multiple files merge cleanly.',
+      'Choose the target field for WoS Accession Number (UT / WOS:...) such as dc.identifier.other.',
+      'Inspect and inline-edit rows in Data Grid, audit issues in QA, merge duplicates in Duplicates, and customize fields in Columns.',
+      'Export as DSpace CSV (UTF-8 without BOM), formatted Excel (.xlsx), or open in MARC21 Workbench.',
     ],
     keyFeatures: [
-      { title: 'Native WoS Field Mapping', detail: 'Maps TI, AU/AF, PY, SO, VL, IS, BP–EP, DI, SN (ISSN), EI (eISSN), UT, AB, DE/ID keywords, and DT document types cleanly.' },
-      { title: 'Legacy .xls & Tab-Delimited .txt Support', detail: 'Handles classic WoS Excel 97–2003 (.xls) and UTF-8/UTF-16 tab-delimited exports without manual re-saving.' },
-      { title: 'Full Cross-Module Parity', detail: 'Includes inline cell editing, QA tab, Column picker, Custom constant fields, Bulk Fill, Year Range Export, and Open APIs enrichment.' },
+      { title: 'Full WoS Tag Crosswalk', detail: 'Cleanly maps TI, AU/AF, PY, SO, VL, IS, BP–EP, DI, SN (ISSN), EI (eISSN), UT, AB, DE/ID keywords, and DT types.' },
+      { title: 'Legacy .xls & Tab-Delimited .txt Support', detail: 'Reads WoS Excel 97–2003 (.xls) and UTF-8/UTF-16 tab-delimited exports without manual re-saving.' },
+      { title: 'Full Editing, QA & Enrichment Parity', detail: 'Includes inline editing, custom columns, bulk fill, QA tab, retracted-paper removal, and year-filtered exports.' },
     ],
-    proTip: 'Web of Science caps exports at 1,000 records per file — export records 1–1000, 1001–2000, etc., drop them all here at once, and deduplicate in one shot.',
+    proTip:
+      'Since Web of Science caps exports at 1,000 rows per file, export batches (1–1000, 1001–2000, etc.) and drop them all here together for 1-click merge & deduplication.',
   },
   {
     id: 'delimited',
     name: 'Excel/CSV → MARC21 Field Mapper',
-    tagline: 'Visual Delimited Text Translator — turn any vendor booklist, purchase invoice, or accession register into Koha-ready MARC21.',
-    bestFor: 'Vendor Excel sheets that have plain columns (Title, Author, ISBN, Publisher, Year, Price, Barcode, URL) with NO MARC tags yet.',
+    tagline:
+      'Convert any regular Excel/CSV booklist (plain columns like Title, Author, ISBN, Publisher, Price, Barcode — WITHOUT MARC tags) into Koha-ready MARC21.',
+    bestFor:
+      'Plain Excel spreadsheets, vendor booklists, purchase invoices, or accession registers that have ordinary column names (Title, Author, ISBN, Publisher, Year, Barcode, URL) instead of MARC tags — visually map columns and build Koha-ready .mrc / .mrk / .xml records.',
     inputs: ['.xlsx', '.xls', '.csv', '.tsv', '.txt (multi-file merge supported)'],
-    outputs: ['.mrc (ISO 2709)', '.mrk', '.xml (MARCXML)', '.zip (Koha Split)', 'Direct handoff → MARC21 Workbench'],
+    outputs: ['.mrc (Best for Koha)', '.mrk', '.xml (MARCXML)', '.zip (Koha Split)', 'Open in MARC21 Workbench'],
     quickSteps: [
-      'Upload one or multiple Excel/CSV spreadsheets (or click Load Sample to test with a ready vendor CSV).',
-      'Review auto-detected mappings in Column → MARC Map, OR apply a built-in/saved Mapping Template (e.g. Koha Accession Register, Vendor eBook List).',
-      'For multi-value cells (like "Physics; Math"), enter `;` in Split by; for repeated items (two copies on one row), map repeated 952 columns left-to-right (live #1 / #2 badges appear!).',
-      'Switch to Live .mrk Preview to verify records, filter by search/year, or click Edit Values on any row to fix typos inline.',
-      'Enable Koha 942$c, Default Koha 952 Holdings (with custom zero-padding & extra subfields), optional ISBN enrichment / cover links, and Deduplicate/Merge 952.',
-      'Export .mrc/.mrk/.xml, split into Koha staging chunks (.zip), OR click Open in MARC21 Workbench for advanced batch rules.',
+      'Upload one or multiple Excel/CSV spreadsheets (or click Load Sample to try a sample vendor sheet).',
+      'Check auto-mapped MARC tags in Column → MARC Map, OR apply a built-in/saved Mapping Template (Koha Accession Register, Vendor eBook List, Print Purchase Invoice).',
+      'Enter `;` in Split by for multi-value cells (like multiple subjects), and map repeated item columns left-to-right for multiple 952 copies (#1, #2 badges appear live).',
+      'Open Live .mrk Preview to verify output, filter by search/year, or click Edit Values on any record to fix typos inline.',
+      'Configure Koha 942$c, Default Koha 952 Holdings (with Zero-Pad & extra subfields), optional ISBN enrichment, and Deduplicate/Merge 952.',
+      'Export .mrc directly for Koha, Split into .zip chunks, OR click Open in MARC21 Workbench for full Breaker & batch tools.',
     ],
     keyFeatures: [
-      { title: 'Saved Mapping Templates (JSON Shareable)', detail: '3 built-in templates + save your own vendor/invoice layouts in browser storage or export/import JSON to share with staff.' },
-      { title: 'Multi-Item Column Grouping (#1, #2…)', detail: 'Automatically detects repeated 952$a..$z item blocks on the same row and emits separate =952 fields per copy.' },
-      { title: 'Default Koha 952 + File Split (.zip)', detail: 'Generate Leader, 008, RDA 336–338, 245 indicators, Koha 942$c, default 952 holdings with unpadded/padded barcodes, and split large imports for Koha.' },
-      { title: 'Inline Row Value Editing', detail: 'Fix spreadsheet typos inside Live .mrk Preview without going back to Excel.' },
+      { title: 'Saved Mapping Templates + JSON Share', detail: '3 built-in library templates plus save/load/export/import your own recurring vendor spreadsheet layouts.' },
+      { title: 'Multi-Copy 952 Grouping (#1, #2…)', detail: 'Automatically groups repeated 952$a..$z columns on the same row into separate Koha =952 item fields.' },
+      { title: 'Auto Leader, 008, RDA, 245 Ind2 & Default Koha 952', detail: 'Builds valid Koha-ready MARC21 automatically with unpadded or padded barcodes, extra subfields ($z/$8/$d), and Split (.zip) export.' },
+      { title: 'Inline Row Value Editing', detail: 'Fix spelling or price errors directly inside Live .mrk Preview without returning to Excel.' },
     ],
-    proTip: 'Save your regular vendor’s spreadsheet mapping once as a custom Template — next month’s invoice maps in 1 click!',
+    proTip:
+      'If your Excel/CSV already uses MARC tag headers (LDR, 020$a, 245$a, 952$a), open it directly in MARC21 Workbench for instant 1-click conversion. Use Excel/CSV → MARC for regular spreadsheets with human column names!',
   },
   {
     id: 'citations',
     name: 'BibTeX / RIS → DSpace & MARC21',
-    tagline: 'Convert Zotero, Mendeley, Google Scholar, or IEEE citations — OR fetch papers live without any file using Free Open APIs.',
-    bestFor: 'Researcher bibliographies (.bib / .ris), faculty publication harvesting by ORCID or verified author profile, and university-wide NAAC/NIRF harvesting.',
-    inputs: ['.bib (BibTeX)', '.ris (RIS)', 'Mixed .bib + .ris multi-file merge', 'Live Fetch (DOIs / URLs / PMIDs / arXiv / ORCID / Faculty Name / Institution)'],
-    outputs: ['DSpace CSV', 'DSpace Excel (.xlsx)', 'MARC21 .mrc / .mrk / .xml', 'Direct handoff → MARC21 Workbench'],
+    tagline:
+      'Convert Zotero, Mendeley, Google Scholar, or IEEE reference files (.bib / .ris) — or fetch papers live by DOI, ORCID, Faculty Name, or Institution — into DSpace CSV/Excel or MARC21.',
+    bestFor:
+      'Converting .bib and .ris citation files (even mixed together) into DSpace CSV/Excel or MARC21 (.mrc/.mrk/.xml), OR harvesting faculty/university research outputs live without needing any export file.',
+    inputs: ['.bib (BibTeX)', '.ris (RIS)', 'Mixed .bib + .ris merge', 'Live Fetch (DOIs / URLs / PMIDs / arXiv / ORCID / Faculty Name / Institution)'],
+    outputs: ['DSpace .csv (UTF-8 No BOM)', 'DSpace Excel (.xlsx)', 'MARC21 .mrc / .mrk / .xml', 'Open in MARC21 Workbench'],
     quickSteps: [
-      'Upload one or multiple .bib / .ris files (even mixed together!), OR use the Live Fetch box (paste DOIs/PMIDs/arXiv IDs, Faculty ORCID, verified Faculty Name, or Institution + Year Range).',
-      'Review records in DSpace Preview (double-click to inline edit) or switch Output Target to MARC21 — the preview switches automatically.',
-      'Check QA issues, resolve Duplicates, customize Columns / Constant Fields / Bulk Fill, and run chunked Open APIs Enrichment (updates BOTH DSpace and MARC21 outputs!).',
-      'Export full dataset or year-filtered matches as DSpace CSV, DSpace Excel (.xlsx), or MARC21 (.mrc/.mrk/.xml), or send to MARC21 Workbench.',
+      'Upload one or multiple .bib / .ris files, OR use Live Fetch (paste DOIs/PMIDs/arXiv IDs, Faculty ORCID, verified Faculty Name + Institute, or Institution + Year Range).',
+      'Inspect and inline-edit records in DSpace Preview, or switch Output Target to MARC21 (.mrc/.mrk/.xml) to auto-switch into MARC preview.',
+      'Audit quality in QA, merge duplicates in Duplicates, customize fields in Columns, and optionally enrich missing abstracts/OA links (syncs to both DSpace & MARC21!).',
+      'Export full records or a Year Range subset as DSpace CSV, Excel (.xlsx), or MARC21, or click Open in MARC21 Workbench.',
     ],
     keyFeatures: [
-      { title: 'Live Fetch Without a File (Zero Paid Subscription)', detail: 'Fetch up to 1,000 papers per query by DOI/PMID/arXiv list, Faculty ORCID, 2-step Verified Faculty Name Picker, or Institution + Year Range with Load More.' },
-      { title: 'Automatic LaTeX Accent Decoding', detail: 'Decodes BibTeX escapes like {\\\'a}, {\\"u}, Garc{\\\'\\i}a into clean UTF-8 automatically.' },
-      { title: 'Synced Dual Output (DSpace + MARC21)', detail: 'Inline edits, deletions, and Open APIs enrichments apply consistently whether you export DSpace CSV/Excel or MARC21.' },
+      { title: 'Mixed .bib + .ris Multi-File Merge & LaTeX Decoder', detail: 'Combines Zotero .bib and Mendeley .ris files into one clean list and automatically decodes LaTeX accents into UTF-8.' },
+      { title: 'Live Fetch Without a File', detail: 'Fetch publications by DOI list, ORCID iD, 2-step Verified Faculty Name picker, or Institution + Year Range (up to 1,000+ with Load More).' },
+      { title: 'Synced Dual Output (DSpace + MARC21)', detail: 'Inline edits, deletions, and enrichments apply identically across both DSpace CSV/Excel and MARC21 exports.' },
     ],
-    proTip: 'When searching by Faculty Name, always enter the University/Institute (e.g. "IIT Hyderabad") to disambiguate common names and confirm the exact researcher before fetching papers.',
+    proTip:
+      'When fetching by Faculty Name, enter your university name in the Institution box so you can verify the exact researcher profile before downloading papers.',
+  },
+];
+
+export const IMPORTANT_FOR_KOHA: GuideChecklistItem[] = [
+  {
+    id: 'koha-bulk-format',
+    title: 'Best Format for Koha Bulk Upload: .mrc (ISO 2709 Binary · UTF-8)',
+    badge: 'Format Rule',
+    summary: 'Always export .mrc (MARC21 Binary) for Koha → Cataloging → Stage MARC Records for Import.',
+    points: [
+      'Koha Staging natively ingests .mrc (ISO 2709) fastest and most reliably. MARCXML (.xml) also works for small files, but .mrk, .csv, and .xlsx CANNOT be uploaded directly into Koha — convert them to .mrc first.',
+      'For large catalogs (2,000 to 50,000 records), use Export → Split File (.zip) with 500 or 1,000 records per .mrc part so Koha staging and background indexing never time out.',
+      'Verify Character Encoding in Koha Staging is set to UTF-8 and Leader position 9 is "a" (use Quick Fixes → Normalize Leader).',
+    ],
+  },
+  {
+    id: 'koha-mandatory-tags',
+    title: 'Mandatory & Recommended Tags Checklist Before Koha Import',
+    badge: 'Validation',
+    summary: 'Enable "Koha Framework Checks" in MARC21 Workbench → Validation to verify every record automatically.',
+    points: [
+      'LDR (24 chars, pos 9 = "a"): Required for valid UTF-8 encoding in Koha.',
+      '008 (40 chars): Powers Koha OPAC search facets (Publication Year, Language, Online vs Print filter).',
+      '245 (Title Statement): Required by Koha; set Ind2 non-filing count ("The " = 4, "A " = 2) for clean alphabetical title sorting.',
+      '942$c (Biblio Item Type): Controls the biblio-level item type icon and OPAC type filter (e.g. BK, EBK, OAEBK).',
+      '952$a, 952$b, 952$y: Required for Koha to create item holdings — branch codes and item types MUST match your Koha Administration → Libraries & Item Types codes EXACTLY (case-sensitive!).',
+    ],
+    exampleLabel: 'Koha-Ready Record Essentials',
+    exampleCode: [
+      '=LDR  00480nam a2200169 i 4500',
+      '=008  261230s2025\\\\ii\\\\\\\\\\\\001\\0\\eng\\d',
+      '=245  14$aThe Handbook of Library Automation /$cby A. Sharma.',
+      '=942  \\\\$cBK',
+      '=952  \\\\$aIITH$bIITH$cGEN$o025.3$pIITH-1001$yBK',
+    ].join('\n'),
+    isMarcExample: true,
+  },
+  {
+    id: 'koha-barcodes-multi',
+    title: 'Koha 952 Barcodes ($p), Zero-Padding & Multi-Copy Biblios',
+    badge: '952 Holdings',
+    summary: 'Avoid Koha’s #1 import rejection cause: duplicate 952$p barcodes or duplicate 952 fields.',
+    points: [
+      'Unique Barcode Rule: Koha rejects any item whose 952$p barcode already exists in the batch or in Koha. Always check the Holdings (952) tab for "Duplicate $p" collisions before exporting!',
+      'Control Zero-Padding: In Koha 952 Holdings Builder, set Zero-Pad to "None (1, 2, 3)" for unpadded barcodes (e.g. ACC1 or 10001), or choose 3 / 4 / 5 / 6 digits only if your library uses leading zeros.',
+      'Existing 952 Missing Barcodes: Switch Action Mode to "Fill Missing" (or click "Fill Missing $p Only") — it fills blank $p barcodes inside existing 952 items without creating duplicate 952 tags!',
+      'Multiple Copies of 1 Book: 1 bibliographic title with 3 physical copies = 1 record with 3 separate =952 lines (distinct $p barcodes and optional $t1, $t2, $t3 copy numbers). Check the bottom status bar (e.g. "794 bibs · 1,142 items") and Holdings tab to verify counts.',
+      'Consolidating Duplicate Vendor Rows: If a spreadsheet has 3 rows for the same ISBN (one per copy), use Duplicates → Strategy: "Merge 952 Holdings" to combine all 3 copies onto 1 Koha biblio automatically!',
+    ],
+  },
+  {
+    id: 'koha-ebooks-proxy',
+    title: 'Koha eBook Imports (856$u, EZproxy, Cover Images & Open Access)',
+    badge: 'eBooks',
+    summary: 'Make vendor eBooks (OUP, Springer, Cambridge, Wiley) work cleanly in Koha OPAC.',
+    points: [
+      'Set 856 indicators to 40 (HTTP/HTTPS + Full electronic resource) and optionally prepend your campus EZproxy prefix via Batch Tools → Proxy URL Builder.',
+      'Tag Open Access eBooks with 506 0\\$aOpen access and 540 Creative Commons license, and set 942$c / 952$y to your OA item type (e.g. OAEBK).',
+      'Use Library Defaults (inside Task Presets) to store your Branch, Shelving Location, Item Types (BK/EBK/OAEBK), and EZproxy URL once so every Koha preset uses your institute’s exact codes.',
+      'Export the Holdings (952) Register as .xlsx anytime for stock verification or accession register audits.',
+    ],
+  },
+];
+
+export const IMPORTANT_FOR_DSPACE: GuideChecklistItem[] = [
+  {
+    id: 'dspace-bulk-format',
+    title: 'Best Format for DSpace Bulk Import: .csv (UTF-8 without BOM)',
+    badge: 'Format Rule',
+    summary: 'DSpace 5, 6, 7, and 8 require UTF-8 CSV without BOM for Batch Metadata Editing (Web UI or CLI).',
+    points: [
+      'Always pick CSV Encoding = "UTF-8 without BOM" when importing into DSpace. A BOM byte at the start of the file can make DSpace misread the first "id" column header and reject the import.',
+      'Excel (.xlsx) export is provided for NAAC/NIRF/Dean reporting and review — do NOT upload .xlsx directly into DSpace metadata-import; export CSV (UTF-8 without BOM) for DSpace.',
+      'CLI import command: dspace metadata-import -f "your_file_dublin_core.csv" -e admin@yourdomain.edu (add -s for silent/non-interactive mode after testing!).',
+    ],
+    exampleLabel: 'DSpace CLI Command & CSV Structure',
+    exampleCode: [
+      'dspace metadata-import -f "scopus_2025_dublin_core.csv" -e admin@yourdomain.edu',
+      '',
+      'id,collection,dc.title,dc.contributor.author,dc.date.issued,dc.identifier.doi',
+      '+,123456789/42,"Quantum Machine Learning","Sharma, A.||Patel, R.",2025,10.1000/qml-25',
+    ].join('\n'),
+  },
+  {
+    id: 'dspace-id-collection',
+    title: 'Understanding id (+), collection Handle, and || Multi-Value Delimiter',
+    badge: 'Schema Rules',
+    summary: 'Three special DSpace syntax rules every repository manager must check before uploading.',
+    points: [
+      'id = "+": Tells DSpace to create a brand-new repository item for every row. (Existing numeric IDs are only used when updating items already exported from DSpace.)',
+      'collection column: Your DSpace Collection Handle (e.g. 123456789/42). It is optional while working in this app (you can preview, edit, enrich, and export with it blank), and you can fill it anytime before DSpace upload.',
+      'Double pipe "||" separator: DSpace splits multi-value fields like dc.contributor.author and dc.subject using || (never single commas or semicolons). All our modules format || automatically.',
+    ],
+  },
+  {
+    id: 'dspace-qa-retraction',
+    title: 'Pre-Import QA Checks, Retracted Papers & Custom Institutional Fields',
+    badge: 'Quality & Rights',
+    summary: 'Prevent DSpace import failures, copyright mistakes, and retracted papers entering your repository.',
+    points: [
+      'Always inspect the QA tab before exporting: fix missing dc.title, invalid dc.date.issued values (like "In press" or "Early Access"), and cells exceeding 32,767 characters.',
+      'Use Columns tab to uncheck unwanted columns (e.g. internal/provenance columns), add custom constant columns (like dc.contributor.department = CSE), or Bulk Fill blank dc.rights / dc.language.iso cells.',
+      'Run Open APIs Enrichment to pull missing abstracts, legal Open Access status, exact Creative Commons license URIs (dc.rights.uri), and CrossRef Retraction Alerts — then remove any retracted papers in 1 click!',
+    ],
+  },
+  {
+    id: 'dspace-merge-year',
+    title: 'Bypassing Scopus (2,000) & WoS (1,000) Export Caps + Year Reports',
+    badge: 'Bulk Workflow',
+    summary: 'Combine multi-year or multi-database exports into one clean deduplicated DSpace CSV.',
+    points: [
+      'Drop multiple Scopus CSVs, multiple WoS .xls/.txt files, or mixed .bib + .ris files at once (or click "+ Add Files") — they auto-merge into one dataset.',
+      'Open the Duplicates tab and pick Strategy = "Merge Best Fields" (keeps the richest abstract while combining subjects/DOIs from duplicate rows!).',
+      'Use the Year Range filter (From – To, e.g. 2024–2026) in Data Grid to export exact annual subsets for NAAC, NIRF, or annual library reports.',
+    ],
+  },
+];
+
+export const IMPORTANT_FOR_MARC_FORMATS: GuideChecklistItem[] = [
+  {
+    id: 'marc-vice-versa',
+    title: 'Vice-Versa Format Conversion Guide (When to Use Which Module)',
+    badge: 'Conversion Map',
+    summary: 'Choosing the right starting module saves hours of manual mapping.',
+    points: [
+      'Have .mrc, .mrk, MARCXML (.xml), OR an Excel/CSV that ALREADY has MARC tag headers (LDR, 020$a, 100$a, 245$a, 952$a)? → Open in MARC21 Workbench to convert vice versa into any MARC or spreadsheet format.',
+      'Have a plain Excel/CSV booklist WITHOUT MARC tags (columns like Title, Author, ISBN, Publisher, Year, Price, Barcode, URL)? → Open in Excel/CSV → MARC Field Mapper to visually map columns into .mrc / .mrk / .xml.',
+      'Have Scopus, Web of Science, or BibTeX/RIS research citations? → Use their dedicated modules to export DSpace CSV/Excel OR click "Open in MARC21 Workbench" for advanced MARC21 editing.',
+    ],
+  },
+  {
+    id: 'marc-lossless-roundtrip',
+    title: 'Lossless CSV / Excel ↔ MARC21 Round-Trip (Keep Indicators & Multi-Copy 952s)',
+    badge: 'Round-Trip',
+    summary: 'If you export MARC to Excel/CSV to edit in bulk and convert back to .mrc later, enable these two options.',
+    points: [
+      'Check "Preserve indicators (245$ind)" in MARC21 Workbench → Export so 245 non-filing indicators, 856 40, and 650 \\0 are preserved when re-importing back to .mrc.',
+      'Check "Split repeated fields into separate columns (952 #1, #2…)" so multiple item copies export into separate column blocks instead of joining with " | " in one cell — re-importing recreates every =952 item cleanly!',
+      'Always prefer .xlsx (Excel) over plain .csv when editing in Microsoft Excel so 13-digit ISBNs never turn into 9.78E+12 and leading-zero barcodes (000123) never turn into 123.',
+    ],
+  },
+  {
+    id: 'marc-encodings-rule',
+    title: 'Character Encodings: UTF-8 BOM vs No-BOM vs Windows-1252 vs MARC-8',
+    badge: 'Encodings',
+    summary: 'Prevent garbled accents (mojibake like Ã© or â€“) across Excel, Koha, and DSpace.',
+    points: [
+      'MARC21 (.mrc / .mrk / .xml): Always use UTF-8 (Leader pos 9 = "a"). Legacy 1990s MARC-8 ANSEL and Latin-1 .mrc files are automatically decoded to UTF-8 on upload.',
+      'CSV for Microsoft Excel (Windows): Use UTF-8 with BOM (or export .xlsx) so international accents and Hindi/Unicode text open cleanly on double-click.',
+      'CSV for DSpace CLI, Koha, Linux, Python, R: Use UTF-8 without BOM.',
+      'Legacy Windows / ERP / SQL tools: Use Windows-1252 (ANSI) or ASCII transliteration.',
+    ],
   },
 ];
 
@@ -194,12 +415,13 @@ export const GUIDE_FORMATS: GuideFormatItem[] = [
     id: 'marc21',
     name: 'MARC21 Bibliographic & Holdings',
     standard: 'ISO 2709 / Library of Congress MARC 21',
-    summary: 'The international machine-readable cataloging standard used by Koha, Alma, Symphony, WorldCat, and Library of Congress. Every record has a 24-character Leader, fixed/control fields (001–009), and variable data fields (010–999) with two indicators and $-prefixed subfields.',
+    summary:
+      'International machine-readable cataloging standard used by Koha, Alma, Symphony, WorldCat, and Library of Congress. Every record has a 24-character Leader, control fields (001–009), and variable data fields (010–999) with two indicators and $-prefixed subfields.',
     structurePoints: [
-      'Leader (=LDR): Exactly 24 characters. Position 9 = "a" means UTF-8 Unicode (mandatory for Koha); position 18 = "i" marks ISBD/RDA punctuation.',
+      'Leader (=LDR): Exactly 24 characters. Position 9 = "a" means UTF-8 Unicode (required for Koha); position 18 = "i" marks ISBD/RDA punctuation.',
       'Control Fields (001–009): No indicators and no subfields. 008 is a 40-character fixed field storing publication year (pos 7–10), online form "o" (pos 23), and language code "eng" (pos 35–37).',
-      'Data Fields (010–999): Have 2 single-character indicators (blank shown as \\ in .mrk) + one or more subfields like $a, $b, $c, $u.',
-      'Non-Filing Indicator (245 Ind2): Counts leading article + space ("The " = 4, "An " = 3, "A " = 2) so OPAC title sorting skips articles.',
+      'Data Fields (010–999): Have 2 single-character indicators (blank shown as \\ in .mrk) plus one or more subfields like $a, $b, $c, $u.',
+      'Non-Filing Indicator (245 Ind2): Counts leading article + space ("The " = 4, "An " = 3, "A " = 2) so OPAC alphabetical sorting skips articles.',
     ],
     exampleLabel: 'Standard RDA + Koha MARC21 (.mrk)',
     exampleCode: [
@@ -219,36 +441,38 @@ export const GUIDE_FORMATS: GuideFormatItem[] = [
       '=942  \\\\$cEBK',
       '=952  \\\\$aIITH$bIITH$cGEN$o966.9$pIITH-0001$yEBK',
     ].join('\n'),
-    whenToUse: 'Use MARC21 (.mrc or .xml) whenever importing books, eBooks, theses, or journals into an ILS like Koha, Ex Libris Alma, FOLIO, or LibSys.',
+    whenToUse: 'Use MARC21 (.mrc or .xml) whenever importing books, eBooks, theses, or journals into Koha, Alma, FOLIO, or LibSys.',
   },
   {
     id: 'dublin-core',
     name: 'DSpace Qualified Dublin Core CSV',
     standard: 'Dublin Core (DCMI) · DSpace Batch Metadata Editing',
-    summary: 'Flat tabular metadata schema used by DSpace 6/7/8 institutional repositories for bulk-importing articles, theses, conference papers, and datasets via Web UI or CLI (`dspace metadata-import`).',
+    summary:
+      'Flat tabular metadata schema used by DSpace 5/6/7/8 institutional repositories for bulk-importing articles, theses, conference papers, and datasets via Web UI or CLI (dspace metadata-import).',
     structurePoints: [
       'id column: Always "+" for brand-new items (or existing numeric item ID when updating existing DSpace items).',
-      'collection column: Target DSpace Collection Handle (e.g. 123456789/42). Optional in this tool — fill before DSpace import.',
-      'Multi-value separator: Double pipe `||` separates multiple authors or subjects inside one cell (e.g. `Sharma, Ananya||Patel, Rohan`).',
-      'Qualified headers: `dc.element.qualifier` such as `dc.title`, `dc.contributor.author`, `dc.date.issued`, `dc.identifier.doi`, `dc.description.abstract`, `dc.rights.uri`.',
+      'collection column: Target DSpace Collection Handle (e.g. 123456789/42). Optional here — fill before uploading into DSpace.',
+      'Multi-value separator: Double pipe || separates multiple authors or subjects inside one cell (e.g. Sharma, Ananya||Patel, Rohan).',
+      'Qualified headers: dc.element.qualifier such as dc.title, dc.contributor.author, dc.date.issued, dc.identifier.doi, dc.description.abstract, dc.rights.uri.',
     ],
     exampleLabel: 'DSpace Metadata Import CSV',
     exampleCode: [
       'id,collection,dc.title,dc.contributor.author,dc.date.issued,dc.identifier.doi,dc.subject',
       '+,123456789/42,"Quantum Computing Basics","Sharma, Ananya||Patel, Rohan",2025,10.1000/qc-2025,"Quantum Computing||Algorithms"',
     ].join('\n'),
-    whenToUse: 'Use DSpace Dublin Core CSV (UTF-8 without BOM) for importing faculty research publications from Scopus, Web of Science, BibTeX, RIS, or ORCID into DSpace.',
+    whenToUse: 'Use DSpace Dublin Core CSV (UTF-8 without BOM) for importing faculty research outputs from Scopus, Web of Science, BibTeX, RIS, or ORCID into DSpace.',
   },
   {
     id: 'koha-952',
     name: 'Koha Holdings & Item Schema (942 & 952)',
     standard: 'Koha ILS MARC21 Framework',
-    summary: 'Koha reads biblio-level item type from tag `942$c` and creates one physical or electronic item copy for every repeatable `952` field attached to the record.',
+    summary:
+      'Koha reads biblio-level item type from tag 942$c and creates one physical or electronic item copy for every repeatable 952 field attached to the record.',
     structurePoints: [
-      'Required Koha 952 subfields: `$a` (Home branch code), `$b` (Holding branch code), and `$y` (Koha item type code like BK, EBK, OAEBK) — all must match your Koha Administration codes exactly!',
-      'Unique Barcode (`$p`): Koha enforces uniqueness across the entire library database — duplicate `$p` barcodes cause item staging rejection.',
-      'Multi-Copy Biblios: One book title (= 1 Bib record) with 3 physical copies MUST have 3 separate `=952` lines with distinct `$p` barcodes and optional `$t1`, `$t2`, `$t3` copy numbers.',
-      'Rich Subfields: `$c` Shelving location, `$o` Full call number, `$8` Collection code (CCODE), `$d` Date acquired (YYYY-MM-DD), `$e` Vendor/Source, `$g` Purchase price, `$u` Item URL, `$z` Public note.',
+      'Required Koha 952 subfields: $a (Home branch code), $b (Holding branch code), and $y (Koha item type code like BK, EBK, OAEBK) — all must match your Koha Administration codes exactly.',
+      'Unique Barcode ($p): Koha enforces uniqueness across the entire catalog — duplicate $p barcodes cause staging rejection.',
+      'Multi-Copy Biblios: One book title (= 1 Bib record) with 3 physical copies must have 3 separate =952 lines with distinct $p barcodes and optional $t1, $t2, $t3 copy numbers.',
+      'Rich Subfields: $c Shelving location, $o Full call number, $8 Collection code (CCODE), $d Date acquired (YYYY-MM-DD), $e Vendor/Source, $g Purchase price, $u Item URL, $z Public note.',
     ],
     exampleLabel: '1 Bib Record with 2 Physical Copies in Koha',
     exampleCode: [
@@ -256,16 +480,17 @@ export const GUIDE_FORMATS: GuideFormatItem[] = [
       '=952  \\\\$aIITH$bIITH$cGEN$d2026-12-30$eOxford Press$g950.00$oQA76.76$pIITH-1001$t1$yBK$zMain Copy',
       '=952  \\\\$aIITH$bIITH$cREF$d2026-12-30$eOxford Press$g950.00$oQA76.76$pIITH-1002$t2$yREF$zReference Only',
     ].join('\n'),
-    whenToUse: 'Use Koha 952 Holdings Builder in MARC21 Workbench (or Default Koha 952 in Excel/CSV → MARC) before staging `.mrc` files in Koha → Cataloging → Stage records for import.',
+    whenToUse: 'Use Koha 952 Holdings Builder in MARC21 Workbench (or Default Koha 952 in Excel/CSV → MARC) before staging .mrc files in Koha.',
   },
   {
     id: 'csv-encodings',
     name: 'CSV Character Encodings (BOM vs No-BOM vs ANSI)',
     standard: 'UTF-8 / Windows-1252 / ASCII',
-    summary: 'Choosing the right CSV encoding prevents broken Hindi/European accents (mojibake like `Ã©` instead of `é`) and prevents `dspace metadata-import` header errors.',
+    summary:
+      'Choosing the right CSV encoding prevents broken Hindi/European accents (mojibake like Ã© instead of é) and prevents dspace metadata-import header errors.',
     structurePoints: [
-      'UTF-8 with BOM (Best for Microsoft Excel): Adds invisible `EF BB BF` bytes at file start so double-clicking in Excel opens accents (García, Müller, Hindi/Unicode) cleanly.',
-      'UTF-8 without BOM (Best for DSpace, Koha, Linux, Python): Clean standard UTF-8 with no BOM bytes — avoids DSpace misreading the first `id` column header.',
+      'UTF-8 with BOM (Best for Microsoft Excel): Adds EF BB BF bytes at file start so double-clicking in Excel displays accents (García, Müller, Hindi/Unicode) cleanly.',
+      'UTF-8 without BOM (Best for DSpace, Koha, Linux, Python): Standard clean UTF-8 with no BOM bytes — avoids DSpace misreading the first "id" column header.',
       'Windows-1252 (ANSI): Legacy Western European single-byte encoding for older Windows/Access/SQL tools.',
       'ASCII (Safe transliteration): Strips/transliterates accents to pure 7-bit ASCII for strict legacy systems.',
     ],
@@ -275,7 +500,7 @@ export const GUIDE_FORMATS: GuideFormatItem[] = [
       'Importing into DSpace CLI / Koha?      → UTF-8 without BOM',
       'Legacy Windows / ERP / SQL import?     → Windows-1252 (ANSI)',
     ].join('\n'),
-    whenToUse: 'Whenever exporting CSV from MARC21 Workbench, Scopus, WoS, or BibTeX/RIS — pick the preset matching your destination software.',
+    whenToUse: 'Whenever exporting CSV from MARC21 Workbench, Scopus, WoS, or BibTeX/RIS — pick the encoding matching your destination software.',
   },
 ];
 
@@ -287,9 +512,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'Binary',
     supportedIn: ['MARC21 Workbench', 'Excel/CSV → MARC (export)', 'BibTeX / RIS (export)'],
     direction: 'Import & Export',
-    description: 'Compact binary record format with byte-offset directory. Official ingest format for Koha, Alma, Symphony, and OCLC.',
-    encodingNote: 'Supports UTF-8 (Leader pos 9 = "a") and legacy MARC-8 / Latin-1 decoding automatically.',
-    pitfall: 'Do not open and save `.mrc` in Notepad — it breaks byte lengths! Always edit in MARC21 Workbench or convert to `.mrk`.',
+    description: 'Compact binary record format with byte-offset directory. Official bulk-upload format for Koha, Alma, Symphony, and OCLC.',
+    encodingNote: 'Supports UTF-8 (Leader pos 9 = "a") and automatically decodes legacy MARC-8 ANSEL / Latin-1.',
+    pitfall: 'Never edit and save .mrc in Notepad — it breaks byte lengths! Always edit in MARC21 Workbench or convert to .mrk.',
   },
   {
     ext: '.mrk',
@@ -298,9 +523,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'Plain Text',
     supportedIn: ['MARC21 Workbench', 'Excel/CSV → MARC (export)', 'BibTeX / RIS (export)'],
     direction: 'Import & Export',
-    description: 'Human-readable plain-text MARC format (`=245  04$aThe book`) separated by blank lines. Ideal for visual review, diffs, and bulk text edits.',
-    encodingNote: 'UTF-8 plain text; blank indicator represented as backslash `\\`.',
-    pitfall: 'Records must be separated by a blank line and begin with `=LDR` (or a valid 3-digit tag).',
+    description: 'Human-readable plain-text MARC format (=245  04$aThe book) separated by blank lines. Best for visual review, diffs, and bulk text edits.',
+    encodingNote: 'UTF-8 plain text; blank indicator represented as backslash \\.',
+    pitfall: 'Cannot be uploaded directly into Koha Staging — convert .mrk → .mrc before Koha import.',
   },
   {
     ext: '.xml',
@@ -309,9 +534,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'XML',
     supportedIn: ['MARC21 Workbench', 'Excel/CSV → MARC (export)', 'BibTeX / RIS (export)'],
     direction: 'Import & Export',
-    description: 'XML representation of MARC21 (`<collection><record><datafield tag="245">...`). Standard for LoC SRU, OAI-PMH, and XML pipelines.',
-    encodingNote: 'UTF-8 XML with automatic entity escaping (`&amp;`, `&lt;`).',
-    pitfall: 'Much larger file size than `.mrc` — for 20,000+ records, `.mrc` is faster for Koha staging.',
+    description: 'XML representation of MARC21 (<collection><record><datafield tag="245">...). Standard for LoC SRU, OAI-PMH, and XML pipelines.',
+    encodingNote: 'UTF-8 XML with automatic entity escaping (&amp;, &lt;).',
+    pitfall: 'Much larger file size than .mrc — for 10,000+ records, .mrc is much faster for Koha staging.',
   },
   {
     ext: '.csv',
@@ -320,9 +545,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'Plain Text',
     supportedIn: ['All 5 Modules'],
     direction: 'Import & Export',
-    description: 'Universal tabular format used for DSpace metadata import, Scopus exports, vendor booklists, QA reports, and Holdings Registers.',
+    description: 'Universal tabular format used for DSpace bulk metadata import, Scopus exports, MARC-tagged spreadsheets, QA reports, and Holdings Registers.',
     encodingNote: '4 export encoding choices (UTF-8 BOM, UTF-8 No-BOM, Windows-1252, ASCII); auto-detects BOM & delimiter on import.',
-    pitfall: 'Opening raw CSV in Excel can turn 13-digit ISBNs into `9.78E+12` and strip leading zeros from barcodes (`000123` → `123`). Use `.xlsx` export for Excel viewing!',
+    pitfall: 'Opening raw CSV in Excel can turn 13-digit ISBNs into 9.78E+12 and strip leading zeros from barcodes (000123 → 123). Use .xlsx for Excel viewing!',
   },
   {
     ext: '.xlsx',
@@ -331,8 +556,8 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'ZIP / Office',
     supportedIn: ['All 5 Modules'],
     direction: 'Import & Export',
-    description: 'Formatted Excel spreadsheet with styled headers and text-locked (`@`) cells so ISBNs, DOIs, ISSNs, and leading-zero barcodes never corrupt.',
-    encodingNote: 'Native Unicode UTF-8 inside OpenXML; server cap up to 20,000 rows per `.xlsx` (use CSV for 20,001–50,000 rows).',
+    description: 'Formatted Excel workbook with styled headers and text-locked (@) cells so ISBNs, DOIs, ISSNs, and leading-zero barcodes never corrupt.',
+    encodingNote: 'Native Unicode UTF-8 inside OpenXML; server cap up to 20,000 rows per .xlsx (use CSV for 20,001–50,000 rows).',
     pitfall: 'Only the first worksheet is parsed on import; keep column headers in Row 1.',
   },
   {
@@ -343,8 +568,8 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     supportedIn: ['MARC21 Workbench', 'Scopus', 'WoS', 'Excel/CSV → MARC'],
     direction: 'Import Only',
     description: 'Classic binary Excel format commonly exported by Web of Science and older library vendors.',
-    encodingNote: 'Parsed cleanly via SheetJS; outputs export in modern `.xlsx` or `.csv`.',
-    pitfall: 'Excel 97–2003 has a 65,536-row format limit; prefer `.xlsx` or `.csv` for exports.',
+    encodingNote: 'Parsed cleanly via SheetJS; outputs export in modern .xlsx or .csv.',
+    pitfall: 'Excel 97–2003 has a 65,536-row format limit; prefer .xlsx or .csv for exports.',
   },
   {
     ext: '.tsv / .txt',
@@ -355,7 +580,7 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     direction: 'Import Only',
     description: 'Tab-separated exports (especially Web of Science Core Collection "Tab delimited file" exports).',
     encodingNote: 'Automatically detects tab delimiter and UTF-8/UTF-16 BOM.',
-    pitfall: 'Make sure the file is exported as "Full Record" in Web of Science so abstracts, DOIs, and ISSNs are included.',
+    pitfall: 'Export as "Full Record" in Web of Science so abstracts, DOIs, and ISSNs are included.',
   },
   {
     ext: '.bib',
@@ -364,9 +589,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'Plain Text',
     supportedIn: ['BibTeX / RIS'],
     direction: 'Import Only',
-    description: 'Academic bibliography format (`@article{key, title={...}, author={...}}`) exported by Google Scholar, IEEE Xplore, ACM, Zotero, and Overleaf.',
-    encodingNote: 'Automatically decodes LaTeX diacritics (`{\\\'a}`, `{\\"o}`, `Garc{\\\'\\i}a`) into clean UTF-8.',
-    pitfall: 'Some Google Scholar BibTeX exports omit abstracts and DOIs — run 1-click Open APIs Enrichment right after upload!',
+    description: 'Academic bibliography format (@article{key, title={...}, author={...}}) exported by Google Scholar, IEEE Xplore, ACM, Zotero, and Overleaf.',
+    encodingNote: 'Automatically decodes LaTeX diacritics into clean UTF-8.',
+    pitfall: 'Some Google Scholar BibTeX exports omit abstracts and DOIs — use Enrichment right after upload to fill them!',
   },
   {
     ext: '.ris',
@@ -375,9 +600,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'Plain Text',
     supportedIn: ['BibTeX / RIS'],
     direction: 'Import Only',
-    description: 'Tagged citation format (`TY  - JOUR`, `TI  - ...`, `AU  - ...`, `ER  -`) exported by Mendeley, EndNote, Zotero, ScienceDirect, and PubMed.',
-    encodingNote: 'UTF-8; can be mixed with `.bib` files in Multi-File Upload — backend merges them cleanly.',
-    pitfall: 'Each record must end with an `ER  -` terminator line.',
+    description: 'Tagged citation format (TY  - JOUR, TI  - ..., AU  - ..., ER  -) exported by Mendeley, EndNote, Zotero, ScienceDirect, and PubMed.',
+    encodingNote: 'UTF-8; can be mixed with .bib files in Multi-File Upload — backend merges them cleanly.',
+    pitfall: 'Each record must end with an "ER  -" terminator line.',
   },
   {
     ext: '.zip',
@@ -386,9 +611,9 @@ export const GUIDE_FILE_TYPES: GuideFileTypeItem[] = [
     nature: 'ZIP / Office',
     supportedIn: ['MARC21 Workbench (export)', 'Excel/CSV → MARC (export)'],
     direction: 'Export Only',
-    description: 'Packages Split files (e.g. 500 or 1,000 MARC records per part for safe Koha staging) or multi-file Individual batch conversions.',
-    encodingNote: 'Includes a `split-report.json` manifest listing record ranges per file part.',
-    pitfall: 'Unzip the `.zip` archive before uploading individual `.mrc` parts into Koha.',
+    description: 'Packages Split files (e.g. 500 or 1,000 MARC records per .mrc part for safe Koha staging) or multi-file Individual batch conversions.',
+    encodingNote: 'Includes a split-report.json manifest listing record ranges per file part.',
+    pitfall: 'Unzip the .zip archive first and upload the individual .mrc files into Koha.',
   },
 ];
 
@@ -414,7 +639,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'control',
     repeatable: false,
     importance: 'Mandatory',
-    summary: 'Fixed 24-character header at the start of every MARC21 record defining record status, material type, bibliographic level, UTF-8 encoding, and RDA/ISBD cataloging rules.',
+    summary: 'Fixed 24-character header at the start of every MARC21 record defining record status, material type, bibliographic level, UTF-8 encoding, and RDA/ISBD rules.',
     ind1: 'None (fixed control block)',
     ind2: 'None (fixed control block)',
     subfields: [
@@ -432,7 +657,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'control',
     repeatable: false,
     importance: 'Recommended',
-    summary: 'Unique system identifier assigned by the cataloging agency or eBook vendor (e.g. OUP/Springer ID or OCLC number). Frequently used for record matching and deduplication.',
+    summary: 'Unique system identifier assigned by the cataloging agency or eBook vendor (e.g. OUP/Springer ID or OCLC number). Commonly used for record matching and deduplication.',
     ind1: 'None (control field)',
     ind2: 'None (control field)',
     subfields: [{ code: 'value', meaning: 'Unique alphanumeric control identifier string' }],
@@ -456,7 +681,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'control',
     repeatable: false,
     importance: 'Optional',
-    summary: '16-character timestamp (`YYYYMMDDHHMMSS.F`) recording when the record was last modified.',
+    summary: '16-character timestamp (YYYYMMDDHHMMSS.F) recording when the record was last modified.',
     ind1: 'None (control field)',
     ind2: 'None (control field)',
     subfields: [{ code: 'value', meaning: 'YYYYMMDDHHMMSS.F timestamp' }],
@@ -468,7 +693,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'control',
     repeatable: true,
     importance: 'Optional',
-    summary: '18-character fixed field describing secondary aspects — commonly starts with `m` + `d` for electronic/online eBook text.',
+    summary: '18-character fixed field describing secondary aspects — commonly starts with "m" + "d" for online eBook text.',
     ind1: 'None (control field)',
     ind2: 'None (control field)',
     subfields: [{ code: 'pos 00', meaning: 'm = Computer file / electronic resource' }],
@@ -480,7 +705,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'control',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Coded physical characteristics. For online eBooks, starts with `cr` (c = electronic resource, r = remote online access).',
+    summary: 'Coded physical characteristics. For online eBooks, starts with "cr" (c = electronic resource, r = remote online access).',
     ind1: 'None (control field)',
     ind2: 'None (control field)',
     subfields: [{ code: 'pos 00–01', meaning: 'cr = Electronic resource, remote access (eBook)' }],
@@ -492,7 +717,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'control',
     repeatable: false,
     importance: 'Koha',
-    summary: '40-character coded field powers Koha OPAC search facets (Publication Year, Language, Online vs Print filter). Missing/malformed 008 breaks Koha search limits.',
+    summary: '40-character coded field powering Koha OPAC search facets (Publication Year, Language, Online vs Print filter). Missing/malformed 008 breaks Koha search limits.',
     ind1: 'None (control field)',
     ind2: 'None (control field)',
     subfields: [
@@ -523,7 +748,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Stores ISBN-10 or ISBN-13 (prefer normalized 13-digit ISBN without hyphens in `$a`), qualifier like `(ebook)` or `(hardback)`, and optional publisher price in `$c`.',
+    summary: 'Stores ISBN-10 or ISBN-13 (prefer normalized 13-digit ISBN without hyphens in $a), qualifier like (ebook) or (hardback), and optional publisher price in $c.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -540,7 +765,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: true,
     importance: 'Optional',
-    summary: '8-digit identifier (`1234-5678`) for journals, magazines, and continuing series.',
+    summary: '8-digit identifier (1234-5678) for journals, magazines, and continuing series.',
     ind1: '\\ (No level specified) or 0 (International interest)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -555,7 +780,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Standard identifiers other than ISBN/ISSN — most commonly used for DOIs with Ind1 = `7` and `$2doi`.',
+    summary: 'Standard identifiers other than ISBN/ISSN — most commonly used for DOIs with Ind1 = 7 and $2doi.',
     ind1: '7 = Source specified in $2 (use 7 for DOI); 3 = EAN-13',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -570,7 +795,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Control number from another system prefixed with organization code in parentheses, e.g. `(OCoLC)123456789`.',
+    summary: 'Control number from another system prefixed with organization code in parentheses, e.g. (OCoLC)123456789.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [{ code: 'a', meaning: 'System control number with (OrgCode) prefix' }],
@@ -582,7 +807,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: false,
     importance: 'Recommended',
-    summary: 'Identifies cataloging agencies, cataloging language (`$beng`), and rules (`$erda` for RDA cataloging).',
+    summary: 'Identifies cataloging agencies, cataloging language ($beng), and rules ($erda for RDA cataloging).',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -614,7 +839,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'LC Classification number (`$a`) and Cutter/item number (`$b`). Can be auto-copied into Koha `952$o`.',
+    summary: 'LC Classification number ($a) and Cutter/item number ($b). Can be auto-copied into Koha 952$o.',
     ind1: '0 = Item in LC; \\ = No info',
     ind2: '0 = Assigned by LC; 4 = Assigned by other library',
     subfields: [
@@ -629,7 +854,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'numbers',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Dewey Decimal class number widely used by Indian academic and public libraries. Auto-copied into Koha `952$o` when Call Number Source is `Auto` or `082`.',
+    summary: 'Dewey Decimal class number widely used by academic and public libraries. Auto-copied into Koha 952$o when Call Number Source is Auto or 082.',
     ind1: '0 = Full edition; 1 = Abridged edition',
     ind2: '0 = Assigned by LC; 4 = Assigned by local library',
     subfields: [
@@ -660,7 +885,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'main',
     repeatable: false,
     importance: 'Recommended',
-    summary: 'Primary personal author (NON-REPEATABLE in MARC21! Co-authors or additional editors MUST go in `700`). Format: `Surname, Forename`.',
+    summary: 'Primary personal author (NON-REPEATABLE in MARC21! Co-authors or additional editors MUST go in 700). Format: Surname, Forename.',
     ind1: '1 = Surname first (most common); 0 = Forename only; 3 = Family name',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -710,7 +935,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'title',
     repeatable: false,
     importance: 'Mandatory',
-    summary: 'Title proper (`$a`), subtitle (`$b`), and statement of responsibility (`$c`). Required by MARC21 and Koha. Non-filing Ind2 controls alphabetical sorting!',
+    summary: 'Title proper ($a), subtitle ($b), and statement of responsibility ($c). Required by MARC21 and Koha. Non-filing Ind2 controls alphabetical sorting.',
     ind1: '1 = Title added entry (when 100/110/111 present); 0 = No added entry (no 1XX)',
     ind2: '0–9 = Non-filing chars to skip ("The "=4, "An "=3, "A "=2, no article=0)',
     subfields: [
@@ -740,7 +965,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'title',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Edition information transcribed from the book (e.g. `Third edition.`, `2nd revised ed.`).',
+    summary: 'Edition information transcribed from the book (e.g. Third edition., 2nd revised ed.).',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -755,7 +980,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'title',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Older AACR2 publication tag (Place `$a`, Publisher `$b`, Date `$c`). Modern RDA records prefer `264 \\1`, though Koha indexes both.',
+    summary: 'Older AACR2 publication tag (Place $a, Publisher $b, Date $c). Modern RDA records prefer 264 \\1, though Koha indexes both.',
     ind1: '\\ (Not applicable)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -771,7 +996,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'title',
     repeatable: true,
     importance: 'RDA',
-    summary: 'Modern RDA replacement for `260`. Indicator 2 distinguishes Publication (`1`) from Copyright (`4`).',
+    summary: 'Modern RDA replacement for 260. Indicator 2 distinguishes Publication (1) from Copyright (4).',
     ind1: '\\ (Not applicable) or 3 (Current publisher)',
     ind2: '1 = Publication (most common); 4 = Copyright notice date (©2024)',
     subfields: [
@@ -787,7 +1012,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'physical',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Extent (pages or `1 online resource`), illustrations (`$b`), and dimensions (`$c`).',
+    summary: 'Extent (pages or "1 online resource"), illustrations ($b), and dimensions ($c).',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -803,7 +1028,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'physical',
     repeatable: true,
     importance: 'RDA',
-    summary: 'RDA form of communication — `text` (`$btxt`) for books and eBooks.',
+    summary: 'RDA form of communication — "text" ($btxt) for books and eBooks.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -819,7 +1044,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'physical',
     repeatable: true,
     importance: 'RDA',
-    summary: 'RDA device required to view the resource — `unmediated` (`$bn`) for print books, `computer` (`$bc`) for eBooks.',
+    summary: 'RDA device required to view the resource — "unmediated" ($bn) for print books, "computer" ($bc) for eBooks.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -835,7 +1060,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'physical',
     repeatable: true,
     importance: 'RDA',
-    summary: 'RDA physical/electronic format — `volume` (`$bnc`) for print books, `online resource` (`$bcr`) for eBooks.',
+    summary: 'RDA physical/electronic format — "volume" ($bnc) for print books, "online resource" ($bcr) for eBooks.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -851,7 +1076,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'series',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Transcribed series name (`$a`) and volume number (`$v`) as printed on the book. Pair Ind1 = `1` with authorized series heading in `830`.',
+    summary: 'Transcribed series name ($a) and volume number ($v) as printed on the book. Pair Ind1 = 1 with authorized series heading in 830.',
     ind1: '0 = Series not traced; 1 = Series traced (paired with 830)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -867,7 +1092,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'notes',
     repeatable: true,
     importance: 'Optional',
-    summary: 'General bibliographic remarks (e.g. `Also issued in print: 2022.`, `Includes index.`, vendor or donation note).',
+    summary: 'General bibliographic remarks (e.g. Also issued in print: 2022., Includes index., vendor or donation note).',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [{ code: 'a', meaning: 'General note text' }],
@@ -891,7 +1116,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'notes',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Chapter listing / table of contents — hugely improves OPAC full-text discovery for edited handbooks.',
+    summary: 'Chapter listing / table of contents — improves OPAC full-text discovery for edited handbooks.',
     ind1: '0 = Complete contents; 1 = Incomplete; 2 = Partial',
     ind2: '\\ = Basic; 0 = Enhanced (uses $t chapter title and $r author)',
     subfields: [
@@ -907,7 +1132,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'notes',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Identifies Open Access vs Campus-Restricted eBooks. Use Ind1 = `0` (`Open access`) for OA eBooks!',
+    summary: 'Identifies Open Access vs Campus-Restricted eBooks. Use Ind1 = 0 ("Open access") for OA eBooks.',
     ind1: '0 = No restrictions (Open Access); 1 = Restrictions apply (Subscribed)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -935,7 +1160,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'notes',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Records Creative Commons or copyright licensing terms (auto-filled by our Unpaywall / OA eBook tagger).',
+    summary: 'Records Creative Commons or copyright licensing terms for Open Access books.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -962,7 +1187,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'subjects',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Topical subject headings (LCSH, OCLC FAST, MeSH). Use Breaker’s live Auth button to insert verified headings + `$0` authority URIs!',
+    summary: 'Topical subject headings (LCSH, OCLC FAST, MeSH). Use Breaker’s live Auth button to insert verified headings + $0 authority URIs.',
     ind1: '\\ (No info) or 0 (Primary)',
     ind2: '0 = Library of Congress Subject Headings (LCSH); 2 = MeSH; 7 = Source in $2 (e.g. fast)',
     subfields: [
@@ -995,7 +1220,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'subjects',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Genre or form of the work (e.g. `Electronic books.`, `Handbooks and manuals.`, `Textbooks.`).',
+    summary: 'Genre or form of the work (e.g. Electronic books., Handbooks and manuals., Textbooks.).',
     ind1: '\\ (Basic)',
     ind2: '7 = Source in $2 (lcgft / fast)',
     subfields: [
@@ -1042,7 +1267,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'added',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Links an eBook MARC record to its corresponding Print edition ISBN (`$z`), or vice versa.',
+    summary: 'Links an eBook MARC record to its corresponding Print edition ISBN ($z), or vice versa.',
     ind1: '0 = Display note; 1 = Do not display note',
     ind2: '8 = No display constant generated',
     subfields: [
@@ -1057,7 +1282,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'series',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Authorized uniform series title paired with `490 1\\`.',
+    summary: 'Authorized uniform series title paired with 490 1\\.',
     ind1: '\\ (Undefined)',
     ind2: '0–9 = Non-filing characters',
     subfields: [
@@ -1072,7 +1297,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'electronic',
     repeatable: true,
     importance: 'Optional',
-    summary: 'Standard MARC21 library location/call number tag (used in Alma/Symphony; Koha uses `952` instead).',
+    summary: 'Standard MARC21 library location/call number tag (used in Alma/Symphony; Koha uses 952 instead).',
     ind1: '0 = LCC; 1 = DDC; 8 = Other',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -1089,7 +1314,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'electronic',
     repeatable: true,
     importance: 'Recommended',
-    summary: 'Primary clickable URL in OPAC! Indicator 2 distinguishes Full-Text eBook (`0`) from Related/Cover image (`2`). Use Proxy URL Builder to prepend EZproxy to `856$u`!',
+    summary: 'Primary clickable URL in OPAC. Indicator 2 distinguishes Full-Text eBook (0) from Related/Cover image (2). Use Proxy URL Builder to prepend EZproxy to 856$u.',
     ind1: '4 = HTTP / HTTPS',
     ind2: '0 = Full electronic resource (eBook); 1 = Version of resource; 2 = Related resource (Cover / TOC)',
     subfields: [
@@ -1105,7 +1330,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'koha',
     repeatable: false,
     importance: 'Koha',
-    summary: 'Koha-specific biblio-level control tag. `$c` sets the default Koha Item Type icon & OPAC search limit for the whole record.',
+    summary: 'Koha-specific biblio-level control tag. $c sets the default Koha Item Type icon & OPAC search limit for the whole record.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -1120,7 +1345,7 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
     group: 'koha',
     repeatable: true,
     importance: 'Koha',
-    summary: 'Koha creates ONE physical or electronic item copy for every `=952` field in the record. Required for Koha circulation, stock verification, and item display.',
+    summary: 'Koha creates ONE physical or electronic item copy for every =952 field in the record. Required for Koha circulation, stock verification, and item display.',
     ind1: '\\ (Undefined)',
     ind2: '\\ (Undefined)',
     subfields: [
@@ -1149,30 +1374,30 @@ export const GUIDE_MARC_TAGS: GuideMarcTag[] = [
 export const GUIDE_WORKFLOWS: GuideWorkflowRecipe[] = [
   {
     id: 'koha-ebook',
-    title: 'Vendor eBook MARC Cleanup → Koha Staging (.mrc)',
+    title: 'Convert & Clean Vendor eBook MARC → Koha Bulk Upload (.mrc)',
     moduleId: 'marc',
     badge: 'MARC21 Workbench',
     summary: 'Clean raw publisher MARC files (OUP, Springer, Cambridge, Wiley) with valid Leader/008, RDA, EZproxy URLs, and Koha 952 items.',
     steps: [
-      'Open vendor `.mrc` or `.mrk` file(s) in MARC21 Workbench.',
+      'Open vendor .mrc, .mrk, .xml, or MARC-tagged Excel/CSV file(s) in MARC21 Workbench.',
       'Open Batch Tools → Task Presets → set your Library Defaults (Branch, Location, Item Type, EZproxy) once.',
       'Click "Run" on eBook Vendor Cleanup (OUP / Springer / CUP / Wiley) — or stack "+ Add" with Open Access eBook Prep.',
       'Check Diff tab + Validation (enable Koha Checks) + Holdings (952) tab to confirm zero duplicate barcodes.',
-      'Switch to Export → pick `.mrc` (or Split into 1,000-record chunks `.zip`) and upload to Koha Stage MARC Records.',
+      'Switch to Export → choose .mrc (or Split into 1,000-record chunks .zip) and upload into Koha → Stage MARC Records.',
     ],
   },
   {
     id: 'excel-to-koha',
-    title: 'Excel Accession Register / Purchase Invoice → Koha MARC21',
+    title: 'Plain Excel Accession Register / Purchase Invoice → Koha MARC21 (.mrc)',
     moduleId: 'delimited',
     badge: 'Excel/CSV → MARC',
-    summary: 'Convert a plain Excel booklist with Title, Author, ISBN, Price & Barcodes into full Koha-ready MARC21.',
+    summary: 'Convert a regular Excel booklist with Title, Author, ISBN, Price & Barcodes (without MARC tags) into full Koha-ready MARC21.',
     steps: [
       'Drop one or more Excel/CSV sheets into Excel/CSV → MARC.',
       'In Column → MARC Map, apply "Koha Accession Register" template (or customize tags & save your own template).',
-      'In the right sidebar, set Koha 942$c (e.g. BK), enable Default Koha 952 if needed (choose Zero-Pad = None for unpadded barcodes!), and enable Auto-fill missing metadata by ISBN.',
+      'In the right sidebar, set Koha 942$c (e.g. BK), enable Default Koha 952 if needed (pick Zero-Pad = None for unpadded barcodes!), and enable Auto-fill missing metadata by ISBN.',
       'Verify in Live .mrk Preview (edit any row inline via Edit Values) and resolve duplicates in Duplicates.',
-      'Export `.mrc` directly, Split `.zip`, or click "Open in MARC21 Workbench" for authority lookup & QA.',
+      'Export .mrc directly, Split .zip, or click "Open in MARC21 Workbench" for authority lookup & QA.',
     ],
   },
   {
@@ -1183,54 +1408,109 @@ export const GUIDE_WORKFLOWS: GuideWorkflowRecipe[] = [
     summary: 'Harvest all faculty or institution papers for a year range (2024–2026), enrich OA PDFs & abstracts, strip retracted papers, and export.',
     steps: [
       'In BibTeX / RIS, use Live Fetch → Institution (or Verified Faculty Name / ORCID) with Years = 2024–2026 (or drop multi-year Scopus/WoS exports in Scopus/WoS tabs).',
-      'Open QA tab to spot missing abstracts/DOIs, then run Resumable Open APIs Enrichment (OpenAlex + CrossRef + Unpaywall + DOAJ).',
-      'If CrossRef flags any Retracted papers, click "Delete N Retracted Papers" right in the panel.',
-      'Open Columns tab to add your department (`dc.contributor.department`) or exclude unneeded fields.',
-      'Export DSpace CSV (UTF-8 No BOM) for repository ingest AND Excel (.xlsx) for Dean/NAAC reporting.',
+      'Open QA tab to spot missing abstracts/DOIs, then run Resumable Enrichment to fill missing abstracts, OA licenses & check retractions.',
+      'If any paper is flagged Retracted, click "Delete N Retracted Papers" in 1 click.',
+      'Open Columns tab to add your department (dc.contributor.department) or exclude unneeded fields.',
+      'Export DSpace CSV (UTF-8 without BOM) for DSpace bulk import AND Excel (.xlsx) for Dean/NAAC reporting.',
     ],
   },
 ];
 
-export const GUIDE_OPEN_APIS: { name: string; purpose: string; modules: string }[] = [
-  { name: 'Library of Congress SRU & id.loc.gov', purpose: 'Copy-cataloging official MARCXML, 050/082 call numbers, LCNAF author & LCSH subject authority URIs ($0)', modules: 'MARC21 Workbench, Excel→MARC' },
-  { name: 'Harvard LibraryCloud (16M+ items)', purpose: 'Academic textbook copy-cataloging & missing call number/subject enrichment', modules: 'MARC21 Workbench, Excel→MARC' },
-  { name: 'OpenLibrary + Covers & Google Books', purpose: 'ISBN/Title fallback metadata, abstracts, Indian/regional book coverage, and verified OPAC book covers', modules: 'MARC21 Workbench, Excel→MARC' },
-  { name: 'VIAF, OCLC FAST & Wikidata', purpose: 'International author standardization (100/700), Koha-friendly FAST subjects ($2fast), and Linked Data $1 URIs', modules: 'MARC21 Workbench' },
-  { name: 'OpenAlex (250M+ works) & ROR / Europe PMC', purpose: 'Live Institution & Faculty harvesting, missing abstracts, topics, ISSNs, and Open Access links', modules: 'BibTeX/RIS, Scopus, WoS' },
-  { name: 'CrossRef & DataCite', purpose: 'DOI verification, missing DOI finder, dataset/thesis DOIs, and Retraction Alerts', modules: 'All 5 Modules' },
-  { name: 'Unpaywall & DOAJ', purpose: 'Legal Open Access status, exact Creative Commons license URIs, OA eBook tagging (506/540), and DOAJ journal verification', modules: 'All 5 Modules' },
-  { name: 'ORCID Public API & arXiv', purpose: 'Faculty publication harvesting by ORCID iD and preprint metadata hydration', modules: 'BibTeX/RIS' },
-];
-
 export const GUIDE_FAQS: GuideFaqItem[] = [
   {
+    id: 'koha-best-format',
+    category: 'Koha',
+    question: 'Which format is best for bulk uploading books/eBooks into Koha?',
+    answer: 'Always export .mrc (MARC21 Binary with UTF-8 Leader pos 9 = "a") for Koha → Cataloging → Stage MARC Records for Import. For files with 2,000+ records, use Export → Split File (.zip) in chunks of 500 or 1,000 records per .mrc file so Koha staging never times out. Do not upload .mrk, .csv, or .xlsx directly into Koha — convert them to .mrc first.',
+  },
+  {
+    id: 'dspace-best-format',
+    category: 'DSpace',
+    question: 'Which format and CSV encoding is best for DSpace bulk metadata upload?',
+    answer: 'Always export .csv with "UTF-8 without BOM" for DSpace CLI (dspace metadata-import) and DSpace Web Batch Metadata Import. BOM bytes at the start of a CSV can cause DSpace to reject the "id" column header. Export .xlsx only when opening in Microsoft Excel or sending reports to Deans/NAAC/NIRF.',
+  },
+  {
+    id: 'marc-vs-excel-module',
+    category: 'MARC21',
+    question: 'What is the difference between "MARC21 Workbench" and "Excel/CSV → MARC"?',
+    answer: 'Use MARC21 Workbench when your file is already in MARC format (.mrc, .mrk, MARCXML .xml) OR is an Excel/CSV sheet that ALREADY has MARC tag headers like LDR, 020$a, 100$a, 245$a, 952$a (it converts all of these vice versa!). Use Excel/CSV → MARC when your spreadsheet has ordinary human column names like "Title", "Author", "ISBN", "Publisher", "Barcode" with NO MARC tags yet.',
+  },
+  {
     id: 'excel-isbn',
-    question: 'Why did my 13-digit ISBN turn into 9.78E+12 (or barcode lose leading zeros) when I opened CSV in Excel?',
-    answer: 'Microsoft Excel auto-converts long digit strings in plain CSV files into scientific notation and strips leading zeros. Always export `.xlsx` (Excel) from any module — every cell is locked to Text format (`@`) so ISBNs, DOIs, ISSNs, and barcodes stay 100% intact.',
+    category: 'MARC21',
+    question: 'Why did my 13-digit ISBN turn into 9.78E+12 (or barcode lose leading zeros) in Microsoft Excel?',
+    answer: 'Microsoft Excel auto-converts long digit strings inside plain .csv files into scientific notation (9.78E+12) and drops leading zeros (000123 → 123). Always export .xlsx (Excel Workbook) from any module — every cell is locked to Text format (@) so ISBNs, DOIs, ISSNs, and barcodes never corrupt.',
   },
   {
     id: 'barcode-padding',
-    question: 'How do I add barcodes in Koha 952 without extra "0000" zeros, or fill missing barcodes in existing 952 items?',
-    answer: 'Open MARC21 Workbench → Batch Tools → Koha 952 Holdings Builder. Set Zero-Pad to "None (1, 2, 3)" for unpadded numbers (e.g. ACC1 or 10001). If records already have 952 fields without $p, switch Action Mode to "Fill Missing" (or click the 1-click "Fill Missing $p Only" shortcut) so no duplicate 952 fields are created.',
+    category: 'Koha',
+    question: 'How do I add Koha 952 barcodes without forced "0000" zeros, or fill missing barcodes in existing 952 items?',
+    answer: 'Open MARC21 Workbench → Batch Tools → Koha 952 Holdings Builder. Set Zero-Pad to "None (1, 2, 3)" for unpadded barcodes (e.g. ACC1 or pure numeric 10001 with blank prefix). If records already have 952 fields missing $p, switch Action Mode to "Fill Missing" (or click the 1-click "Fill Missing $p Only" shortcut) so barcodes are added cleanly without creating duplicate 952 tags.',
   },
   {
     id: 'multi-item-952',
-    question: 'How does the workbench handle 1 book title with multiple physical copies (multiple 952 tags)?',
-    answer: 'Every `=952` field represents 1 physical/electronic copy. The bottom status bar shows both unique titles and total items (e.g. `794 bibs · 1,142 items (952)`). Open the Holdings tab to view every item copy as its own row, spot duplicate `$p` barcodes, and export an Accession Register. In Excel/CSV → MARC, repeated 952 columns left-to-right automatically create multiple `=952` items.',
+    category: 'Koha',
+    question: 'How does the workbench handle 1 book title with multiple copies (multiple 952 items)?',
+    answer: 'Every =952 field represents 1 physical/electronic copy. The bottom status bar displays both unique titles and total items (e.g. "794 bibs · 1,142 items (952)"). Open the Holdings tab to inspect every copy on its own row, spot missing or duplicate $p barcodes, and export an Accession Register (.csv / .xlsx). In Excel/CSV → MARC, mapping repeated 952 columns left-to-right creates separate =952 fields automatically.',
   },
   {
-    id: 'dspace-bom',
-    question: 'Which CSV encoding should I pick for DSpace `metadata-import` vs Microsoft Excel?',
-    answer: 'Choose `UTF-8 without BOM` when importing CSV into DSpace CLI, Koha, Linux, or Python scripts (BOM bytes can break the first `id` column). Choose `UTF-8 with BOM` (or export `.xlsx`) when opening directly in Microsoft Excel on Windows.',
+    id: 'koha-rejection',
+    category: 'Koha',
+    question: 'Why did Koha reject my MARC import, and how do I prevent it?',
+    answer: 'The top 5 causes of Koha staging rejection are: (1) Duplicate 952$p barcodes — check the Holdings tab for "Duplicate $p" alerts; (2) Branch/Location/Item Type codes in 952$a/$b/$c/$y or 942$c not matching Koha Administration codes exactly; (3) Missing UTF-8 Leader flag (pos 9 = "a"); (4) Missing 245 Title; (5) Uploading a huge file without splitting into 500–1,000 record chunks. Enable "Koha Framework Checks" in the Validation tab to catch these before exporting.',
+  },
+  {
+    id: 'which-records-have-952',
+    category: 'Koha',
+    question: 'How can I see which records have 952 holdings and which records are missing 952?',
+    answer: 'Look at the left Record Navigator in MARC21 Workbench: click "+952" (has 952), "-952" (missing 952), "2+ 952" (multi-copy titles), or "-$p" (missing barcode). You can also open the Holdings tab and click the "Bibs Missing 952" filter to view and export all titles lacking holdings.',
+  },
+  {
+    id: 'lossless-roundtrip',
+    category: 'MARC21',
+    question: 'Can I export .mrc to Excel/CSV, edit it in Excel, and convert it back to .mrc without losing indicators or repeated fields?',
+    answer: 'Yes! In MARC21 Workbench → Export (when choosing .xlsx or .csv), enable "Preserve indicators (245$ind)" and "Split repeated fields into separate columns (952 #1, #2…)". When you re-upload that edited Excel/CSV back into MARC21 Workbench and export .mrc, your indicators and separate repeated item copies stay intact.',
+  },
+  {
+    id: 'dspace-collection-optional',
+    category: 'DSpace',
+    question: 'Is the DSpace Collection Handle compulsory before exporting?',
+    answer: 'No — it is 100% optional. If you leave it blank, the collection column simply exports empty without blocking you. Fill in your actual handle (e.g. 123456789/42) only when you are ready to run DSpace metadata-import.',
+  },
+  {
+    id: 'multi-file-merge',
+    category: 'DSpace',
+    question: 'Scopus caps exports at 2,000 rows and Web of Science at 1,000 rows — how do I combine multiple files?',
+    answer: 'Select or drop all your Scopus CSVs, WoS .xls/.txt files, Excel sheets, or mixed .bib + .ris files at once (or click "+ Add Files" in the toolbar). The app merges all files with unioned headers automatically so you can deduplicate, edit, and export 1 unified output.',
+  },
+  {
+    id: 'dedup-strategies',
+    category: 'General',
+    question: 'What is the difference between "Keep Richest", "Merge Best Fields", and "Merge 952 Holdings" in Duplicates?',
+    answer: '"Keep Richest" scores each duplicate by completeness (abstract, call number, subjects, DOI, holdings) and keeps the fullest record. "Merge Best Fields" keeps the richest record AND fills any missing fields/subjects from its duplicates. "Merge 952 Holdings" (in MARC21 & Excel→MARC) consolidates all =952 copies/barcodes from duplicate rows onto one single Koha biblio so zero copies are lost!',
   },
   {
     id: 'enrich-large',
-    question: 'Can I enrich 3,000+ records without hitting a server timeout?',
-    answer: 'Yes! Enrichment runs in resumable 25-record batches from your browser with a live progress bar, Stop & Keep button, and automatic cursor tracking (so after enriching #1–#25 you can continue #26–#50 or select All Records).',
+    category: 'General',
+    question: 'Can I enrich 3,000+ records without hitting a timeout?',
+    answer: 'Yes! Enrichment runs automatically in timeout-safe 25-record chunks with a live progress bar, a "Stop & Keep" button (keeps everything enriched so far), and an automatic resume cursor so you can enrich #1–#25 first and then continue from #26 onward.',
   },
   {
-    id: 'mobile-tablet',
-    question: 'Can I use MARC Workbench on a tablet or mobile phone?',
-    answer: 'Yes — all 5 modules and this Guide adapt cleanly to mobile phones, tablets, laptops, and large monitors. On phones/tablets, panes stack vertically with smooth touch scrolling, tables pan horizontally, and desktop hover tooltips stay out of the way of taps.',
+    id: 'non-filing-245',
+    category: 'MARC21',
+    question: 'What is the 245 non-filing indicator warning, and how do I fix it across all records?',
+    answer: 'In MARC21, 245 Indicator 2 tells Koha how many characters to ignore when sorting titles alphabetically (e.g. "The " = 4, "An " = 3, "A " = 2; no leading article = 0). Click Quick Fixes → "Fix 245 non-filing indicators" (or 1-click Auto-fix in Validation) to repair every record automatically (supports English, French, German, and Spanish articles).',
+  },
+  {
+    id: 'delete-restore-records',
+    category: 'General',
+    question: 'Can I delete individual or multiple unwanted records, and undo if I make a mistake?',
+    answer: 'Yes — every module supports deleting single rows or checkbox-selected batches (plus conditional bulk Delete Records rules in MARC21 Workbench). Deleted records are completely reversible: restore individual rows or click "Restore All" / "Undo" anytime before exporting.',
+  },
+  {
+    id: 'limits-devices',
+    category: 'General',
+    question: 'What are the file size & record limits, and does this work on mobile or tablet?',
+    answer: 'By default the server supports up to 50 MB per file, up to 50,000 records per file (20,000 rows for .xlsx), and up to 25 files (150 MB combined) in bulk/merge mode. All 5 modules and this Guide are responsive across desktop monitors, laptops, tablets, and mobile phones in both Light and Dark mode.',
   },
 ];

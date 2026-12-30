@@ -79,6 +79,26 @@ describe('App Shell — Tab Order, Purpose Lines, Accessibility & History', () =
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Guide/i }));
     expect(screen.getByText(/User Guide & MARC21 Reference/i)).toBeInTheDocument();
+    expect(screen.getByText(/Recommended Format for Bulk Upload/i)).toBeInTheDocument();
+
+    // Navigate to Important for Koha and verify accordions start collapsed
+    fireEvent.click(screen.getByRole('button', { name: /Important for Koha/i }));
+    const kohaBtn = screen.getByRole('button', { name: /Best Format for Koha Bulk Upload/i });
+    expect(kohaBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(kohaBtn);
+    expect(kohaBtn).toHaveAttribute('aria-expanded', 'true');
+
+    // Navigate to Important for DSpace
+    fireEvent.click(screen.getByRole('button', { name: /Important for DSpace/i }));
+    expect(screen.getByText(/Best Format for DSpace Bulk Import/i)).toBeInTheDocument();
+
+    // Navigate to Important for MARC21 & File Formats and filter file types by Citation
+    fireEvent.click(screen.getByRole('button', { name: /Important for MARC21 & File Formats/i }));
+    fireEvent.change(screen.getByLabelText(/Filter file types by category/i), {
+      target: { value: 'Citation' },
+    });
+    expect(screen.getAllByText('.bib').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('.ris').length).toBeGreaterThanOrEqual(1);
 
     // Navigate to MARC21 Tag Reference section and filter for 952
     fireEvent.click(screen.getByRole('button', { name: /MARC21 Tag Reference/i }));
@@ -86,13 +106,9 @@ describe('App Shell — Tab Order, Purpose Lines, Accessibility & History', () =
     expect(screen.getByText(/Koha Holdings \/ Item Data/i)).toBeInTheDocument();
     expect(screen.getByText(/Barcode \/ Accession Number/i)).toBeInTheDocument();
 
-    // Navigate to Supported File Types and filter by Citation
-    fireEvent.click(screen.getByRole('button', { name: /Supported File Types/i }));
-    fireEvent.change(screen.getByLabelText(/Filter file types by category/i), {
-      target: { value: 'Citation' },
-    });
-    expect(screen.getAllByText('.bib').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('.ris').length).toBeGreaterThanOrEqual(1);
+    // Navigate to FAQs & Troubleshooting (Open APIs removed)
+    fireEvent.click(screen.getByRole('button', { name: /FAQs & Troubleshooting/i }));
+    expect(screen.getByText(/Frequently Asked Questions & Troubleshooting/i)).toBeInTheDocument();
 
     // Use Quick Launch Module dropdown to jump directly to BibTeX / RIS workspace
     fireEvent.change(screen.getByLabelText(/Launch a workspace module/i), {
