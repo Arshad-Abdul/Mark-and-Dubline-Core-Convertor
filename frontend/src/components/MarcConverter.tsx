@@ -2585,8 +2585,12 @@ export default function MarcConverter({
 
           {/* CENTER PANE: View Toolbar + 9 Views */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
-              <div role="tablist" aria-label="MARC workspace views" className="flex items-center gap-0.5 h-full">
+            <div className="min-h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+              <div
+                role="tablist"
+                aria-label="MARC workspace views"
+                className="flex items-center gap-0.5 h-9 max-w-full overflow-x-auto no-scrollbar"
+              >
                 {(
                   [
                     [
@@ -2654,7 +2658,7 @@ export default function MarcConverter({
                 ))}
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center gap-1 py-1 ml-auto shrink-0">
                 {preview && preview.recordCount > 1 && centerView === 'breaker' && (
                   <div className="flex items-center gap-0.5 mr-1 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
                     <button

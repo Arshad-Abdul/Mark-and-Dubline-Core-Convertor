@@ -1215,8 +1215,12 @@ export default function DelimitedToMarcConverter({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center Mapping & Preview Pane */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
-              <div role="tablist" aria-label="Field mapper views" className="flex items-center gap-0.5 h-full">
+            <div className="min-h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+              <div
+                role="tablist"
+                aria-label="Field mapper views"
+                className="flex items-center gap-0.5 h-9 max-w-full overflow-x-auto no-scrollbar"
+              >
                 <HoverTip
                   side="bottom"
                   className="h-full flex"
@@ -1276,7 +1280,7 @@ export default function DelimitedToMarcConverter({
                 </HoverTip>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center gap-1 py-1 ml-auto shrink-0">
                 <HoverTip
                   side="bottom"
                   text="Merge additional Excel/CSV vendor sheets into this dataset with unioned headers so you can cross-deduplicate and build 1 combined MARC21 file."
