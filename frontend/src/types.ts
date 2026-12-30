@@ -52,6 +52,76 @@ export type FixableWarningKind =
   | 'deduplicate'
   | 'fixRepeatable100';
 
+export interface KohaHighestBarcode {
+  raw: string;
+  prefix: string;
+  number: number;
+  padDigits: number;
+  nextNumber: number;
+  suffix: string;
+}
+
+export interface KohaDuplicateBarcodeItem {
+  barcode: string;
+  count: number;
+  recordIndices: number[];
+}
+
+export interface KohaHoldingsSummary {
+  totalBibs: number;
+  totalItems: number;
+  bibsWith952: number;
+  bibsMissing952: number;
+  multiItemBibs: number;
+  itemsWithBarcode: number;
+  itemsMissingBarcode: number;
+  bibsMissingBarcode: number;
+  duplicateBarcodesCount: number;
+  duplicateBarcodes: KohaDuplicateBarcodeItem[];
+  highestBarcode: KohaHighestBarcode | null;
+}
+
+export type HoldingsFilterMode =
+  | 'all'
+  | 'missingBarcode'
+  | 'duplicateBarcode'
+  | 'multiItem'
+  | 'missing952';
+
+export interface HoldingsRegisterRow {
+  bibIndex: number;
+  origIndex: number;
+  itemOccurrence: number;
+  itemsInBib: number;
+  title: string;
+  isbn: string;
+  homeBranch: string;
+  holdingBranch: string;
+  location: string;
+  callNumber: string;
+  barcode: string;
+  itemType: string;
+  collectionCode: string;
+  dateAcquired: string;
+  source: string;
+  price: string;
+  copyNumber: string;
+  publicNote: string;
+  url: string;
+  extraSubfields: string;
+  isDuplicateBarcode: boolean;
+  isMissingRequired: boolean;
+}
+
+export interface HoldingsRegisterResponse {
+  holdingsSummary: KohaHoldingsSummary;
+  filter: HoldingsFilterMode;
+  totalRows: number;
+  offset: number;
+  limit: number;
+  rows: HoldingsRegisterRow[];
+}
+
 export interface KohaReadiness {
   total: number;
   ready: number;
@@ -60,6 +130,7 @@ export interface KohaReadiness {
   missing942c: number;
   missing952: number;
   invalid952: number;
+  holdingsSummary?: KohaHoldingsSummary;
 }
 
 export interface LinkAuditItem {
@@ -128,6 +199,9 @@ export interface RecordSummary {
   isbn: string;
   year: string;
   fieldCount: number;
+  itemCount?: number;
+  missingBarcodeCount?: number;
+  hasDuplicateBarcode?: boolean;
   warningCount: number;
   tags?: string[];
 }
@@ -172,6 +246,16 @@ export interface FieldTargetFilters {
   whereCaseSensitive?: boolean;
 }
 
+export type Koha952ActionMode = 'add' | 'fillMissing' | 'overwrite';
+export type Koha952TargetScope = 'all' | 'missing952' | 'current' | 'selected' | 'range';
+export type Koha952ItemFilter = 'all' | 'missingBarcode' | 'first';
+export type Koha952BarcodeMode = 'none' | 'sequential' | 'perRecordCopy' | 'fixed' | 'fromField' | 'list';
+
+export interface Koha952ExtraSubfield {
+  code: string;
+  value: string;
+}
+
 export type MarcOperation =
   | { id: string; enabled?: boolean; label: string; type: 'addField'; tag: string; ind1: string; ind2: string; content: string; onlyIfMissing?: boolean }
   | ({ id: string; enabled?: boolean; label: string; type: 'deleteField'; tag: string; matchText?: string; useRegex?: boolean; caseSensitive?: boolean } & FieldTargetFilters)
@@ -181,7 +265,39 @@ export type MarcOperation =
   | ({ id: string; enabled?: boolean; label: string; type: 'editIndicators'; tag: string; ind1?: string; ind2?: string } & FieldTargetFilters)
   | ({ id: string; enabled?: boolean; label: string; type: 'proxyUrl'; prefix: string; publicNote?: string } & FieldTargetFilters)
   | ({ id: string; enabled?: boolean; label: string; type: 'swapField'; sourceTag: string; sourceSubfield?: string; targetTag: string; targetSubfield?: string; mode: 'copy' | 'move' } & FieldTargetFilters)
-  | { id: string; enabled?: boolean; label: string; type: 'koha952'; homeBranch: string; holdingBranch: string; location: string; itemType: string; callNumberSource: 'auto' | '050' | '082' | 'none'; barcodePrefix?: string; barcodeStart?: number; onlyIfMissing?: boolean }
+  | {
+      id: string;
+      enabled?: boolean;
+      label: string;
+      type: 'koha952';
+      actionMode?: Koha952ActionMode;
+      targetScope?: Koha952TargetScope;
+      targetIndices?: number[];
+      rangeStart?: number;
+      rangeEnd?: number;
+      itemFilter?: Koha952ItemFilter;
+      copiesPerRecord?: number;
+      homeBranch: string;
+      holdingBranch: string;
+      location: string;
+      itemType: string;
+      callNumberSource: 'auto' | '050' | '082' | 'none';
+      barcodeMode?: Koha952BarcodeMode;
+      barcodePrefix?: string;
+      barcodeSuffix?: string;
+      barcodeCopySeparator?: string;
+      barcodeStart?: number;
+      barcodeStep?: number;
+      barcodePadDigits?: number;
+      barcodeFixedValue?: string;
+      barcodeSourceField?: '001' | '020a' | '024a';
+      barcodeList?: string[];
+      autoCopyNumber?: boolean;
+      autoPriceFrom020c?: boolean;
+      autoUrlFrom856u?: boolean;
+      extraSubfields?: Koha952ExtraSubfield[];
+      onlyIfMissing?: boolean;
+    }
   | { id: string; enabled?: boolean; label: string; type: 'fixIndicators' }
   | { id: string; enabled?: boolean; label: string; type: 'fixRepeatable100' }
   | { id: string; enabled?: boolean; label: string; type: 'normalizeIsbn' }
@@ -317,8 +433,17 @@ export interface DefaultKoha952Config {
   location: string;
   itemType: string;
   callNumberSource: 'auto' | '050' | '082' | 'none';
+  barcodeMode?: Koha952BarcodeMode;
   barcodePrefix: string;
+  barcodeSuffix?: string;
   barcodeStart: string;
+  barcodeStep?: string;
+  barcodePadDigits?: number;
+  copiesPerRecord?: number;
+  autoCopyNumber?: boolean;
+  autoPriceFrom020c?: boolean;
+  autoUrlFrom856u?: boolean;
+  extraSubfields?: Koha952ExtraSubfield[];
   onlyIfMissing: boolean;
 }
 
@@ -353,6 +478,7 @@ export interface PreviewResult {
   warningsCount: number;
   truncatedWarnings?: boolean;
   kohaReadiness?: KohaReadiness;
+  holdingsSummary?: KohaHoldingsSummary;
   duplicateCount?: number;
   duplicateReasons?: Record<string, number>;
   duplicateGroups?: DuplicateGroup[];

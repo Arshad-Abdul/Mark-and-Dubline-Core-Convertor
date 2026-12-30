@@ -13,6 +13,8 @@ import {
 import type {
   FieldOccurrenceMode,
   FieldTargetFilters,
+  HoldingsFilterMode,
+  KohaHoldingsSummary,
   LibraryDefaults,
   MarcOperation,
   OperationStats,
@@ -23,11 +25,16 @@ import { loadLibraryDefaults } from '../constants/marcPresets';
 import MarcPresetsSection from './marc/MarcPresetsSection';
 import MarcQuickFixesSection from './marc/MarcQuickFixesSection';
 import MarcDeleteRecordsSection from './marc/MarcDeleteRecordsSection';
+import MarcKoha952Section from './marc/MarcKoha952Section';
 import HoverTip from './HoverTip';
 
 interface MarcBatchToolsPanelProps {
   operations: MarcOperation[];
   stats?: OperationStats;
+  holdingsSummary?: KohaHoldingsSummary | null;
+  totalRecords?: number;
+  activeRecordIndex?: number;
+  selectedRecordIndices?: number[];
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -39,6 +46,8 @@ interface MarcBatchToolsPanelProps {
   onRemoveOperation: (id: string) => void;
   onClearOperations: () => void;
   onJumpToDiff: () => void;
+  onQuickFilterHoldings?: (mode: 'has952' | 'missing952' | 'multi952' | 'missingBarcode' | 'duplicateBarcode') => void;
+  onOpenHoldingsTab?: (filter?: HoldingsFilterMode) => void;
 }
 
 type ToolSection =
@@ -151,6 +160,10 @@ function OccurrenceSelector({
 export default function MarcBatchToolsPanel({
   operations,
   stats,
+  holdingsSummary,
+  totalRecords = 0,
+  activeRecordIndex = 0,
+  selectedRecordIndices = [],
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -162,6 +175,8 @@ export default function MarcBatchToolsPanel({
   onRemoveOperation,
   onClearOperations,
   onJumpToDiff,
+  onQuickFilterHoldings,
+  onOpenHoldingsTab,
 }: MarcBatchToolsPanelProps) {
   const [openSection, setOpenSection] = useState<ToolSection | null>(null);
   const [libraryDefaults, setLibraryDefaults] = useState<LibraryDefaults>(loadLibraryDefaults);
@@ -232,22 +247,8 @@ export default function MarcBatchToolsPanel({
   const [swapOcc, setSwapOcc] = useState<FieldOccurrenceMode>('afterFirst');
   const [swapOccNum, setSwapOccNum] = useState('2');
 
-  // Koha 952 builder (synced with Library Defaults)
-  const [kohaHome, setKohaHome] = useState(() => libraryDefaults.homeBranch);
-  const [kohaHold, setKohaHold] = useState(() => libraryDefaults.homeBranch);
-  const [kohaLoc, setKohaLoc] = useState(() => libraryDefaults.location);
-  const [kohaType, setKohaType] = useState(() => libraryDefaults.printItemType);
-  const [kohaCallSrc, setKohaCallSrc] = useState<'auto' | '050' | '082' | 'none'>('auto');
-  const [kohaBarcodePrefix, setKohaBarcodePrefix] = useState('');
-  const [kohaBarcodeStart, setKohaBarcodeStart] = useState('1');
-  const [kohaOnlyMissing, setKohaOnlyMissing] = useState(true);
-
   const handleChangeLibraryDefaults = (next: LibraryDefaults) => {
     setLibraryDefaults(next);
-    setKohaHome(next.homeBranch);
-    setKohaHold(next.homeBranch);
-    setKohaLoc(next.location);
-    setKohaType(next.printItemType);
     if (next.proxyPrefix.trim()) {
       setProxyPrefix(next.proxyPrefix.trim());
     }
@@ -466,32 +467,6 @@ export default function MarcBatchToolsPanel({
     });
   };
 
-  const handleAddKohaOp = () => {
-    if (
-      !kohaHome.trim() &&
-      !kohaHold.trim() &&
-      !kohaType.trim() &&
-      !kohaLoc.trim() &&
-      !kohaBarcodePrefix.trim()
-    ) {
-      return;
-    }
-    onAddOperation({
-      id: generateId(),
-      enabled: true,
-      type: 'koha952',
-      homeBranch: kohaHome.trim(),
-      holdingBranch: kohaHold.trim() || kohaHome.trim(),
-      location: kohaLoc.trim(),
-      itemType: kohaType.trim(),
-      callNumberSource: kohaCallSrc,
-      barcodePrefix: kohaBarcodePrefix.trim() || undefined,
-      barcodeStart: parseInt(kohaBarcodeStart, 10) || 1,
-      onlyIfMissing: kohaOnlyMissing,
-      label: `Add Koha 952 (${[kohaHome.trim() || kohaHold.trim(), kohaType.trim() || kohaBarcodePrefix.trim()].filter(Boolean).join(' / ') || 'Holdings'})`,
-    });
-  };
-
   const isSubfieldSubmitDisabled =
     (sfMode === 'add' && (!/^[0-9A-Za-z]{3}$/.test(sfTag.trim()) || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
     (sfMode === 'modify' && modAction === 'replace' && !modFind) ||
@@ -506,13 +481,6 @@ export default function MarcBatchToolsPanel({
 
   const isSwapDisabled =
     !/^[0-9A-Za-z]{3}$/.test(swapSourceTag.trim()) || !/^[0-9A-Za-z]{3}$/.test(swapTargetTag.trim());
-
-  const isKohaDisabled =
-    !kohaHome.trim() &&
-    !kohaHold.trim() &&
-    !kohaType.trim() &&
-    !kohaLoc.trim() &&
-    !kohaBarcodePrefix.trim();
 
   return (
     <div className="flex flex-col text-xs divide-y divide-[#E5E5E5] dark:divide-[#262B33]">
@@ -1588,144 +1556,20 @@ export default function MarcBatchToolsPanel({
         )}
       </div>
 
-      {/* 6. Koha 952 Holdings Builder */}
-      <div>
-        <HoverTip
-          side="left"
-          block
-          heading="Koha 952 Holdings Builder"
-          text="Adds Koha item/holdings fields (952$a branch, $c shelving location, $y item type, $o call number, optional sequential $p barcodes) so Koha creates physical or eBook item copies on import."
-        >
-          <button
-            type="button"
-            onClick={() => toggleSection('koha')}
-            className="w-full px-3 py-2 flex items-center justify-between font-medium text-zinc-800 dark:text-zinc-200 hover:bg-[#F3F3F3] dark:hover:bg-[#1E222A] cursor-pointer"
-          >
-            <span>Koha 952 Holdings Builder</span>
-            {openSection === 'koha' ? (
-              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-            )}
-          </button>
-        </HoverTip>
-        {openSection === 'koha' && (
-          <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
-            <div className="grid grid-cols-2 gap-1.5">
-              <div>
-                <label htmlFor="koha-a" className="block text-[10px] text-zinc-500 mb-0.5">
-                  $a Home Branch
-                </label>
-                <input
-                  id="koha-a"
-                  type="text"
-                  value={kohaHome}
-                  onChange={(e) => setKohaHome(e.target.value)}
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label htmlFor="koha-b" className="block text-[10px] text-zinc-500 mb-0.5">
-                  $b Holding Branch
-                </label>
-                <input
-                  id="koha-b"
-                  type="text"
-                  value={kohaHold}
-                  onChange={(e) => setKohaHold(e.target.value)}
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label htmlFor="koha-c" className="block text-[10px] text-zinc-500 mb-0.5">
-                  $c Shelving Loc
-                </label>
-                <input
-                  id="koha-c"
-                  type="text"
-                  value={kohaLoc}
-                  onChange={(e) => setKohaLoc(e.target.value)}
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label htmlFor="koha-y" className="block text-[10px] text-zinc-500 mb-0.5">
-                  $y Item Type
-                </label>
-                <input
-                  id="koha-y"
-                  type="text"
-                  value={kohaType}
-                  onChange={(e) => setKohaType(e.target.value)}
-                  className={INPUT_CLS}
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="koha-o" className="block text-[10px] text-zinc-500 mb-0.5">
-                $o Call Number Source
-              </label>
-              <select
-                id="koha-o"
-                value={kohaCallSrc}
-                onChange={(e) => setKohaCallSrc(e.target.value as 'auto' | '050' | '082' | 'none')}
-                className={INPUT_CLS}
-              >
-                <option value="auto">Auto (050 → 082 → 090)</option>
-                <option value="050">050 (Library of Congress)</option>
-                <option value="082">082 (Dewey Decimal)</option>
-                <option value="none">None</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <div>
-                <label htmlFor="koha-p" className="block text-[10px] text-zinc-500 mb-0.5">
-                  $p Barcode Prefix
-                </label>
-                <input
-                  id="koha-p"
-                  type="text"
-                  value={kohaBarcodePrefix}
-                  onChange={(e) => setKohaBarcodePrefix(e.target.value)}
-                  placeholder="Optional"
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label htmlFor="koha-start" className="block text-[10px] text-zinc-500 mb-0.5">
-                  Start #
-                </label>
-                <input
-                  id="koha-start"
-                  type="number"
-                  min={1}
-                  value={kohaBarcodeStart}
-                  onChange={(e) => setKohaBarcodeStart(e.target.value)}
-                  className={INPUT_CLS}
-                />
-              </div>
-            </div>
-            <label className="flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={kohaOnlyMissing}
-                onChange={(e) => setKohaOnlyMissing(e.target.checked)}
-                className="accent-[#0F4C81]"
-              />
-              <span>Skip records that already have 952</span>
-            </label>
-            <button
-              type="button"
-              disabled={isKohaDisabled}
-              onClick={handleAddKohaOp}
-              className="inline-flex items-center justify-center gap-1 py-1.5 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 disabled:opacity-45 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Queue Koha 952 Rule</span>
-            </button>
-          </div>
-        )}
-      </div>
+      {/* 6. Upgraded Koha 952 Holdings & Barcode Builder */}
+      <MarcKoha952Section
+        key={`${libraryDefaults.homeBranch}-${libraryDefaults.location}-${libraryDefaults.printItemType}`}
+        isOpen={openSection === 'koha'}
+        onToggle={() => toggleSection('koha')}
+        libraryDefaults={libraryDefaults}
+        holdingsSummary={holdingsSummary}
+        totalRecords={totalRecords}
+        activeRecordIndex={activeRecordIndex}
+        selectedRecordIndices={selectedRecordIndices}
+        onAddOperation={onAddOperation}
+        onQuickFilterHoldings={onQuickFilterHoldings}
+        onOpenHoldingsTab={onOpenHoldingsTab}
+      />
 
       {/* 7. Saved Task Presets / Recipes (MarcEdit Task Lists) */}
       <MarcPresetsSection

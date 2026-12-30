@@ -491,7 +491,7 @@ export async function buildMarcFromDelimitedMapping(
   if (generateRda) postOps.push({ type: 'generateRda' });
   if (fix245Indicators) postOps.push({ type: 'fixIndicators' });
 
-  // Optional Default Koha 952 holdings builder (using library defaults)
+  // Optional Default Koha 952 holdings builder (using library defaults + upgraded barcode/subfield options)
   const koha952Cfg = parseJsonSafe(defaultKoha952, null);
   if (koha952Cfg && typeof koha952Cfg === 'object' && koha952Cfg.enabled) {
     const homeBranch = String(koha952Cfg.homeBranch || '').trim();
@@ -499,16 +499,51 @@ export async function buildMarcFromDelimitedMapping(
     const location = String(koha952Cfg.location || '').trim();
     const itemType = String(koha952Cfg.itemType || '').trim();
     const barcodePrefix = String(koha952Cfg.barcodePrefix || '').trim();
-    if (homeBranch || holdingBranch || location || itemType || barcodePrefix) {
+    const barcodeSuffix = String(koha952Cfg.barcodeSuffix || '').trim();
+    const barcodeMode = koha952Cfg.barcodeMode || (barcodePrefix ? 'sequential' : 'none');
+    const barcodeStep = Math.max(1, parseInt(String(koha952Cfg.barcodeStep || '1'), 10) || 1);
+    const baseStart = Math.max(0, parseInt(String(koha952Cfg.barcodeStart || '1'), 10) || 1);
+    const copiesPerRecord = Math.min(50, Math.max(1, parseInt(String(koha952Cfg.copiesPerRecord || '1'), 10) || 1));
+    // Keep preview sequential barcodes consistent across pages (page 2 continues from offset!)
+    const effectiveStart =
+      previewLimit > 0 && (barcodeMode === 'sequential' || barcodeMode === 'perRecordCopy')
+        ? baseStart + safeOffset * (barcodeMode === 'sequential' ? copiesPerRecord : 1) * barcodeStep
+        : baseStart;
+    const extraSubfields = Array.isArray(koha952Cfg.extraSubfields) ? koha952Cfg.extraSubfields : [];
+
+    if (
+      homeBranch ||
+      holdingBranch ||
+      location ||
+      itemType ||
+      barcodeMode !== 'none' ||
+      extraSubfields.length > 0
+    ) {
       postOps.push({
         type: 'koha952',
+        actionMode: koha952Cfg.actionMode || 'add',
         homeBranch,
         holdingBranch,
         location,
         itemType,
         callNumberSource: koha952Cfg.callNumberSource || 'auto',
+        barcodeMode,
         barcodePrefix,
-        barcodeStart: String(koha952Cfg.barcodeStart || '1'),
+        barcodeSuffix,
+        barcodeStart: effectiveStart,
+        barcodeStep,
+        barcodePadDigits:
+          koha952Cfg.barcodePadDigits !== undefined
+            ? koha952Cfg.barcodePadDigits
+            : koha952Cfg.barcodeMode
+              ? 0
+              : 5,
+        barcodeCopySeparator: koha952Cfg.barcodeCopySeparator || '-C',
+        copiesPerRecord,
+        autoCopyNumber: Boolean(koha952Cfg.autoCopyNumber),
+        autoPriceFrom020c: Boolean(koha952Cfg.autoPriceFrom020c),
+        autoUrlFrom856u: Boolean(koha952Cfg.autoUrlFrom856u),
+        extraSubfields,
         onlyIfMissing: koha952Cfg.onlyIfMissing !== false,
       });
     }

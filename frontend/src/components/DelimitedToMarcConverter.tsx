@@ -34,6 +34,12 @@ import {
 } from '../constants/delimitedPresets';
 import { loadLibraryDefaults } from '../constants/marcPresets';
 import {
+  BARCODE_PAD_OPTIONS,
+  formatPreviewBarcode,
+  getTodayIsoDate,
+  KOHA_952_EXTRA_PRESETS,
+} from '../constants/koha952Options';
+import {
   createSampleFile,
   downloadSampleFile,
   SAMPLE_SNIPPETS,
@@ -164,11 +170,22 @@ export default function DelimitedToMarcConverter({
       location: lib.location,
       itemType: lib.printItemType,
       callNumberSource: 'auto',
+      barcodeMode: 'none',
       barcodePrefix: '',
+      barcodeSuffix: '',
       barcodeStart: '1',
+      barcodeStep: '1',
+      barcodePadDigits: 0,
+      copiesPerRecord: 1,
+      autoCopyNumber: false,
+      autoPriceFrom020c: false,
+      autoUrlFrom856u: false,
+      extraSubfields: [],
       onlyIfMissing: true,
     };
   });
+  const [extra952Code, setExtra952Code] = useState('z');
+  const [extra952Val, setExtra952Val] = useState('');
   const [showSplitPanel, setShowSplitPanel] = useState(false);
   const [splitChunkSize, setSplitChunkSize] = useState(1000);
   const [isSplitting, setIsSplitting] = useState(false);
@@ -1924,32 +1941,201 @@ export default function DelimitedToMarcConverter({
                         <option value="none">None</option>
                       </select>
                     </label>
-                    <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$p Prefix (opt)</span>
-                      <input
-                        type="text"
-                        value={defaultKoha952.barcodePrefix}
-                        onChange={(e) =>
-                          setDefaultKoha952((prev) => ({ ...prev, barcodePrefix: e.target.value }))
-                        }
-                        placeholder="ACC-"
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">Start #</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={defaultKoha952.barcodeStart}
+                    <label className="col-span-2 flex flex-col gap-0.5">
+                      <span className="text-[10px] text-zinc-500">$p Barcode Mode</span>
+                      <select
+                        value={defaultKoha952.barcodeMode || 'none'}
                         onChange={(e) =>
                           setDefaultKoha952((prev) => ({
                             ...prev,
-                            barcodeStart: e.target.value.replace(/[^\d]/g, '') || '1',
+                            barcodeMode: e.target.value as DefaultKoha952Config['barcodeMode'],
                           }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      >
+                        <option value="none">No barcode ($p skipped)</option>
+                        <option value="sequential">Sequential per item (1, 2, 3…)</option>
+                        <option value="perRecordCopy">Per row + copy suffix (-C1, -C2)</option>
+                      </select>
+                    </label>
+                    {(defaultKoha952.barcodeMode === 'sequential' ||
+                      defaultKoha952.barcodeMode === 'perRecordCopy') && (
+                      <>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-zinc-500">Prefix (blank = numeric)</span>
+                          <input
+                            type="text"
+                            value={defaultKoha952.barcodePrefix}
+                            onChange={(e) =>
+                              setDefaultKoha952((prev) => ({ ...prev, barcodePrefix: e.target.value }))
+                            }
+                            placeholder="ACC- or blank"
+                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-zinc-500">Suffix (opt)</span>
+                          <input
+                            type="text"
+                            value={defaultKoha952.barcodeSuffix || ''}
+                            onChange={(e) =>
+                              setDefaultKoha952((prev) => ({ ...prev, barcodeSuffix: e.target.value }))
+                            }
+                            placeholder="Optional"
+                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-zinc-500">Start #</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={defaultKoha952.barcodeStart}
+                            onChange={(e) =>
+                              setDefaultKoha952((prev) => ({
+                                ...prev,
+                                barcodeStart: e.target.value.replace(/[^\d]/g, '') || '1',
+                              }))
+                            }
+                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-zinc-500">Zero-Pad</span>
+                          <select
+                            value={defaultKoha952.barcodePadDigits ?? 0}
+                            onChange={(e) =>
+                              setDefaultKoha952((prev) => ({
+                                ...prev,
+                                barcodePadDigits: Number(e.target.value),
+                              }))
+                            }
+                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {BARCODE_PAD_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="col-span-2 px-1.5 py-1 rounded bg-[#F4F8FC] dark:bg-[#131C28] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+                          $p preview:{' '}
+                          {(() => {
+                            const s = Math.max(0, parseInt(defaultKoha952.barcodeStart || '1', 10) || 1);
+                            const p = defaultKoha952.barcodePrefix.trim();
+                            const suf = (defaultKoha952.barcodeSuffix || '').trim();
+                            const pad = defaultKoha952.barcodePadDigits ?? 0;
+                            const b1 = formatPreviewBarcode(s, p, suf, pad);
+                            const b2 = formatPreviewBarcode(s + 1, p, suf, pad);
+                            return defaultKoha952.barcodeMode === 'perRecordCopy'
+                              ? `${b1}-C1, ${b2}-C1`
+                              : `${b1} → ${b2}`;
+                          })()}
+                        </div>
+                      </>
+                    )}
+
+                    {/* Extra 952 Subfields ($z, $8, $d, $e, custom $) */}
+                    <div className="col-span-2 pt-1 border-t border-[#EAEAEA] dark:border-[#262B33] flex flex-col gap-1">
+                      <span className="text-[10px] text-zinc-500">Extra 952 Subfields ($z, $8, $d, custom $)</span>
+                      <div className="flex items-center gap-1">
+                        <select
+                          aria-label="Extra 952 subfield code"
+                          value={extra952Code}
+                          onChange={(e) => setExtra952Code(e.target.value)}
+                          className="w-24 px-1 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100"
+                        >
+                          {KOHA_952_EXTRA_PRESETS.map((p) => (
+                            <option key={p.code} value={p.code}>
+                              ${p.code}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={extra952Val}
+                          onChange={(e) => setExtra952Val(e.target.value)}
+                          placeholder="Value…"
+                          className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100"
+                        />
+                        {extra952Code === 'd' && (
+                          <button
+                            type="button"
+                            onClick={() => setExtra952Val(getTodayIsoDate())}
+                            className="px-1 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[9.5px] font-mono text-[#0F4C81] dark:text-blue-300 cursor-pointer"
+                          >
+                            Today
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!extra952Val.trim()}
+                          onClick={() => {
+                            const val = extra952Val.trim();
+                            if (!val) return;
+                            setDefaultKoha952((prev) => ({
+                              ...prev,
+                              extraSubfields: [
+                                ...(prev.extraSubfields || []).filter((x) => x.code !== extra952Code),
+                                { code: extra952Code, value: val },
+                              ],
+                            }));
+                            setExtra952Val('');
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-[#0F4C81] dark:bg-blue-600 disabled:opacity-40 text-white font-mono text-[10.5px] cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                      {(defaultKoha952.extraSubfields || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {(defaultKoha952.extraSubfields || []).map((sf) => (
+                            <span
+                              key={sf.code}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#192536] font-mono text-[10px] text-[#0F4C81] dark:text-blue-200"
+                            >
+                              <strong>${sf.code}</strong>
+                              {sf.value}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDefaultKoha952((prev) => ({
+                                    ...prev,
+                                    extraSubfields: (prev.extraSubfields || []).filter((x) => x.code !== sf.code),
+                                  }))
+                                }
+                                className="text-zinc-500 hover:text-rose-600 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <label className="col-span-2 flex items-center gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(defaultKoha952.autoPriceFrom020c)}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, autoPriceFrom020c: e.target.checked }))
+                        }
+                        className="accent-[#0F4C81]"
                       />
+                      <span>Auto-pull $g Price from 020$c</span>
+                    </label>
+                    <label className="col-span-2 flex items-center gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(defaultKoha952.autoUrlFrom856u)}
+                        onChange={(e) =>
+                          setDefaultKoha952((prev) => ({ ...prev, autoUrlFrom856u: e.target.checked }))
+                        }
+                        className="accent-[#0F4C81]"
+                      />
+                      <span>Auto-copy $u URL from 856$u</span>
                     </label>
                     <label className="col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer pt-0.5">
                       <input

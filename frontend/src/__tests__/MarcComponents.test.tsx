@@ -14,6 +14,8 @@ import DublinCoreQaView from '../components/DublinCoreQaView';
 import DublinCoreColumnsView from '../components/DublinCoreColumnsView';
 import DublinCoreDataGrid from '../components/DublinCoreDataGrid';
 import MarcLinksView from '../components/marc/MarcLinksView';
+import MarcKoha952Section from '../components/marc/MarcKoha952Section';
+import MarcHoldingsView from '../components/marc/MarcHoldingsView';
 import {
   applyPresetToMappings,
   BUILTIN_DELIMITED_PRESETS,
@@ -638,5 +640,144 @@ describe('MARC21 Workbench Core UI Components', () => {
     expect(next[0]).toMatchObject({ tag: '245', subfield: 'a', enabled: true });
     expect(next[1]).toMatchObject({ tag: '952', subfield: 'p', enabled: true });
     expect(next[2]).toMatchObject({ tag: '952', subfield: 'a', enabled: true });
+  });
+
+  it('MarcKoha952Section supports unpadded barcodes, continue-after-max, extra $z subfield, and live preview', () => {
+    const onAddOperation = vi.fn();
+    render(
+      <MarcKoha952Section
+        isOpen={true}
+        onToggle={vi.fn()}
+        libraryDefaults={DEFAULT_LIBRARY_DEFAULTS}
+        holdingsSummary={{
+          totalBibs: 10,
+          totalItems: 14,
+          bibsWith952: 8,
+          bibsMissing952: 2,
+          multiItemBibs: 3,
+          itemsWithBarcode: 12,
+          itemsMissingBarcode: 2,
+          bibsMissingBarcode: 2,
+          duplicateBarcodesCount: 1,
+          duplicateBarcodes: [{ barcode: 'IITH-0412', count: 2, recordIndices: [1, 2] }],
+          highestBarcode: {
+            raw: 'IITH-0412',
+            prefix: 'IITH-',
+            number: 412,
+            padDigits: 4,
+            nextNumber: 413,
+            suffix: '',
+          },
+        }}
+        totalRecords={10}
+        activeRecordIndex={0}
+        selectedRecordIndices={[0, 1]}
+        onAddOperation={onAddOperation}
+      />,
+    );
+
+    // Displays bibs vs total items summary
+    expect(screen.getByText(/10 Bibs · 14 Items \(952\)/i)).toBeInTheDocument();
+
+    // Click "After IITH-0412 -> 413" to auto-fill sequential barcode engine
+    fireEvent.click(screen.getByRole('button', { name: /After IITH-0412 → 413/i }));
+    expect(screen.getByText(/\$pIITH-0413/)).toBeInTheDocument();
+
+    // Switch Zero-Pad to None -> removes forced 0000 gap
+    fireEvent.change(screen.getByLabelText(/Zero-Pad/i), { target: { value: '0' } });
+    expect(screen.getByText(/\$pIITH-413/)).toBeInTheDocument();
+
+    // Add extra $z public note subfield
+    fireEvent.change(screen.getByLabelText(/Extra subfield value/i), {
+      target: { value: 'Reference Copy' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Add extra 952 subfield/i }));
+    expect(screen.getByText(/\$zReference Copy/)).toBeInTheDocument();
+
+    // Queue rule
+    fireEvent.click(screen.getByRole('button', { name: /Queue Koha 952 Rule/i }));
+    expect(onAddOperation).toHaveBeenCalledTimes(1);
+    expect(onAddOperation.mock.calls[0][0]).toMatchObject({
+      type: 'koha952',
+      barcodeMode: 'sequential',
+      barcodePrefix: 'IITH-',
+      barcodeStart: 413,
+      barcodePadDigits: 0,
+      extraSubfields: [{ code: 'z', value: 'Reference Copy' }],
+    });
+  });
+
+  it('MarcHoldingsView displays item register, duplicate alert, and export callbacks', () => {
+    const onExport = vi.fn();
+    const onInspectBib = vi.fn();
+    render(
+      <MarcHoldingsView
+        data={{
+          filter: 'all',
+          totalRows: 1,
+          offset: 0,
+          limit: 100,
+          holdingsSummary: {
+            totalBibs: 2,
+            totalItems: 3,
+            bibsWith952: 2,
+            bibsMissing952: 0,
+            multiItemBibs: 1,
+            itemsWithBarcode: 3,
+            itemsMissingBarcode: 0,
+            bibsMissingBarcode: 0,
+            duplicateBarcodesCount: 1,
+            duplicateBarcodes: [{ barcode: 'ACC-10', count: 2, recordIndices: [0, 1] }],
+            highestBarcode: null,
+          },
+          rows: [
+            {
+              bibIndex: 0,
+              origIndex: 0,
+              itemOccurrence: 1,
+              itemsInBib: 2,
+              title: 'Clean Code',
+              isbn: '9780132350884',
+              homeBranch: 'IITH',
+              holdingBranch: 'IITH',
+              location: 'GEN',
+              callNumber: 'QA76.76',
+              barcode: 'ACC-10',
+              itemType: 'BK',
+              collectionCode: 'CS',
+              dateAcquired: '2026-12-30',
+              source: 'OUP',
+              price: '950',
+              copyNumber: '1',
+              publicNote: 'Core',
+              url: '',
+              extraSubfields: '',
+              isDuplicateBarcode: true,
+              isMissingRequired: false,
+            },
+          ],
+        }}
+        filter="all"
+        query=""
+        isLoading={false}
+        isExporting={false}
+        onChangeFilter={vi.fn()}
+        onChangeQuery={vi.fn()}
+        onPageChange={vi.fn()}
+        onRefresh={vi.fn()}
+        onExport={onExport}
+        onInspectBib={onInspectBib}
+      />,
+    );
+
+    expect(screen.getByText('Clean Code')).toBeInTheDocument();
+    expect(screen.getByText('ACC-10')).toBeInTheDocument();
+    expect(screen.getByText(/duplicate barcode collision/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Export \.xlsx/i }));
+    expect(onExport).toHaveBeenCalledWith('xlsx');
+
+    fireEvent.click(screen.getByRole('button', { name: /Edit/i }));
+    expect(onInspectBib).toHaveBeenCalledWith(0);
   });
 });

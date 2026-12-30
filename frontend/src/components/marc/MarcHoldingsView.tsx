@@ -1,0 +1,382 @@
+import { useState } from 'react';
+import {
+  AlertTriangle,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  Loader2,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
+import type {
+  HoldingsFilterMode,
+  HoldingsRegisterResponse,
+  KohaHoldingsSummary,
+} from '../../types';
+import HoverTip from '../HoverTip';
+
+interface MarcHoldingsViewProps {
+  data: HoldingsRegisterResponse | null;
+  fallbackSummary?: KohaHoldingsSummary | null;
+  filter: HoldingsFilterMode;
+  query: string;
+  isLoading: boolean;
+  isExporting: boolean;
+  onChangeFilter: (next: HoldingsFilterMode) => void;
+  onChangeQuery: (q: string) => void;
+  onPageChange: (nextOffset: number) => void;
+  onRefresh: () => void;
+  onExport: (format: 'csv' | 'xlsx') => void;
+  onInspectBib: (bibIndex: number) => void;
+}
+
+export default function MarcHoldingsView({
+  data,
+  fallbackSummary,
+  filter,
+  query,
+  isLoading,
+  isExporting,
+  onChangeFilter,
+  onChangeQuery,
+  onPageChange,
+  onRefresh,
+  onExport,
+  onInspectBib,
+}: MarcHoldingsViewProps) {
+  const [searchDraft, setSearchDraft] = useState(query);
+  const summary = data?.holdingsSummary || fallbackSummary;
+  const rows = data?.rows || [];
+  const totalRows = data?.totalRows ?? 0;
+  const offset = data?.offset ?? 0;
+  const limit = data?.limit ?? 100;
+
+  const filterPills: { id: HoldingsFilterMode; label: string; count: number; tone?: string }[] = [
+    { id: 'all', label: 'All Items (952)', count: summary?.totalItems ?? 0 },
+    {
+      id: 'missing952',
+      label: 'Bibs Missing 952',
+      count: summary?.bibsMissing952 ?? 0,
+      tone: (summary?.bibsMissing952 ?? 0) > 0 ? 'amber' : undefined,
+    },
+    {
+      id: 'missingBarcode',
+      label: 'Missing $p Barcode',
+      count: summary?.itemsMissingBarcode ?? 0,
+      tone: (summary?.itemsMissingBarcode ?? 0) > 0 ? 'amber' : undefined,
+    },
+    {
+      id: 'duplicateBarcode',
+      label: 'Duplicate $p',
+      count: summary?.duplicateBarcodesCount ?? 0,
+      tone: (summary?.duplicateBarcodesCount ?? 0) > 0 ? 'rose' : undefined,
+    },
+    {
+      id: 'multiItem',
+      label: 'Multi-Item Bibs',
+      count: summary?.multiItemBibs ?? 0,
+    },
+  ];
+
+  const startDisp = totalRows === 0 ? 0 : offset + 1;
+  const endDisp = Math.min(totalRows, offset + rows.length);
+
+  return (
+    <div className="h-full flex flex-col bg-white dark:bg-[#141619]">
+      {/* Summary & Export Header */}
+      <div className="px-3.5 py-2.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+            Koha Holdings / Accession Register (952)
+          </span>
+          {summary && (
+            <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+              <strong>{summary.totalBibs.toLocaleString()}</strong> bibs ·{' '}
+              <strong>{summary.totalItems.toLocaleString()}</strong> items ·{' '}
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {summary.bibsWith952.toLocaleString()} with 952
+              </span>
+              {summary.bibsMissing952 > 0 && (
+                <>
+                  {' · '}
+                  <span className="text-amber-700 dark:text-amber-400">
+                    {summary.bibsMissing952.toLocaleString()} without 952
+                  </span>
+                </>
+              )}
+              {summary.highestBarcode && (
+                <>
+                  {' · '}
+                  <span>Max $p: {summary.highestBarcode.raw}</span>
+                </>
+              )}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <HoverTip side="bottom" text="Export the active Holdings Register view as UTF-8 BOM CSV for Koha stock verification.">
+            <button
+              type="button"
+              disabled={isExporting || totalRows === 0}
+              onClick={() => onExport('csv')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-40 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer"
+            >
+              <Download className="h-3 w-3" />
+              <span>Export CSV</span>
+            </button>
+          </HoverTip>
+          <HoverTip side="bottom" text="Export as formatted Excel (.xlsx) with text-locked cells so leading-zero barcodes (e.g. 000123) never corrupt.">
+            <button
+              type="button"
+              disabled={isExporting || totalRows === 0}
+              onClick={() => onExport('xlsx')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-40 text-[11px] font-medium text-white cursor-pointer"
+            >
+              {isExporting ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="h-3 w-3" />
+              )}
+              <span>Export .xlsx</span>
+            </button>
+          </HoverTip>
+          <button
+            type="button"
+            onClick={onRefresh}
+            aria-label="Refresh holdings register"
+            className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Filter Pills + Search + Pagination Bar */}
+      <div className="px-3.5 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-1">
+          {filterPills.map((p) => {
+            const active = filter === p.id;
+            const toneCls = active
+              ? 'bg-[#0F4C81] dark:bg-blue-600 text-white border-[#0F4C81] dark:border-blue-600'
+              : p.tone === 'rose'
+                ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800 hover:border-rose-500'
+                : p.tone === 'amber'
+                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-800 hover:border-amber-500'
+                  : 'bg-white dark:bg-[#1B1E23] text-zinc-700 dark:text-zinc-300 border-[#D4D4D4] dark:border-[#323842] hover:border-[#0F4C81]';
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onChangeFilter(p.id)}
+                className={`px-2 py-0.5 rounded border text-[11px] font-medium cursor-pointer ${toneCls}`}
+              >
+                {p.label} <span className="font-mono opacity-80">({p.count.toLocaleString()})</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="h-3 w-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchDraft}
+              onChange={(e) => {
+                setSearchDraft(e.target.value);
+                onChangeQuery(e.target.value);
+              }}
+              placeholder="Search barcode, title, call #, branch…"
+              className="w-56 pl-6 pr-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+            />
+          </div>
+          {totalRows > limit && (
+            <div className="flex items-center gap-1 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+              <span>
+                {startDisp}–{endDisp} / {totalRows.toLocaleString()}
+              </span>
+              <button
+                type="button"
+                disabled={offset <= 0}
+                onClick={() => onPageChange(Math.max(0, offset - limit))}
+                className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] disabled:opacity-35 cursor-pointer"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={offset + limit >= totalRows}
+                onClick={() => onPageChange(offset + limit)}
+                className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] disabled:opacity-35 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Duplicate Barcode Alert Banner */}
+      {summary && summary.duplicateBarcodesCount > 0 && filter !== 'duplicateBarcode' && (
+        <div className="px-3.5 py-1.5 border-b border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/35 flex items-center justify-between gap-2 text-[11px] text-rose-800 dark:text-rose-200 shrink-0">
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              <strong>{summary.duplicateBarcodesCount}</strong> duplicate barcode collision
+              {summary.duplicateBarcodesCount === 1 ? '' : 's'} detected in 952$p (Koha rejects duplicate barcodes on import).
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeFilter('duplicateBarcode')}
+            className="font-semibold underline cursor-pointer shrink-0"
+          >
+            Inspect Duplicates
+          </button>
+        </div>
+      )}
+
+      {/* Item-Level Holdings Table */}
+      <div className="flex-1 min-h-0 overflow-auto relative">
+        {isLoading && (
+          <div className="absolute inset-0 z-10 bg-white/70 dark:bg-[#141619]/70 flex items-center justify-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+            <Loader2 className="h-4 w-4 animate-spin text-[#0F4C81] dark:text-blue-400" />
+            <span>Loading holdings register…</span>
+          </div>
+        )}
+
+        {rows.length === 0 ? (
+          <div className="p-8 text-center text-xs text-zinc-500">
+            {filter === 'missing952'
+              ? 'All bibliographic records have at least one 952 holdings item!'
+              : filter === 'missingBarcode'
+                ? 'Every 952 item has a $p barcode!'
+                : filter === 'duplicateBarcode'
+                  ? 'Zero duplicate 952$p barcodes — Koha-safe!'
+                  : filter === 'multiItem'
+                    ? 'No bibliographic records have multiple 952 items.'
+                    : 'No 952 holdings found. Use Koha 952 Holdings Builder in Batch Tools to add items.'}
+          </div>
+        ) : (
+          <table className="w-full border-collapse text-left text-[11px]">
+            <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+              <tr>
+                <th className="py-1.5 px-2.5 font-mono w-16">Bib #</th>
+                <th className="py-1.5 px-2 font-mono w-16">Item</th>
+                <th className="py-1.5 px-2.5">Title (245)</th>
+                <th className="py-1.5 px-2 font-mono">$a/$b</th>
+                <th className="py-1.5 px-2 font-mono">$c Loc</th>
+                <th className="py-1.5 px-2 font-mono">$y Type</th>
+                <th className="py-1.5 px-2 font-mono">$o Call #</th>
+                <th className="py-1.5 px-2 font-mono">$p Barcode</th>
+                <th className="py-1.5 px-2 font-mono">$t/$8/$d/$g</th>
+                <th className="py-1.5 px-2 font-mono">$z Note / Extra</th>
+                <th className="py-1.5 px-2 w-14"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
+              {rows.map((r) => {
+                const branchLabel =
+                  r.homeBranch && r.holdingBranch && r.homeBranch !== r.holdingBranch
+                    ? `${r.homeBranch}/${r.holdingBranch}`
+                    : r.homeBranch || r.holdingBranch || '—';
+                const metaBits = [
+                  r.copyNumber ? `c.${r.copyNumber}` : '',
+                  r.collectionCode,
+                  r.dateAcquired,
+                  r.price ? `₹/$ ${r.price}` : '',
+                ].filter(Boolean);
+                const noteBits = [r.publicNote, r.source ? `[${r.source}]` : '', r.extraSubfields].filter(Boolean);
+                return (
+                  <tr
+                    key={`${r.bibIndex}-${r.itemOccurrence}`}
+                    className={`hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26] ${
+                      r.isDuplicateBarcode ? 'bg-rose-50/40 dark:bg-rose-950/20' : ''
+                    }`}
+                  >
+                    <td className="py-1.5 px-2.5 font-mono text-zinc-600 dark:text-zinc-400">
+                      #{r.bibIndex + 1}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono">
+                      {r.itemsInBib === 0 ? (
+                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px]">
+                          none
+                        </span>
+                      ) : (
+                        <span
+                          className={`px-1 py-0.5 rounded text-[10px] ${
+                            r.itemsInBib > 1
+                              ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0F4C81] dark:text-blue-300 font-semibold'
+                              : 'text-zinc-500'
+                          }`}
+                        >
+                          {r.itemOccurrence}/{r.itemsInBib}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-2.5 max-w-[240px]">
+                      <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate" title={r.title}>
+                        {r.title}
+                      </div>
+                      {r.isbn && (
+                        <div className="font-mono text-[10px] text-zinc-400 truncate">{r.isbn}</div>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                      {branchLabel}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                      {r.location || '—'}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                      {r.itemType || '—'}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 max-w-[140px] truncate" title={r.callNumber}>
+                      {r.callNumber || '—'}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono whitespace-nowrap">
+                      {r.itemsInBib === 0 ? (
+                        <span className="text-zinc-400">—</span>
+                      ) : r.barcode ? (
+                        <span
+                          className={
+                            r.isDuplicateBarcode
+                              ? 'px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 font-semibold'
+                              : 'text-zinc-900 dark:text-zinc-100 font-medium'
+                          }
+                        >
+                          {r.barcode}
+                        </span>
+                      ) : (
+                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px]">
+                          missing
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-2 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 max-w-[150px] truncate" title={metaBits.join(' · ')}>
+                      {metaBits.join(' · ') || '—'}
+                    </td>
+                    <td className="py-1.5 px-2 text-zinc-600 dark:text-zinc-400 max-w-[180px] truncate" title={noteBits.join(' · ')}>
+                      {noteBits.join(' · ') || '—'}
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onInspectBib(r.bibIndex)}
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[10px] cursor-pointer"
+                      >
+                        <ExternalLink className="h-2.5 w-2.5" />
+                        <span>Edit</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

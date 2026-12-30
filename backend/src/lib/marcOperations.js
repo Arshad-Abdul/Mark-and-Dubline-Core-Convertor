@@ -1,4 +1,12 @@
 import { formatFieldContent, isControlTag, parseFieldContent } from './fieldFormat.js';
+import {
+  analyzeKohaHoldings,
+  extractBarcodeSourceField,
+  extractPriceFrom020c,
+  extractUrlFrom856u,
+  formatSequentialBarcode,
+  sortKoha952Subfields,
+} from './kohaHoldings.js';
 import { deduplicateMarcItems } from './marcDedup.js';
 import { parseMarcMnemonic, writeMarcMnemonic } from './marcMnemonic.js';
 import { expectedNonFilingIndicator, getRecordLanguage } from './validate.js';
@@ -784,34 +792,276 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
         const holdingBranch = String(op.holdingBranch || homeBranch).trim();
         const location = String(op.location || '').trim();
         const itemType = String(op.itemType || '').trim();
-        const barcodePrefix = String(op.barcodePrefix || '').trim();
-        let barcodeCounter = Math.max(1, parseInt(op.barcodeStart || '1', 10) || 1);
         const callNumberSource = op.callNumberSource || 'auto';
 
-        if (!homeBranch && !holdingBranch && !location && !itemType && !barcodePrefix) break;
+        // Action mode: 'add' (new 952 item(s)) | 'fillMissing' (fill blank subfields in existing 952s) | 'overwrite' (replace chosen subfields in existing 952s)
+        const actionMode = ['add', 'fillMissing', 'overwrite'].includes(op.actionMode)
+          ? op.actionMode
+          : 'add';
 
-        items.forEach(({ rec, origIdx }) => {
-          if (op.onlyIfMissing && rec.fields.some((f) => f.tag === '952')) return;
-          const subfields = [];
-          if (homeBranch) subfields.push({ code: 'a', value: homeBranch });
-          if (holdingBranch) subfields.push({ code: 'b', value: holdingBranch });
-          if (location) subfields.push({ code: 'c', value: location });
-          const callNo = extractCallNumber(rec, callNumberSource);
-          if (callNo) subfields.push({ code: 'o', value: callNo });
-          if (barcodePrefix) {
-            subfields.push({ code: 'p', value: `${barcodePrefix}${String(barcodeCounter).padStart(5, '0')}` });
-            barcodeCounter += 1;
-          }
-          if (itemType) subfields.push({ code: 'y', value: itemType });
+        // Target scope: backward-compatible with legacy `onlyIfMissing` boolean
+        const targetScope = ['all', 'missing952', 'current', 'selected', 'range'].includes(op.targetScope)
+          ? op.targetScope
+          : op.onlyIfMissing
+            ? 'missing952'
+            : 'all';
+        const targetIndexSet = Array.isArray(op.targetIndices)
+          ? new Set(op.targetIndices.map((n) => parseInt(String(n), 10)).filter((n) => !Number.isNaN(n)))
+          : null;
+        const rangeStart = Math.max(1, parseInt(String(op.rangeStart || '1'), 10) || 1);
+        const rangeEnd = Math.max(rangeStart, parseInt(String(op.rangeEnd || String(items.length || 1)), 10) || items.length);
 
-          if (subfields.length > 0) {
-            rec.fields = sortFieldsByTag([
-              ...rec.fields,
-              { tag: '952', ind1: ' ', ind2: ' ', subfields },
-            ]);
-            stats.fieldsAdded += 1;
-            modifiedOrigSet.add(origIdx);
+        const itemFilter = ['all', 'missingBarcode', 'first'].includes(op.itemFilter)
+          ? op.itemFilter
+          : 'all';
+        const copiesPerRecord = Math.min(50, Math.max(1, parseInt(String(op.copiesPerRecord || '1'), 10) || 1));
+
+        // Barcode engine — 100% backward compatible:
+        // If `barcodeMode` omitted & `barcodePrefix` provided -> legacy sequential with 5-digit zero pad.
+        const barcodePrefix = String(op.barcodePrefix ?? '').trim();
+        const barcodeSuffix = String(op.barcodeSuffix ?? '').trim();
+        const legacyBarcode = op.barcodeMode === undefined && Boolean(barcodePrefix);
+        const barcodeMode = ['none', 'sequential', 'perRecordCopy', 'fixed', 'fromField', 'list'].includes(
+          op.barcodeMode,
+        )
+          ? op.barcodeMode
+          : legacyBarcode
+            ? 'sequential'
+            : 'none';
+        const barcodePadDigits =
+          op.barcodePadDigits !== undefined && op.barcodePadDigits !== null && op.barcodePadDigits !== ''
+            ? Math.max(0, Math.min(12, parseInt(String(op.barcodePadDigits), 10) || 0))
+            : legacyBarcode
+              ? 5
+              : 0;
+        const barcodeStep = Math.max(1, parseInt(String(op.barcodeStep || '1'), 10) || 1);
+        let barcodeCounter = Math.max(0, parseInt(String(op.barcodeStart ?? '1'), 10) || 1);
+        const barcodeCopySeparator = String(op.barcodeCopySeparator ?? '-C');
+        const barcodeFixedValue = String(op.barcodeFixedValue ?? '').trim();
+        const barcodeSourceField = ['001', '020a', '024a'].includes(op.barcodeSourceField)
+          ? op.barcodeSourceField
+          : '001';
+        const barcodeList = Array.isArray(op.barcodeList)
+          ? op.barcodeList.map((s) => String(s || '').trim()).filter(Boolean)
+          : String(op.barcodeList || '')
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+        let barcodeListCursor = 0;
+
+        // Dynamic auto-pull flags & extra custom subfields ($z, $8, $d, $e, $g, $t, $u, etc.)
+        const autoCopyNumber = Boolean(op.autoCopyNumber);
+        const autoPriceFrom020c = Boolean(op.autoPriceFrom020c);
+        const autoUrlFrom856u = Boolean(op.autoUrlFrom856u);
+        const extraSubfields = (Array.isArray(op.extraSubfields) ? op.extraSubfields : [])
+          .map((sf) => ({
+            code: String(sf?.code || '').trim().replace(/^\$/, '').slice(0, 1),
+            value: String(sf?.value ?? '').trim(),
+          }))
+          .filter((sf) => /^[0-9A-Za-z]$/.test(sf.code) && sf.value !== '');
+
+        const hasAnyPayload =
+          Boolean(homeBranch) ||
+          Boolean(holdingBranch) ||
+          Boolean(location) ||
+          Boolean(itemType) ||
+          callNumberSource !== 'none' ||
+          barcodeMode !== 'none' ||
+          autoCopyNumber ||
+          autoPriceFrom020c ||
+          autoUrlFrom856u ||
+          extraSubfields.length > 0;
+        if (!hasAnyPayload) break;
+
+        const nextBarcodeForItem = (rec, copyIndexInRec, baseRecordBarcode) => {
+          if (barcodeMode === 'none') return '';
+          if (barcodeMode === 'sequential') {
+            const val = formatSequentialBarcode(barcodeCounter, {
+              prefix: barcodePrefix,
+              suffix: barcodeSuffix,
+              padDigits: barcodePadDigits,
+            });
+            barcodeCounter += barcodeStep;
+            return val;
           }
+          if (barcodeMode === 'perRecordCopy') {
+            return `${baseRecordBarcode}${barcodeCopySeparator}${copyIndexInRec}`;
+          }
+          if (barcodeMode === 'fixed') {
+            return barcodeFixedValue;
+          }
+          if (barcodeMode === 'fromField') {
+            const extracted = extractBarcodeSourceField(rec, barcodeSourceField);
+            if (!extracted) return '';
+            const suffixPart = copyIndexInRec > 1 ? `${barcodeCopySeparator}${copyIndexInRec}` : '';
+            return `${barcodePrefix}${extracted}${suffixPart}${barcodeSuffix}`;
+          }
+          if (barcodeMode === 'list') {
+            if (barcodeListCursor >= barcodeList.length) return '';
+            const val = barcodeList[barcodeListCursor];
+            barcodeListCursor += 1;
+            return val;
+          }
+          return '';
+        };
+
+        const buildItemSubfields = (rec, copyNum, baseRecordBarcode) => {
+          const map = new Map(); // code -> value
+          const setIfVal = (code, val) => {
+            if (val) map.set(code, val);
+          };
+          setIfVal('a', homeBranch);
+          setIfVal('b', holdingBranch);
+          setIfVal('c', location);
+          if (callNumberSource !== 'none') {
+            setIfVal('o', extractCallNumber(rec, callNumberSource));
+          }
+          const barcodeVal = nextBarcodeForItem(rec, copyNum, baseRecordBarcode);
+          setIfVal('p', barcodeVal);
+          if (autoCopyNumber) setIfVal('t', String(copyNum));
+          if (autoPriceFrom020c) setIfVal('g', extractPriceFrom020c(rec));
+          if (autoUrlFrom856u) setIfVal('u', extractUrlFrom856u(rec));
+          setIfVal('y', itemType);
+          // Apply user-specified extra subfields (overrides auto-pulled $g/$u/$t if user explicitly entered them)
+          for (const ex of extraSubfields) {
+            setIfVal(ex.code, ex.value);
+          }
+          return sortKoha952Subfields(
+            Array.from(map.entries()).map(([code, value]) => ({ code, value })),
+          );
+        };
+
+        items.forEach(({ rec, origIdx }, recIdx) => {
+          // 1. Check record target scope
+          const existing952s = rec.fields.filter((f) => f.tag === '952' && Array.isArray(f.subfields));
+          if (targetScope === 'missing952' && existing952s.length > 0) return;
+          if ((targetScope === 'current' || targetScope === 'selected') && targetIndexSet && !targetIndexSet.has(recIdx)) {
+            return;
+          }
+          if (targetScope === 'range' && (recIdx + 1 < rangeStart || recIdx + 1 > rangeEnd)) {
+            return;
+          }
+
+          if (actionMode === 'add') {
+            const baseRecordBarcode =
+              barcodeMode === 'perRecordCopy'
+                ? formatSequentialBarcode(barcodeCounter, {
+                    prefix: barcodePrefix,
+                    suffix: barcodeSuffix,
+                    padDigits: barcodePadDigits,
+                  })
+                : '';
+            if (barcodeMode === 'perRecordCopy') {
+              barcodeCounter += barcodeStep;
+            }
+
+            let addedAny = false;
+            const startCopy = existing952s.length + 1;
+            const newFields = [];
+            for (let c = 0; c < copiesPerRecord; c += 1) {
+              const subfields = buildItemSubfields(rec, startCopy + c, baseRecordBarcode);
+              if (subfields.length > 0) {
+                newFields.push({ tag: '952', ind1: ' ', ind2: ' ', subfields });
+                stats.fieldsAdded += 1;
+                addedAny = true;
+              }
+            }
+            if (addedAny) {
+              rec.fields = sortFieldsByTag([...rec.fields, ...newFields]);
+              modifiedOrigSet.add(origIdx);
+            }
+            return;
+          }
+
+          // fillMissing or overwrite on existing =952 items in this record
+          if (existing952s.length === 0) return;
+
+          const matching952s = existing952s.filter((f, occ) => {
+            if (itemFilter === 'first') return occ === 0;
+            if (itemFilter === 'missingBarcode') {
+              const hasP = f.subfields.some((s) => s.code === 'p' && String(s.value || '').trim() !== '');
+              return !hasP;
+            }
+            return true;
+          });
+          if (matching952s.length === 0) return;
+
+          const baseRecordBarcode =
+            barcodeMode === 'perRecordCopy'
+              ? formatSequentialBarcode(barcodeCounter, {
+                  prefix: barcodePrefix,
+                  suffix: barcodeSuffix,
+                  padDigits: barcodePadDigits,
+                })
+              : '';
+          if (barcodeMode === 'perRecordCopy') {
+            barcodeCounter += barcodeStep;
+          }
+
+          let recChanged = false;
+          matching952s.forEach((field) => {
+            const occIndex = existing952s.indexOf(field) + 1;
+            const existingCodes = new Set(
+              field.subfields
+                .filter((s) => String(s.value || '').trim() !== '')
+                .map((s) => s.code),
+            );
+
+            // Only advance sequential barcode counter if we will actually write $p to this item!
+            const willWriteBarcode =
+              barcodeMode !== 'none' &&
+              (actionMode === 'overwrite' || !existingCodes.has('p'));
+
+            const desired = new Map();
+            if (homeBranch) desired.set('a', homeBranch);
+            if (holdingBranch) desired.set('b', holdingBranch);
+            if (location) desired.set('c', location);
+            if (callNumberSource !== 'none') {
+              const callNo = extractCallNumber(rec, callNumberSource);
+              if (callNo) desired.set('o', callNo);
+            }
+            if (willWriteBarcode) {
+              const bc = nextBarcodeForItem(rec, occIndex, baseRecordBarcode);
+              if (bc) desired.set('p', bc);
+            }
+            if (autoCopyNumber) desired.set('t', String(occIndex));
+            if (autoPriceFrom020c) {
+              const price = extractPriceFrom020c(rec);
+              if (price) desired.set('g', price);
+            }
+            if (autoUrlFrom856u) {
+              const url = extractUrlFrom856u(rec);
+              if (url) desired.set('u', url);
+            }
+            if (itemType) desired.set('y', itemType);
+            for (const ex of extraSubfields) {
+              desired.set(ex.code, ex.value);
+            }
+
+            let fieldChanged = false;
+            let nextSubs = [...field.subfields];
+            for (const [code, val] of desired.entries()) {
+              if (!val) continue;
+              const existIdx = nextSubs.findIndex((s) => s.code === code);
+              if (existIdx === -1) {
+                nextSubs.push({ code, value: val });
+                fieldChanged = true;
+              } else if (actionMode === 'overwrite' || !String(nextSubs[existIdx].value || '').trim()) {
+                if (nextSubs[existIdx].value !== val) {
+                  nextSubs[existIdx] = { code, value: val };
+                  fieldChanged = true;
+                }
+              }
+            }
+
+            if (fieldChanged) {
+              field.subfields = sortKoha952Subfields(nextSubs);
+              stats.fieldsModified += 1;
+              recChanged = true;
+            }
+          });
+
+          if (recChanged) modifiedOrigSet.add(origIdx);
         });
         break;
       }
@@ -1155,6 +1405,7 @@ export function buildRecordSummaries(records, detailedWarnings = [], origIndices
   for (const w of detailedWarnings) {
     warningCounts.set(w.recordIndex, (warningCounts.get(w.recordIndex) || 0) + 1);
   }
+  const { duplicateBarcodeKeys } = analyzeKohaHoldings(records);
 
   return records.map((rec, index) => {
     const fields = rec.fields || [];
@@ -1179,10 +1430,20 @@ export function buildRecordSummaries(records, detailedWarnings = [], origIndices
 
     const uniqueTags = [];
     const seenTags = new Set();
+    let itemCount = 0;
+    let missingBarcodeCount = 0;
+    let hasDuplicateBarcode = false;
+
     for (const f of fields) {
       if (!seenTags.has(f.tag)) {
         seenTags.add(f.tag);
         uniqueTags.push(f.tag);
+      }
+      if (f.tag === '952' && Array.isArray(f.subfields)) {
+        itemCount += 1;
+        const pVal = String(f.subfields.find((s) => s.code === 'p')?.value || '').trim();
+        if (!pVal) missingBarcodeCount += 1;
+        else if (duplicateBarcodeKeys.has(pVal.toLowerCase())) hasDuplicateBarcode = true;
       }
     }
 
@@ -1194,6 +1455,9 @@ export function buildRecordSummaries(records, detailedWarnings = [], origIndices
       isbn,
       year: yearMatch ? yearMatch[1] : '',
       fieldCount: fields.length,
+      itemCount,
+      missingBarcodeCount,
+      hasDuplicateBarcode,
       warningCount: warningCounts.get(index) || 0,
       tags: uniqueTags,
     };

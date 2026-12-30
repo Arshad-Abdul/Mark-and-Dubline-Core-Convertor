@@ -136,6 +136,7 @@ router.post('/', upload.single('file'), async (req, res) => {
       warningsCount: detailedWarnings.length,
       truncatedWarnings: detailedWarnings.length > 200,
       kohaReadiness,
+      holdingsSummary: kohaReadiness.holdingsSummary,
       duplicateCount: dupInfo.duplicateCount,
       duplicateReasons: dupInfo.duplicateReasons,
       duplicateGroups: dupInfo.duplicateGroups,

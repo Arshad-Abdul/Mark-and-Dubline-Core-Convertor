@@ -30,6 +30,7 @@ import MarcTableView from './marc/MarcTableView';
 import MarcTagsView from './marc/MarcTagsView';
 import MarcValidationView from './marc/MarcValidationView';
 import MarcLinksView from './marc/MarcLinksView';
+import MarcHoldingsView from './marc/MarcHoldingsView';
 import MarcCopyCatalogModal from './marc/MarcCopyCatalogModal';
 import DuplicatesInspectorView from './DuplicatesInspectorView';
 import HoverTip from './HoverTip';
@@ -40,7 +41,9 @@ import {
   deleteUploadSession,
   downloadMarcQaReport,
   enrichMarcRecordsApi,
+  exportMarcHoldingsApi,
   fetchAllRecordsPage,
+  fetchMarcHoldingsApi,
   joinMarcFiles,
   previewFile,
   scanMarcDuplicatesApi,
@@ -61,6 +64,8 @@ import type {
   CsvEncoding,
   FixableWarningKind,
   HistoryEntry,
+  HoldingsFilterMode,
+  HoldingsRegisterResponse,
   LinkAuditResponse,
   MarcDedupMatchBy,
   MarcDedupStrategy,
@@ -89,7 +94,7 @@ interface MarcConverterProps {
   registerOpenHandler?: (fn: ((file: File, sourceLabel: string) => void) | null) => void;
 }
 
-type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'validation' | 'duplicates' | 'links';
+type CenterView = 'breaker' | 'all' | 'table' | 'diff' | 'tags' | 'holdings' | 'validation' | 'duplicates' | 'links';
 type RightPane = 'tools' | 'export';
 
 const VALID_FORMATS = new Set<string>(FORMATS.map((f) => f.id));
@@ -189,7 +194,19 @@ export default function MarcConverter({
   const [kohaMode, setKohaMode] = useState(false);
   const [tagFilterMode, setTagFilterMode] = useState<'none' | 'missing' | 'has'>('none');
   const [tagFilterCode, setTagFilterCode] = useState('');
+  const [holdingsNavFilter, setHoldingsNavFilter] = useState<
+    'none' | 'has952' | 'missing952' | 'multi952' | 'missingBarcode' | 'duplicateBarcode'
+  >('none');
   const [visibleListCount, setVisibleListCount] = useState(120);
+
+  // Koha Holdings (952) Register view state
+  const [holdingsData, setHoldingsData] = useState<HoldingsRegisterResponse | null>(null);
+  const [holdingsFilter, setHoldingsFilter] = useState<HoldingsFilterMode>('all');
+  const [holdingsQuery, setHoldingsQuery] = useState('');
+  const [holdingsOffset, setHoldingsOffset] = useState(0);
+  const [isLoadingHoldings, setIsLoadingHoldings] = useState(false);
+  const [isExportingHoldings, setIsExportingHoldings] = useState(false);
+  const holdingsAbortRef = useRef<AbortController | null>(null);
 
   // Tag filtering, MarcEdit batch operations (with Undo/Redo) & per-file manual edits
   const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
@@ -1480,12 +1497,115 @@ export default function MarcConverter({
     setAllRecordsOffset(0);
   }, []);
 
+  const holdingsSummary = preview?.holdingsSummary ?? preview?.kohaReadiness?.holdingsSummary ?? null;
+
+  const loadHoldingsRegister = useCallback(
+    async (
+      nextFilter: HoldingsFilterMode = holdingsFilter,
+      nextQuery: string = holdingsQuery,
+      nextOffset: number = holdingsOffset,
+    ) => {
+      if (!activeFile) return;
+      holdingsAbortRef.current?.abort();
+      const controller = new AbortController();
+      holdingsAbortRef.current = controller;
+      setIsLoadingHoldings(true);
+      try {
+        const res = await fetchMarcHoldingsApi(activeFile, {
+          filter: nextFilter,
+          query: nextQuery,
+          offset: nextOffset,
+          limit: 100,
+          operations: operations.filter((o) => o.enabled !== false),
+          recordEdits,
+          sessionId: sessionByFileRef.current[activeFileKey] || null,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setHoldingsData(res);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Failed to load holdings register.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setIsLoadingHoldings(false);
+      }
+    },
+    [activeFile, activeFileKey, holdingsFilter, holdingsOffset, holdingsQuery, operations, recordEdits],
+  );
+
+  useEffect(() => {
+    if (centerView !== 'holdings' || !activeFile) return;
+    const timer = setTimeout(() => {
+      void loadHoldingsRegister(holdingsFilter, holdingsQuery, holdingsOffset);
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      holdingsAbortRef.current?.abort();
+    };
+  }, [activeFile, centerView, holdingsFilter, holdingsOffset, holdingsQuery, loadHoldingsRegister]);
+
+  const handleExportHoldings = async (format: 'csv' | 'xlsx') => {
+    if (!activeFile) return;
+    setIsExportingHoldings(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const { blob, filename, recordCount } = await exportMarcHoldingsApi(activeFile, {
+        format,
+        filter: holdingsFilter,
+        query: holdingsQuery,
+        csvEncoding: settings.csvEncoding,
+        operations: operations.filter((o) => o.enabled !== false),
+        recordEdits,
+        sessionId: sessionByFileRef.current[activeFileKey] || null,
+      });
+      downloadBlob(blob, filename);
+      setSuccess(`Exported ${recordCount.toLocaleString()} holdings rows → ${filename}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Holdings export failed.');
+    } finally {
+      setIsExportingHoldings(false);
+    }
+  };
+
+  const handleQuickFilterHoldings = (
+    mode: 'has952' | 'missing952' | 'multi952' | 'missingBarcode' | 'duplicateBarcode',
+  ) => {
+    setNavFilter('all');
+    setTagFilterMode('none');
+    setTagFilterCode('');
+    setHoldingsNavFilter((prev) => (prev === mode ? 'none' : mode));
+    setVisibleListCount(120);
+  };
+
+  const handleOpenHoldingsTab = (filter: HoldingsFilterMode = 'all') => {
+    setHoldingsFilter(filter);
+    setHoldingsOffset(0);
+    setCenterView('holdings');
+  };
+
+  const selectedActiveIndices = useMemo(() => {
+    if (selectedOrigSet.size === 0 || !preview?.summaries) return [];
+    const out: number[] = [];
+    for (const item of preview.summaries) {
+      if (selectedOrigSet.has(item.origIndex ?? item.index)) out.push(item.index);
+    }
+    return out;
+  }, [preview, selectedOrigSet]);
+
   const filteredSummaries = useMemo(() => {
     const all = preview?.summaries || [];
     const q = searchQuery.trim().toLowerCase();
     const cleanTag = tagFilterCode.trim().toUpperCase();
     return all.filter((item) => {
       if (navFilter === 'warnings' && item.warningCount === 0) return false;
+      if (holdingsNavFilter === 'has952' && (item.itemCount ?? 0) === 0) return false;
+      if (holdingsNavFilter === 'missing952' && (item.itemCount ?? 0) > 0) return false;
+      if (holdingsNavFilter === 'multi952' && (item.itemCount ?? 0) < 2) return false;
+      if (holdingsNavFilter === 'missingBarcode' && (item.missingBarcodeCount ?? 0) === 0) return false;
+      if (holdingsNavFilter === 'duplicateBarcode' && !item.hasDuplicateBarcode) return false;
       if (tagFilterMode !== 'none' && cleanTag.length === 3 && Array.isArray(item.tags)) {
         const hasTag = item.tags.some((t) => t.toUpperCase() === cleanTag);
         if (tagFilterMode === 'has' && !hasTag) return false;
@@ -1499,7 +1619,7 @@ export default function MarcConverter({
         String(item.index + 1) === q
       );
     });
-  }, [navFilter, preview, searchQuery, tagFilterCode, tagFilterMode]);
+  }, [holdingsNavFilter, navFilter, preview, searchQuery, tagFilterCode, tagFilterMode]);
 
   const deletedSummaries = useMemo(() => preview?.deletedSummaries || [], [preview]);
 
@@ -1759,78 +1879,106 @@ export default function MarcConverter({
                 </div>
               </div>
 
-              {/* Tag presence / Missing-field filter */}
+              {/* Tag presence & Holdings (952) quick filters */}
               {navFilter !== 'deleted' && (
-                <div className="flex items-center gap-1 pt-0.5">
-                  <HoverTip
-                    side="right"
-                    text="Filter records by whether a specific 3-digit MARC tag (e.g. 020 ISBN, 856 URL, 952 Koha holdings) is present or missing."
-                  >
-                    <select
-                      aria-label="Tag filter mode"
-                      value={tagFilterMode}
-                      onChange={(e) => {
-                        setTagFilterMode(e.target.value as 'none' | 'missing' | 'has');
-                        setVisibleListCount(120);
-                      }}
-                      className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300"
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <div className="flex items-center gap-1">
+                    <HoverTip
+                      side="right"
+                      text="Filter records by whether a specific 3-digit MARC tag (e.g. 020 ISBN, 856 URL, 952 Koha holdings) is present or missing."
                     >
-                      <option value="none">Tag filter…</option>
-                      <option value="missing">Missing tag</option>
-                      <option value="has">Has tag</option>
-                    </select>
-                  </HoverTip>
-                  {tagFilterMode !== 'none' && (
-                    <input
-                      type="text"
-                      maxLength={3}
-                      aria-label="3-digit MARC tag to filter"
-                      value={tagFilterCode}
-                      onChange={(e) => {
-                        setTagFilterCode(e.target.value);
-                        setVisibleListCount(120);
-                      }}
-                      placeholder="020"
-                      className="w-12 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100"
-                    />
-                  )}
-                  {tagFilterMode === 'none' && (
-                    <div className="flex items-center gap-1 overflow-x-auto">
-                      {(
-                        [
-                          ['020', 'Quick filter: show only records missing =020 (ISBN).'],
-                          ['856', 'Quick filter: show only records missing =856 (eBook / Online URL).'],
-                          ['952', 'Quick filter: show only records missing =952 (Koha item holdings).'],
-                        ] as const
-                      ).map(([t, tip]) => (
-                        <HoverTip key={t} side="right" text={tip}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTagFilterMode('missing');
-                              setTagFilterCode(t);
-                              setVisibleListCount(120);
-                            }}
-                            className="px-1.5 py-0.5 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
-                          >
-                            -{t}
-                          </button>
-                        </HoverTip>
-                      ))}
-                    </div>
-                  )}
-                  {tagFilterMode !== 'none' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTagFilterMode('none');
-                        setTagFilterCode('');
-                      }}
-                      className="ml-auto text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
+                      <select
+                        aria-label="Tag filter mode"
+                        value={tagFilterMode}
+                        onChange={(e) => {
+                          setTagFilterMode(e.target.value as 'none' | 'missing' | 'has');
+                          setVisibleListCount(120);
+                        }}
+                        className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300"
+                      >
+                        <option value="none">Tag filter…</option>
+                        <option value="missing">Missing tag</option>
+                        <option value="has">Has tag</option>
+                      </select>
+                    </HoverTip>
+                    {tagFilterMode !== 'none' && (
+                      <input
+                        type="text"
+                        maxLength={3}
+                        aria-label="3-digit MARC tag to filter"
+                        value={tagFilterCode}
+                        onChange={(e) => {
+                          setTagFilterCode(e.target.value);
+                          setVisibleListCount(120);
+                        }}
+                        placeholder="020"
+                        className="w-12 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100"
+                      />
+                    )}
+                    {tagFilterMode === 'none' && (
+                      <div className="flex items-center gap-1 overflow-x-auto">
+                        {(
+                          [
+                            ['020', 'Quick filter: show only records missing =020 (ISBN).'],
+                            ['856', 'Quick filter: show only records missing =856 (eBook / Online URL).'],
+                          ] as const
+                        ).map(([t, tip]) => (
+                          <HoverTip key={t} side="right" text={tip}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTagFilterMode('missing');
+                                setTagFilterCode(t);
+                                setVisibleListCount(120);
+                              }}
+                              className="px-1.5 py-0.5 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
+                            >
+                              -{t}
+                            </button>
+                          </HoverTip>
+                        ))}
+                      </div>
+                    )}
+                    {(tagFilterMode !== 'none' || holdingsNavFilter !== 'none') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTagFilterMode('none');
+                          setTagFilterCode('');
+                          setHoldingsNavFilter('none');
+                        }}
+                        className="ml-auto text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer shrink-0"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick Koha 952 holdings filter chips */}
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {(
+                      [
+                        ['has952', '+952', 'Show only records that HAVE 952 holdings'],
+                        ['missing952', '-952', 'Show only records MISSING 952 holdings'],
+                        ['multi952', '2+ 952', 'Show only multi-item records (2+ copies in 952)'],
+                        ['missingBarcode', '-$p', 'Show only records whose 952 item is missing $p barcode'],
+                      ] as const
+                    ).map(([key, label, tip]) => (
+                      <HoverTip key={key} side="right" text={tip}>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickFilterHoldings(key)}
+                          className={`px-1.5 py-0.5 rounded border font-mono text-[10px] cursor-pointer whitespace-nowrap ${
+                            holdingsNavFilter === key
+                              ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-semibold'
+                              : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      </HoverTip>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1888,6 +2036,7 @@ export default function MarcConverter({
 
               {navFilter !== 'deleted' &&
                 (navFilter === 'warnings' ||
+                  holdingsNavFilter !== 'none' ||
                   (tagFilterMode !== 'none' && tagFilterCode.trim().length === 3) ||
                   searchQuery.trim()) && (
                   <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
@@ -1975,15 +2124,49 @@ export default function MarcConverter({
                               {item.year ? ` · ${item.year}` : ''}
                               {isEdited ? ' · edited' : ''}
                             </span>
-                            {item.warningCount > 0 && (
-                              <span
-                                title={`${item.warningCount} warning(s)`}
-                                className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400"
-                              >
-                                <AlertTriangle className="h-2.5 w-2.5" />
-                                {item.warningCount}
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              {(item.itemCount ?? 0) > 1 && (
+                                <span
+                                  title={`${item.itemCount} Koha 952 item copies`}
+                                  className="px-1 rounded bg-blue-50 dark:bg-blue-950/60 font-mono text-[9.5px] text-[#0F4C81] dark:text-blue-300 font-semibold"
+                                >
+                                  {item.itemCount}×952
+                                </span>
+                              )}
+                              {item.itemCount === 0 && (
+                                <span
+                                  title="No 952 holdings item"
+                                  className="px-1 rounded bg-amber-50 dark:bg-amber-950/50 font-mono text-[9px] text-amber-800 dark:text-amber-300"
+                                >
+                                  no 952
+                                </span>
+                              )}
+                              {(item.missingBarcodeCount ?? 0) > 0 && (
+                                <span
+                                  title={`${item.missingBarcodeCount} item(s) missing $p barcode`}
+                                  className="px-1 rounded bg-amber-50 dark:bg-amber-950/50 font-mono text-[9px] text-amber-800 dark:text-amber-300"
+                                >
+                                  -$p
+                                </span>
+                              )}
+                              {item.hasDuplicateBarcode && (
+                                <span
+                                  title="Duplicate 952$p barcode collision"
+                                  className="px-1 rounded bg-rose-100 dark:bg-rose-950/70 font-mono text-[9px] text-rose-800 dark:text-rose-200 font-semibold"
+                                >
+                                  dup $p
+                                </span>
+                              )}
+                              {item.warningCount > 0 && (
+                                <span
+                                  title={`${item.warningCount} warning(s)`}
+                                  className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400"
+                                >
+                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                  {item.warningCount}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate mt-0.5">
                             {item.title}
@@ -2059,6 +2242,11 @@ export default function MarcConverter({
                       'tags',
                       `Tags (${selectedTags.size}/${preview?.tags.length ?? 0})`,
                       'See every MARC tag found in this file, its occurrence count, and uncheck tags you want to exclude from export.',
+                    ],
+                    [
+                      'holdings',
+                      `Holdings${holdingsSummary ? ` (${holdingsSummary.totalItems.toLocaleString()})` : ''}`,
+                      'Item-level Koha 952 Accession & Holdings Register — see total items across multi-copy bibs, spot missing/duplicate $p barcodes, and export CSV/Excel.',
                     ],
                     [
                       'validation',
@@ -2432,6 +2620,32 @@ export default function MarcConverter({
                     />
                   )}
 
+                  {centerView === 'holdings' && (
+                    <MarcHoldingsView
+                      data={holdingsData}
+                      fallbackSummary={holdingsSummary}
+                      filter={holdingsFilter}
+                      query={holdingsQuery}
+                      isLoading={isLoadingHoldings}
+                      isExporting={isExportingHoldings}
+                      onChangeFilter={(next) => {
+                        setHoldingsFilter(next);
+                        setHoldingsOffset(0);
+                      }}
+                      onChangeQuery={(q) => {
+                        setHoldingsQuery(q);
+                        setHoldingsOffset(0);
+                      }}
+                      onPageChange={setHoldingsOffset}
+                      onRefresh={() => void loadHoldingsRegister(holdingsFilter, holdingsQuery, holdingsOffset)}
+                      onExport={(fmt) => void handleExportHoldings(fmt)}
+                      onInspectBib={(idx) => {
+                        handleSelectRecord(idx);
+                        setCenterView('breaker');
+                      }}
+                    />
+                  )}
+
                   {centerView === 'links' && (
                     <MarcLinksView
                       linkAudit={linkAudit}
@@ -2499,6 +2713,10 @@ export default function MarcConverter({
                 <MarcBatchToolsPanel
                   operations={operations}
                   stats={preview?.stats}
+                  holdingsSummary={holdingsSummary}
+                  totalRecords={preview?.recordCount ?? 0}
+                  activeRecordIndex={activeIndex}
+                  selectedRecordIndices={selectedActiveIndices}
                   canUndo={undoStack.length > 0}
                   canRedo={redoStack.length > 0}
                   onUndo={handleUndo}
@@ -2510,6 +2728,8 @@ export default function MarcConverter({
                   onRemoveOperation={handleRemoveOperation}
                   onClearOperations={handleClearOperations}
                   onJumpToDiff={() => setCenterView('diff')}
+                  onQuickFilterHoldings={handleQuickFilterHoldings}
+                  onOpenHoldingsTab={handleOpenHoldingsTab}
                 />
               ) : (
                 <div className="p-3.5 flex flex-col gap-3.5 text-xs">
@@ -2955,7 +3175,20 @@ export default function MarcConverter({
           {preview && (
             <>
               <span>·</span>
-              <span>{preview.recordCount.toLocaleString()} records</span>
+              <span>{preview.recordCount.toLocaleString()} bibs</span>
+              {holdingsSummary && (
+                <>
+                  <span>·</span>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenHoldingsTab('all')}
+                    title={`${holdingsSummary.bibsWith952} bibs with 952 · ${holdingsSummary.bibsMissing952} missing 952 · ${holdingsSummary.multiItemBibs} multi-item bibs · ${holdingsSummary.itemsMissingBarcode} items missing $p`}
+                    className="hover:text-[#0F4C81] dark:hover:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    {holdingsSummary.totalItems.toLocaleString()} items (952)
+                  </button>
+                </>
+              )}
               <span>·</span>
               <span className="uppercase">{preview.inputFormat}</span>
               <span>·</span>

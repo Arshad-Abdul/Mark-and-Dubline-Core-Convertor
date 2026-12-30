@@ -1,3 +1,5 @@
+import { analyzeKohaHoldings } from './kohaHoldings.js';
+
 // Detailed and summary MARC21 validation checks.
 // Returns warnings without throwing so conversion can always proceed.
 
@@ -84,6 +86,7 @@ export function expectedNonFilingIndicator(titleA, languageCode = '') {
 export function validateRecordsDetailed(records, { kohaMode = false } = {}) {
   const issues = [];
   const seenControlNumbers = new Map();
+  const seenBarcodes = new Map();
 
   records.forEach((record, index) => {
     const label = `Record ${index + 1}`;
@@ -236,6 +239,20 @@ export function validateRecordsDetailed(records, { kohaMode = false } = {}) {
               fixable: null,
             });
           }
+          const barcode = String(f952.subfields.find((s) => s.code === 'p')?.value || '').trim();
+          if (barcode) {
+            const bKey = barcode.toLowerCase();
+            if (seenBarcodes.has(bKey)) {
+              issues.push({
+                recordIndex: index,
+                tag: '952',
+                message: `${label}: duplicate Koha barcode 952$p "${barcode}" (already used in Record ${seenBarcodes.get(bKey) + 1}).`,
+                fixable: null,
+              });
+            } else {
+              seenBarcodes.set(bKey, index);
+            }
+          }
         });
       }
     }
@@ -246,8 +263,18 @@ export function validateRecordsDetailed(records, { kohaMode = false } = {}) {
 
 export function computeKohaReadiness(records) {
   const total = records.length;
+  const { summary: holdingsSummary } = analyzeKohaHoldings(records);
   if (total === 0) {
-    return { total: 0, ready: 0, percent: 100, missing008: 0, missing942c: 0, missing952: 0, invalid952: 0 };
+    return {
+      total: 0,
+      ready: 0,
+      percent: 100,
+      missing008: 0,
+      missing942c: 0,
+      missing952: 0,
+      invalid952: 0,
+      holdingsSummary,
+    };
   }
 
   let ready = 0;
@@ -288,6 +315,7 @@ export function computeKohaReadiness(records) {
     missing942c,
     missing952,
     invalid952,
+    holdingsSummary,
   };
 }
 

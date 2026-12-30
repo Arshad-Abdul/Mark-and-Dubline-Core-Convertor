@@ -3,6 +3,8 @@ import type {
   ConvertOptions,
   DuplicateGroup,
   EnrichResponse,
+  HoldingsFilterMode,
+  HoldingsRegisterResponse,
   LinkAuditResponse,
   MarcFormat,
   MarcOperation,
@@ -903,4 +905,89 @@ export async function scanMarcDuplicatesApi(
   if (res.status === 410 && params.sessionId) res = await send(null);
   if (!res.ok) throw new Error(await readErrorMessage(res, 'Duplicate scan failed'));
   return res.json();
+}
+
+export async function fetchMarcHoldingsApi(
+  file: File,
+  params: {
+    filter?: HoldingsFilterMode;
+    query?: string;
+    offset?: number;
+    limit?: number;
+    operations?: MarcOperation[];
+    recordEdits?: Record<number, string>;
+    sessionId?: string | null;
+    signal?: AbortSignal;
+  } = {},
+): Promise<HoldingsRegisterResponse> {
+  const send = async (useSession: string | null) => {
+    const form = new FormData();
+    if (useSession) form.append('sessionId', useSession);
+    else form.append('file', file);
+    if (params.filter) form.append('filter', params.filter);
+    if (params.query?.trim()) form.append('query', params.query.trim());
+    if (params.offset !== undefined) form.append('offset', String(params.offset));
+    if (params.limit !== undefined) form.append('limit', String(params.limit));
+    if (params.operations && params.operations.length > 0) {
+      form.append('operations', JSON.stringify(params.operations));
+    }
+    if (params.recordEdits && Object.keys(params.recordEdits).length > 0) {
+      form.append('recordEdits', JSON.stringify(params.recordEdits));
+    }
+    return fetch(apiUrl('/api/marc/holdings'), {
+      method: 'POST',
+      body: form,
+      signal: params.signal,
+    });
+  };
+
+  let res = await send(params.sessionId || null);
+  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Failed to load holdings register'));
+  return res.json();
+}
+
+export async function exportMarcHoldingsApi(
+  file: File,
+  params: {
+    format: 'csv' | 'xlsx';
+    filter?: HoldingsFilterMode;
+    query?: string;
+    csvEncoding?: string;
+    operations?: MarcOperation[];
+    recordEdits?: Record<number, string>;
+    sessionId?: string | null;
+  },
+): Promise<{ blob: Blob; filename: string; recordCount: number }> {
+  const send = async (useSession: string | null) => {
+    const form = new FormData();
+    if (useSession) form.append('sessionId', useSession);
+    else form.append('file', file);
+    form.append('format', params.format);
+    if (params.filter) form.append('filter', params.filter);
+    if (params.query?.trim()) form.append('query', params.query.trim());
+    if (params.csvEncoding) form.append('csvEncoding', params.csvEncoding);
+    if (params.operations && params.operations.length > 0) {
+      form.append('operations', JSON.stringify(params.operations));
+    }
+    if (params.recordEdits && Object.keys(params.recordEdits).length > 0) {
+      form.append('recordEdits', JSON.stringify(params.recordEdits));
+    }
+    return fetch(apiUrl('/api/marc/holdings/export'), {
+      method: 'POST',
+      body: form,
+    });
+  };
+
+  let res = await send(params.sessionId || null);
+  if (res.status === 410 && params.sessionId) res = await send(null);
+  if (!res.ok) throw new Error(await readErrorMessage(res, 'Holdings register export failed'));
+
+  const fallback = `${file.name.replace(/\.[^.]+$/, '')}_holdings_952.${params.format}`;
+  const filename = parseContentDispositionFilename(
+    res.headers.get('Content-Disposition'),
+    fallback,
+  );
+  const recordCount = Number(res.headers.get('X-Record-Count') || '0');
+  return { blob: await res.blob(), filename, recordCount };
 }

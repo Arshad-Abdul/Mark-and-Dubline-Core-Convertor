@@ -9,6 +9,7 @@ import {
   writeOutput,
 } from '../lib/convert.js';
 import { applyMarcOperations } from '../lib/marcOperations.js';
+import { buildHoldingsRegister, buildHoldingsRegisterExport } from '../lib/kohaHoldings.js';
 import { detectMarcDuplicates } from '../lib/marcDedup.js';
 import { validateRecords } from '../lib/validate.js';
 import { buildMarcQaWorkbook, checkRecordLinks, enrichMarcRecords } from '../lib/marcAudit.js';
@@ -394,6 +395,73 @@ router.post('/duplicates', upload.single('file'), async (req, res) => {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
     res.status(status).json({ error: err.message || 'Duplicate scan failed.' });
+  } finally {
+    if (req.file && req.file.path) {
+      await fs.unlink(req.file.path).catch(console.error);
+    }
+  }
+});
+
+/**
+ * POST /api/marc/holdings
+ * Returns item-level Koha 952 Holdings Register rows (paginated, filterable, searchable)
+ * plus complete bib/item holdings summary, duplicate barcode detection, and highest barcode.
+ */
+router.post('/holdings', upload.single('file'), async (req, res) => {
+  try {
+    const { records, origIndices } = await loadProcessedRecordsFromRequest(req);
+    const filter = ['all', 'missingBarcode', 'duplicateBarcode', 'multiItem', 'missing952'].includes(
+      String(req.body.filter || 'all'),
+    )
+      ? String(req.body.filter)
+      : 'all';
+    const query = String(req.body.query || '').trim();
+    const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
+    const limit = Math.min(500, Math.max(10, parseInt(req.body.limit || '100', 10) || 100));
+
+    const data = buildHoldingsRegister(records, origIndices, { filter, query, offset, limit });
+    res.json(data);
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Could not load holdings register.' });
+  } finally {
+    if (req.file && req.file.path) {
+      await fs.unlink(req.file.path).catch(console.error);
+    }
+  }
+});
+
+/**
+ * POST /api/marc/holdings/export
+ * Exports the Koha 952 Holdings / Accession Register as CSV (UTF-8 BOM) or text-safe Excel (.xlsx).
+ */
+router.post('/holdings/export', upload.single('file'), async (req, res) => {
+  try {
+    const { records, origIndices, originalName } = await loadProcessedRecordsFromRequest(req);
+    const filter = ['all', 'missingBarcode', 'duplicateBarcode', 'multiItem', 'missing952'].includes(
+      String(req.body.filter || 'all'),
+    )
+      ? String(req.body.filter)
+      : 'all';
+    const query = String(req.body.query || '').trim();
+    const format = String(req.body.format || 'csv').toLowerCase() === 'xlsx' ? 'xlsx' : 'csv';
+    const csvEncoding = String(req.body.csvEncoding || 'utf8-bom').trim();
+
+    const data = buildHoldingsRegister(records, origIndices, { filter, query, offset: 0, limit: 0 });
+    const { buffer, ext, mimeType } = await buildHoldingsRegisterExport(data.rows, {
+      format,
+      csvEncoding,
+    });
+    const baseName = originalName.replace(/\.[^.]+$/, '') || 'catalog';
+    const suffix = filter !== 'all' ? `_${filter}` : '';
+    setDownloadHeaders(res, `${baseName}_holdings_952${suffix}.${ext}`, mimeType);
+    res.setHeader('X-Record-Count', String(data.rows.length));
+    res.send(buffer);
+  } catch (err) {
+    console.error(err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err.message || 'Holdings register export failed.' });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
