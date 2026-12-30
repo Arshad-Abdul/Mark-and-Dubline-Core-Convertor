@@ -56,12 +56,12 @@ export default function CsvEncodingPicker({
         id={`${idPrefix}-csv-encoding`}
         value={value}
         onChange={(e) => onChange(e.target.value as CsvEncoding)}
-        className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
+        className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
       >
         {CSV_ENCODING_OPTIONS.map((opt) => (
           <option key={opt.id} value={opt.id}>
             {opt.label}
-            {opt.id === recommendedId ? ` (Default · ${recommendedContext})` : ''}
+            {opt.id === recommendedId ? ` (${recommendedContext} default)` : ''}
           </option>
         ))}
       </select>

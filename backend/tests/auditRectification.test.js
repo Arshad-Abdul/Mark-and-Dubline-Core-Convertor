@@ -13,6 +13,7 @@ import { citationsToDublinCore, citationsToMarcRecords, parseBibtex, parseRis } 
 import { applyDublinCoreUserTransforms, detectDublinCoreDuplicates } from '../src/lib/dublinCoreUtils.js';
 import { mergeModuleFiles } from '../src/lib/multiFileMerge.js';
 import { getCached, setCached } from '../src/lib/externalApiClient.js';
+import { enrichDublinCoreGrid } from '../src/lib/openScholarlyApis.js';
 
 describe('Comprehensive System Deep Audit Rectification Suite', () => {
   let server;
@@ -522,5 +523,60 @@ describe('Comprehensive System Deep Audit Rectification Suite', () => {
     );
     expect(dcRes.header).toEqual(['id', 'dc.date.issued', 'dc.title', 'dc.publisher']);
     expect(dcRes.rows[0]).toEqual(['+', '2026', 'My Paper', 'OUP']);
+  });
+
+  it('Enrichment tracks modifiedIndices / skippedDeleted honestly & citationsToMarcRecords emits RDA author comma and clean 773$g', async () => {
+    const ris = [
+      'TY  - JOUR',
+      'TI  - Automated Institutional Repository Workflows',
+      'AU  - Patel, Rohan',
+      'AU  - Nair, Sneha',
+      'JO  - Library Hi Tech',
+      'VL  - 43',
+      'IS  - 1',
+      'SP  - 45',
+      'EP  - 62',
+      'PY  - 2025',
+      'ER  -',
+    ].join('\n');
+
+    const { records } = citationsToMarcRecords(Buffer.from(ris, 'utf8'), { filename: 'sample.ris' });
+    expect(records).toHaveLength(1);
+    const f100 = records[0].fields.find((f) => f.tag === '100');
+    const f700 = records[0].fields.find((f) => f.tag === '700');
+    const f773 = records[0].fields.find((f) => f.tag === '773');
+    expect(f100.subfields).toEqual([
+      { code: 'a', value: 'Patel, Rohan,' },
+      { code: 'e', value: 'author.' },
+    ]);
+    expect(f700.subfields).toEqual([
+      { code: 'a', value: 'Nair, Sneha,' },
+      { code: 'e', value: 'author.' },
+    ]);
+    expect(f773.subfields.find((s) => s.code === 'g').value).toBe('Vol. 43, no. 1 (2025), pp. 45-62');
+
+    // Enrichment with 1 deleted row and 0 metadata updates reports modifiedIndices: [] & drops empty extra columns
+    const enrichRes = await enrichDublinCoreGrid(
+      {
+        header: ['id', 'dc.title', 'dc.identifier.doi'],
+        rows: [
+          ['+', 'Deleted Paper', ''],
+          ['+', 'Active Paper', ''],
+        ],
+      },
+      {
+        enrichAbstracts: false,
+        enrichUnpaywall: true,
+        findMissingDois: false,
+        checkRetractions: false,
+        verifyDoaj: true,
+        deletedIndices: [0],
+      },
+    );
+    expect(enrichRes.modifiedIndices).toEqual([]);
+    expect(enrichRes.stats.checked).toBe(1);
+    expect(enrichRes.stats.skippedDeleted).toBe(1);
+    expect(enrichRes.stats.modifiedRows).toBe(0);
+    expect(enrichRes.header).toEqual(['id', 'dc.title', 'dc.identifier.doi']);
   });
 });

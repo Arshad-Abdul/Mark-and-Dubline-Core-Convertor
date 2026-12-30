@@ -33,17 +33,26 @@ function renderSubfieldsColored(rest: string): ReactNode {
   }
   if (buffer) tokens.push({ isCode: false, text: buffer });
 
-  return tokens.map((tok, idx) =>
-    tok.isCode ? (
-      <span key={idx} className="text-[#B91C1C] dark:text-[#F87171] font-semibold">
-        {tok.text}
-      </span>
-    ) : (
+  let subfieldCount = 0;
+  return tokens.map((tok, idx) => {
+    if (tok.isCode) {
+      const isSubsequent = subfieldCount > 0;
+      subfieldCount += 1;
+      return (
+        <span
+          key={idx}
+          className={`text-[#B91C1C] dark:text-[#F87171] font-semibold${isSubsequent ? ' ml-1' : ''}`}
+        >
+          {tok.text}
+        </span>
+      );
+    }
+    return (
       <span key={idx} className="text-zinc-900 dark:text-zinc-100">
         {tok.text}
       </span>
-    ),
-  );
+    );
+  });
 }
 
 export function renderMarcLine(line: string): ReactNode {

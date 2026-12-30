@@ -297,6 +297,7 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
     res.json({
       header: enriched.header,
       rows: enriched.chunkRows,
+      modifiedIndices: enriched.modifiedIndices,
       startRow: enriched.startRow,
       endRow: enriched.endRow,
       hasMore: enriched.hasMore,

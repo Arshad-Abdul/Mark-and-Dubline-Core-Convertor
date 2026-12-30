@@ -629,6 +629,8 @@ export default function CitationConverter({
 
   const handleTargetChange = (nextTarget: ExportTarget) => {
     setTarget(nextTarget);
+    setSuccess(null);
+    setError(null);
     const isDc = nextTarget === 'dspace-csv' || nextTarget === 'dspace-xlsx';
     if (isDc && activeView === 'marc') {
       setActiveView('dc');
@@ -1096,7 +1098,11 @@ export default function CitationConverter({
             ? `DSpace CSV (${getCsvEncodingMeta(csvEncoding).shortLabel})`
             : target === 'dspace-xlsx'
               ? 'DSpace Excel (.xlsx)'
-              : `${hasEnriched ? 'Enriched ' : ''}MARC ${target}`,
+              : target === 'mrc'
+                ? `${hasEnriched ? 'Enriched ' : ''}MARC21 (.mrc)`
+                : target === 'mrk'
+                  ? `${hasEnriched ? 'Enriched ' : ''}MARC Breaker (.mrk)`
+                  : `${hasEnriched ? 'Enriched ' : ''}MARCXML (.xml)`,
         recordCount,
         warningsCount: 0,
         timestamp: Date.now(),
@@ -2367,7 +2373,7 @@ export default function CitationConverter({
                       <button
                         type="button"
                         onClick={() => handleTargetChange(val)}
-                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded border text-left cursor-pointer ${
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded border text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                           target === val
                             ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200 font-semibold'
                             : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200'
@@ -2462,7 +2468,7 @@ export default function CitationConverter({
                         type="text"
                         value={collectionHandle}
                         onChange={(e) => handleHandleChange(e.target.value)}
-                        placeholder="e.g. 123456789/42 (leave blank to skip)"
+                        placeholder="e.g. 123456789/42 (optional)"
                         className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                       />
                     </div>
@@ -2554,13 +2560,10 @@ export default function CitationConverter({
                 dedupMatchBy={dedupMatchBy}
                 dedupStrategy={dedupStrategy}
                 csvEncoding={csvEncoding}
-                outputFormat={target === 'dspace-xlsx' ? 'xlsx' : 'csv'}
-                isMarcTarget={target !== 'dspace-csv' && target !== 'dspace-xlsx'}
                 deletedIndices={Array.from(deletedIndices)}
                 customColumns={customColumns}
                 bulkFill={bulkFill}
                 cellEdits={cellEdits}
-                includeColumns={includedColumnsList}
                 onRetractedChange={(rows) => setRetractedIndices(rows)}
                 onDeleteRetracted={(rows) => {
                   handleDeleteBatch(rows);
@@ -2593,22 +2596,6 @@ export default function CitationConverter({
                     );
                   }
                 }}
-                onDownloaded={(filename, recordCount) => {
-                  setSuccess(`Saved enriched ${recordCount.toLocaleString()} records → ${filename}`);
-                  onRecordHistory({
-                    id: generateId(),
-                    tool: 'citations',
-                    filename: `${file.name} (enriched)`,
-                    outputFilename: filename,
-                    outputLabel:
-                      target === 'dspace-xlsx'
-                        ? 'Enriched DSpace Excel (.xlsx)'
-                        : 'Enriched DSpace CSV',
-                    recordCount,
-                    warningsCount: 0,
-                    timestamp: Date.now(),
-                  });
-                }}
               />
 
               <button
@@ -2627,16 +2614,24 @@ export default function CitationConverter({
                     <Download className="h-3.5 w-3.5" />
                     <span>
                       {target === 'dspace-csv'
-                        ? enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
+                        ? hasEnrichedActive
                           ? 'Export Enriched DSpace CSV'
                           : 'Export DSpace CSV'
                         : target === 'dspace-xlsx'
-                          ? enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
-                            ? 'Export Enriched Excel (.xlsx)'
+                          ? hasEnrichedActive
+                            ? 'Export Enriched DSpace Excel (.xlsx)'
                             : 'Export DSpace Excel (.xlsx)'
-                          : enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0
-                            ? `Export Enriched MARC ${target.toUpperCase()}`
-                            : `Export MARC ${target.toUpperCase()}`}
+                          : target === 'mrc'
+                            ? hasEnrichedActive
+                              ? 'Export Enriched MARC21 (.mrc)'
+                              : 'Export MARC21 (.mrc)'
+                            : target === 'mrk'
+                              ? hasEnrichedActive
+                                ? 'Export Enriched MARC Breaker (.mrk)'
+                                : 'Export MARC Breaker (.mrk)'
+                              : hasEnrichedActive
+                                ? 'Export Enriched MARCXML (.xml)'
+                                : 'Export MARCXML (.xml)'}
                     </span>
                   </>
                 )}
@@ -2717,7 +2712,19 @@ export default function CitationConverter({
               <span>·</span>
               <span className="uppercase">{preview.detectedFormat}</span>
               <span>·</span>
-              <span>{preview.recordCount.toLocaleString()} records</span>
+              {deletedIndices.size > 0 ? (
+                <span className="text-rose-700 dark:text-rose-400">
+                  {activeCountForExport.toLocaleString()}/{preview.recordCount.toLocaleString()} active ({deletedIndices.size.toLocaleString()} deleted)
+                </span>
+              ) : (
+                <span>{preview.recordCount.toLocaleString()} records</span>
+              )}
+              {editedCellsCount > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-[#0F4C81] dark:text-blue-300">{editedCellsCount} edited</span>
+                </>
+              )}
             </>
           )}
         </div>
@@ -2726,7 +2733,11 @@ export default function CitationConverter({
             ? `DSpace CSV · ${getCsvEncodingMeta(csvEncoding).shortLabel}`
             : target === 'dspace-xlsx'
               ? 'DSpace Excel (.xlsx)'
-              : `MARC21 (${target.toUpperCase()})`}
+              : target === 'mrc'
+                ? 'MARC21 (.mrc)'
+                : target === 'mrk'
+                  ? 'MARC Breaker (.mrk)'
+                  : 'MARCXML (.xml)'}
         </span>
       </footer>
     </div>

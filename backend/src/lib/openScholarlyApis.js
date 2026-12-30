@@ -1641,6 +1641,7 @@ export async function enrichDublinCoreGrid(
   const colPublisher = outHeader.indexOf('dc.publisher');
   const colRights = outHeader.indexOf('dc.rights');
 
+  const originalColSet = new Set(header);
   const colRightsUri = enrichUnpaywall ? ensureCol('dc.rights.uri') : -1;
   const colOaPdf = enrichUnpaywall ? ensureCol('oa_pdf_url') : -1;
   const colDoaj = verifyDoaj ? ensureCol('doaj_oa_journal') : -1;
@@ -1676,6 +1677,8 @@ export async function enrichDublinCoreGrid(
     startRow: safeStart,
     endRow: safeEnd,
     checked: targetIndices.length,
+    skippedDeleted: Math.max(0, safeEnd - safeStart - targetIndices.length),
+    modifiedRows: 0,
     totalRows: outRows.length,
     hasMore: safeEnd < outRows.length,
     abstractsAdded: 0,
@@ -1686,12 +1689,14 @@ export async function enrichDublinCoreGrid(
     retractedCount: 0,
   };
   const retractions = [];
+  const modifiedIndices = new Set();
 
   await runBoundedPool(
     targetIndices,
     4,
     async (rowIdx) => {
       const row = outRows[rowIdx];
+      let rowChanged = false;
       const title = colTitle >= 0 ? String(row[colTitle] || '').trim() : '';
       const author = colAuthor >= 0 ? String(row[colAuthor] || '').trim() : '';
       const year = colYear >= 0 ? String(row[colYear] || '').trim() : '';
@@ -1707,6 +1712,7 @@ export async function enrichDublinCoreGrid(
           doi = crWork.doi;
           row[colDoi] = doi;
           stats.doisFound += 1;
+          rowChanged = true;
         }
       }
 
@@ -1736,16 +1742,20 @@ export async function enrichDublinCoreGrid(
         if (colAbstract >= 0 && !row[colAbstract] && bestWork.abstract) {
           row[colAbstract] = bestWork.abstract.replace(/\s+/g, ' ').slice(0, 2000);
           stats.abstractsAdded += 1;
+          rowChanged = true;
         }
         if (colSubject >= 0 && !row[colSubject] && bestWork.keywords?.length > 0) {
           row[colSubject] = bestWork.keywords.join('||');
           stats.keywordsAdded += 1;
+          rowChanged = true;
         }
         if (colPublisher >= 0 && !row[colPublisher] && bestWork.publisher) {
           row[colPublisher] = bestWork.publisher;
+          rowChanged = true;
         }
         if (colIssn >= 0 && !row[colIssn] && bestWork.issn) {
           row[colIssn] = bestWork.issn;
+          rowChanged = true;
         }
       }
 
@@ -1753,23 +1763,31 @@ export async function enrichDublinCoreGrid(
       // (closed-access Unpaywall response must NEVER block OpenAlex OA PDF or CrossRef license!)
       if (colRights >= 0 && !row[colRights] && upData?.isOa) {
         row[colRights] = `Open Access (${upData.oaStatus})${upData.license ? ` - ${upData.license.toUpperCase()}` : ''}`;
+        rowChanged = true;
       }
       const bestLicenseUri = upData?.licenseUri || crByDoi?.licenseUri || '';
       if (colRightsUri >= 0 && !row[colRightsUri] && bestLicenseUri) {
         row[colRightsUri] = bestLicenseUri;
+        rowChanged = true;
       }
       const bestOaPdf = upData?.pdfUrl || oaWork?.oaPdfUrl || '';
       if (colOaPdf >= 0 && !row[colOaPdf] && bestOaPdf) {
         row[colOaPdf] = bestOaPdf;
         stats.oaLinksFound += 1;
+        rowChanged = true;
       }
 
       if (doajData?.isDoaj && colDoaj >= 0) {
         row[colDoaj] = `DOAJ Verified${doajData.license ? ` (${doajData.license})` : ''}`;
         stats.doajVerified += 1;
+        rowChanged = true;
         if (colPublisher >= 0 && !row[colPublisher] && doajData.publisher) {
           row[colPublisher] = doajData.publisher;
         }
+      }
+
+      if (rowChanged) {
+        modifiedIndices.add(rowIdx);
       }
 
       if (checkRetractions && (crByDoi?.retracted || oaWork?.retracted)) {
@@ -1779,15 +1797,37 @@ export async function enrichDublinCoreGrid(
     },
   );
 
-  const chunkRows = outRows.slice(safeStart, safeEnd);
-  const csv = includeCsv ? stringifyCsv([outHeader, ...outRows], { record_delimiter: '\r\n' }) : '';
+  stats.modifiedRows = modifiedIndices.size;
+
+  // Drop newly added empty enrichment columns (dc.rights.uri / oa_pdf_url / doaj_oa_journal)
+  // if NO row in this chunk populated them, so Columns tab doesn't fill with blank columns on 0-match runs.
+  const keepColIdx = outHeader
+    .map((col, cIdx) => {
+      if (originalColSet.has(col)) return cIdx;
+      const anyFilled = outRows.some((r) => String(r[cIdx] || '').trim() !== '');
+      return anyFilled ? cIdx : -1;
+    })
+    .filter((i) => i >= 0);
+
+  const finalHeader =
+    keepColIdx.length === outHeader.length
+      ? outHeader
+      : keepColIdx.map((i) => outHeader[i]);
+  const finalRows =
+    keepColIdx.length === outHeader.length
+      ? outRows
+      : outRows.map((r) => keepColIdx.map((i) => r[i] ?? ''));
+
+  const chunkRows = finalRows.slice(safeStart, safeEnd);
+  const csv = includeCsv ? stringifyCsv([finalHeader, ...finalRows], { record_delimiter: '\r\n' }) : '';
   return {
-    header: outHeader,
-    rows: outRows,
+    header: finalHeader,
+    rows: finalRows,
     chunkRows,
+    modifiedIndices: Array.from(modifiedIndices).sort((a, b) => a - b),
     startRow: safeStart,
     endRow: safeEnd,
-    hasMore: safeEnd < outRows.length,
+    hasMore: safeEnd < finalRows.length,
     csv,
     stats,
     retractions,

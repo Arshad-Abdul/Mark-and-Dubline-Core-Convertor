@@ -894,12 +894,17 @@ export function citationsToMarcRecords(
       });
     }
     if (entry.authors.length > 0) {
+      const fmtAuthor = (name) => {
+        const clean = String(name || '').trim();
+        if (!clean) return clean;
+        return /[,.-]$/.test(clean) ? clean : `${clean},`;
+      };
       fields.push({
         tag: '100',
         ind1: '1',
         ind2: ' ',
         subfields: [
-          { code: 'a', value: entry.authors[0] },
+          { code: 'a', value: fmtAuthor(entry.authors[0]) },
           { code: 'e', value: 'author.' },
         ],
       });
@@ -909,7 +914,7 @@ export function citationsToMarcRecords(
           ind1: '1',
           ind2: ' ',
           subfields: [
-            { code: 'a', value: extra },
+            { code: 'a', value: fmtAuthor(extra) },
             { code: 'e', value: 'author.' },
           ],
         });
@@ -948,14 +953,14 @@ export function citationsToMarcRecords(
     }
     if (entry.journal) {
       const sfs = [{ code: 't', value: entry.journal }];
-      const g = [
+      const volIssue = [
         entry.volume ? `Vol. ${entry.volume}` : '',
         entry.issue ? `no. ${entry.issue}` : '',
-        entry.year ? `(${entry.year})` : '',
-        entry.pages ? `pp. ${entry.pages}` : '',
       ]
         .filter(Boolean)
         .join(', ');
+      const volYear = [volIssue, entry.year ? `(${entry.year})` : ''].filter(Boolean).join(' ');
+      const g = [volYear, entry.pages ? `pp. ${entry.pages}` : ''].filter(Boolean).join(', ');
       if (g) sfs.push({ code: 'g', value: g });
       fields.push({ tag: '773', ind1: '0', ind2: ' ', subfields: sfs });
     }

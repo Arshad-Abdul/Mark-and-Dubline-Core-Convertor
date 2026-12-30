@@ -1,5 +1,8 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import * as api from '../api';
+import ScholarlyEnrichPanel from '../components/ScholarlyEnrichPanel';
+import { renderMarcLine } from '../utils/marcHighlight';
 import MarcBreakerView from '../components/MarcBreakerView';
 import MarcAllRecordsView from '../components/MarcAllRecordsView';
 import CsvEncodingPicker from '../components/CsvEncodingPicker';
@@ -993,5 +996,83 @@ describe('MARC21 Workbench Core UI Components', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /Sort Fields by Tag/i }));
     expect(onAddOp).toHaveBeenCalledWith(expect.objectContaining({ type: 'sortFields' }));
+  });
+
+  it('ScholarlyEnrichPanel reports 0-change runs honestly, hides duplicate download button, and switches to Re-check All', async () => {
+    const spy = vi.spyOn(api, 'enrichDublinCoreApi').mockResolvedValueOnce({
+      header: ['id', 'dc.title'],
+      rows: [
+        ['+', 'Row 1 Deleted'],
+        ['+', 'Row 2 Active'],
+      ],
+      modifiedIndices: [],
+      startRow: 0,
+      endRow: 2,
+      hasMore: false,
+      totalRows: 2,
+      stats: {
+        startRow: 0,
+        endRow: 2,
+        checked: 1,
+        skippedDeleted: 1,
+        modifiedRows: 0,
+        totalRows: 2,
+        hasMore: false,
+        abstractsAdded: 0,
+        keywordsAdded: 0,
+        doisFound: 0,
+        oaLinksFound: 0,
+        doajVerified: 0,
+        retractedCount: 0,
+      },
+      retractions: [],
+    });
+
+    const onEnrichedPatches = vi.fn();
+    const dummyFile = new File(['TY  - JOUR\nER  -\n'], 'sample_citations.ris', { type: 'text/plain' });
+
+    render(
+      <ScholarlyEnrichPanel
+        module="citations"
+        file={dummyFile}
+        totalRows={2}
+        collectionHandle=""
+        maxAuthors={20}
+        deduplicate={false}
+        csvEncoding="utf8"
+        deletedIndices={[0]}
+        onEnrichedPatches={onEnrichedPatches}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Enrich #1–#2/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Checked 1 active row \(1 deleted skipped\) — no new metadata found in Open APIs\./i),
+      ).toBeInTheDocument();
+    });
+
+    // No fake "Enriched 2/2" banner, no redundant Download button, no non-empty patches pushed
+    expect(screen.queryByText(/Enriched 2\/2/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Download/i })).not.toBeInTheDocument();
+    expect(onEnrichedPatches).not.toHaveBeenCalled();
+
+    // Button reflects completed check instead of wrapping back to Enrich #1–#2
+    expect(screen.getByRole('button', { name: /Re-check All \(1 active\)/i })).toBeInTheDocument();
+
+    spy.mockRestore();
+  });
+
+  it('renderMarcLine preserves raw .mrk text while visually spacing subsequent subfields', () => {
+    const rawLine = '=336  \\\\$atext$btxt$2rdacontent';
+    const { container } = render(<code>{renderMarcLine(rawLine)}</code>);
+    expect(container.textContent).toBe(rawLine);
+    const subfieldA = screen.getByText('$a');
+    const subfieldB = screen.getByText('$b');
+    const subfield2 = screen.getByText('$2');
+    expect(subfieldA.className).not.toContain('ml-1');
+    expect(subfieldB.className).toContain('ml-1');
+    expect(subfield2.className).toContain('ml-1');
   });
 });

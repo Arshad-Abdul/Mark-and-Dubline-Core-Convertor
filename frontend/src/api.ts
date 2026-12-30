@@ -623,6 +623,8 @@ export interface EnrichDcStats {
   startRow: number;
   endRow: number;
   checked: number;
+  skippedDeleted?: number;
+  modifiedRows?: number;
   totalRows: number;
   hasMore: boolean;
   abstractsAdded: number;
@@ -636,6 +638,7 @@ export interface EnrichDcStats {
 export interface EnrichDcResponse {
   header: string[];
   rows: string[][];
+  modifiedIndices?: number[];
   startRow: number;
   endRow: number;
   hasMore: boolean;

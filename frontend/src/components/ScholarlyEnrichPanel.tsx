@@ -2,16 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  Download,
+  Info,
   Loader2,
   RotateCcw,
   Sparkles,
   Square,
   Trash2,
 } from 'lucide-react';
-import { enrichDublinCoreApi, exportEnrichedDublinCoreApi } from '../api';
+import { enrichDublinCoreApi } from '../api';
 import type { DcBulkFillMap, DcCellEditsMap, DcCustomColumn } from '../types';
-import { downloadBlob } from '../utils';
 import HoverTip from './HoverTip';
 
 interface ScholarlyEnrichPanelProps {
@@ -27,16 +26,10 @@ interface ScholarlyEnrichPanelProps {
   dedupStrategy?: string;
   wosIdField?: string;
   csvEncoding: string;
-  outputFormat?: 'csv' | 'xlsx';
-  isMarcTarget?: boolean;
   deletedIndices?: number[];
   customColumns?: DcCustomColumn[];
   bulkFill?: DcBulkFillMap;
   cellEdits?: DcCellEditsMap;
-  includeColumns?: string[];
-  filterQuery?: string;
-  yearFrom?: string;
-  yearTo?: string;
   onEnrichedPatches?: (
     header: string[],
     patches: Record<number, string[]>,
@@ -44,11 +37,11 @@ interface ScholarlyEnrichPanelProps {
   ) => void;
   onRetractedChange?: (rowIndices: number[]) => void;
   onDeleteRetracted?: (rowIndices: number[]) => void;
-  onDownloaded?: (filename: string, recordCount: number) => void;
 }
 
 interface CumulativeTotals {
   checked: number;
+  skippedDeleted: number;
   abstractsAdded: number;
   keywordsAdded: number;
   doisFound: number;
@@ -59,6 +52,7 @@ interface CumulativeTotals {
 
 const EMPTY_TOTALS: CumulativeTotals = {
   checked: 0,
+  skippedDeleted: 0,
   abstractsAdded: 0,
   keywordsAdded: 0,
   doisFound: 0,
@@ -80,20 +74,13 @@ export default function ScholarlyEnrichPanel({
   dedupStrategy,
   wosIdField,
   csvEncoding,
-  outputFormat = 'csv',
-  isMarcTarget = false,
   deletedIndices,
   customColumns,
   bulkFill,
   cellEdits,
-  includeColumns,
-  filterQuery,
-  yearFrom,
-  yearTo,
   onEnrichedPatches,
   onRetractedChange,
   onDeleteRetracted,
-  onDownloaded,
 }: ScholarlyEnrichPanelProps) {
   const [enrichAbstracts, setEnrichAbstracts] = useState(true);
   const [enrichUnpaywall, setEnrichUnpaywall] = useState(true);
@@ -103,7 +90,6 @@ export default function ScholarlyEnrichPanel({
   const [batchChoice, setBatchChoice] = useState<'25' | '50' | '100' | '500' | 'all'>('25');
 
   const [isEnriching, setIsEnriching] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
   const [nextStartRow, setNextStartRow] = useState(0);
   const [enrichedHeader, setEnrichedHeader] = useState<string[] | null>(null);
   const [patches, setPatches] = useState<Record<number, string[]>>({});
@@ -122,7 +108,9 @@ export default function ScholarlyEnrichPanel({
   }, []);
 
   const effectiveTotal = Math.max(0, totalRows);
-  const effectiveStart = nextStartRow >= effectiveTotal ? 0 : nextStartRow;
+  const activeTotal = Math.max(0, effectiveTotal - (deletedIndices?.length ?? 0));
+  const allChecked = effectiveTotal > 0 && nextStartRow >= effectiveTotal;
+  const effectiveStart = allChecked ? 0 : nextStartRow;
   const remaining = Math.max(0, effectiveTotal - effectiveStart);
   const batchTargetCount =
     batchChoice === 'all' ? remaining : Math.min(Number(batchChoice), remaining);
@@ -140,7 +128,7 @@ export default function ScholarlyEnrichPanel({
   };
 
   const runChunkedEnrich = async () => {
-    if (effectiveTotal === 0 || batchTargetCount === 0) return;
+    if (effectiveTotal === 0 || activeTotal === 0 || batchTargetCount === 0) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -148,7 +136,8 @@ export default function ScholarlyEnrichPanel({
     setError(null);
 
     const CHUNK_SIZE = 25;
-    const isRestarting = nextStartRow >= effectiveTotal;
+    const isRestarting = allChecked;
+    const hadPrevPatches = Object.keys(patches).length > 0;
     let cursor = effectiveStart;
     const stopAt = effectiveStart + batchTargetCount;
 
@@ -193,35 +182,45 @@ export default function ScholarlyEnrichPanel({
         });
         if (controller.signal.aborted || 'blob' in res) break;
 
-        // Union headers cleanly so toggling checkboxes between chunks never misaligns columns
-        const nextHeader =
-          accHeader.length === 0
-            ? [...res.header]
-            : [...accHeader, ...res.header.filter((col) => !accHeader.includes(col))];
+        const modifiedSet = Array.isArray(res.modifiedIndices)
+          ? new Set(res.modifiedIndices)
+          : null;
+        const chunkHasModifications = modifiedSet ? modifiedSet.size > 0 : res.rows.length > 0;
 
-        if (nextHeader.length > accHeader.length && accHeader.length > 0) {
-          const resized: Record<number, string[]> = {};
-          for (const [k, row] of Object.entries(accPatches)) {
-            const copy = [...row];
-            while (copy.length < nextHeader.length) copy.push('');
-            resized[Number(k)] = copy;
+        if (chunkHasModifications) {
+          // Union headers cleanly so toggling checkboxes between chunks never misaligns columns
+          const nextHeader =
+            accHeader.length === 0
+              ? [...res.header]
+              : [...accHeader, ...res.header.filter((col) => !accHeader.includes(col))];
+
+          if (nextHeader.length > accHeader.length && accHeader.length > 0) {
+            const resized: Record<number, string[]> = {};
+            for (const [k, row] of Object.entries(accPatches)) {
+              const copy = [...row];
+              while (copy.length < nextHeader.length) copy.push('');
+              resized[Number(k)] = copy;
+            }
+            accPatches = resized;
           }
-          accPatches = resized;
+          accHeader = nextHeader;
+
+          const resColMap = res.header.map((col) => accHeader.indexOf(col));
+          res.rows.forEach((rowArr, i) => {
+            const globalIdx = res.startRow + i;
+            if (modifiedSet && !modifiedSet.has(globalIdx)) return;
+            const aligned = new Array(accHeader.length).fill('');
+            for (let c = 0; c < rowArr.length; c += 1) {
+              const targetIdx = resColMap[c];
+              if (targetIdx >= 0) aligned[targetIdx] = rowArr[c] ?? '';
+            }
+            accPatches[globalIdx] = aligned;
+          });
         }
-        accHeader = nextHeader;
-
-        const resColMap = res.header.map((col) => accHeader.indexOf(col));
-        res.rows.forEach((rowArr, i) => {
-          const aligned = new Array(accHeader.length).fill('');
-          for (let c = 0; c < rowArr.length; c += 1) {
-            const targetIdx = resColMap[c];
-            if (targetIdx >= 0) aligned[targetIdx] = rowArr[c] ?? '';
-          }
-          accPatches[res.startRow + i] = aligned;
-        });
 
         accTotals = {
           checked: accTotals.checked + res.stats.checked,
+          skippedDeleted: accTotals.skippedDeleted + (res.stats.skippedDeleted ?? 0),
           abstractsAdded: accTotals.abstractsAdded + res.stats.abstractsAdded,
           keywordsAdded: accTotals.keywordsAdded + res.stats.keywordsAdded,
           doisFound: accTotals.doisFound + res.stats.doisFound,
@@ -234,7 +233,8 @@ export default function ScholarlyEnrichPanel({
         }
 
         cursor = res.endRow;
-        setEnrichedHeader([...accHeader]);
+        const hasAnyPatches = Object.keys(accPatches).length > 0;
+        setEnrichedHeader(hasAnyPatches ? [...accHeader] : null);
         setPatches({ ...accPatches });
         setTotals({ ...accTotals });
         const nextRetracted = [...retractionMap.values()];
@@ -242,8 +242,18 @@ export default function ScholarlyEnrichPanel({
         setRetractions(nextRetracted);
         onRetractedChange?.(nextRetractedIndices);
         setNextStartRow(cursor);
-        setProgress({ done: Math.min(batchTargetCount, cursor - effectiveStart), target: batchTargetCount });
-        onEnrichedPatches?.([...accHeader], { ...accPatches }, nextRetractedIndices);
+        setProgress({
+          done: Math.min(batchTargetCount, cursor - effectiveStart),
+          target: batchTargetCount,
+        });
+
+        if (hasAnyPatches || hadPrevPatches || nextRetractedIndices.length > 0) {
+          onEnrichedPatches?.(
+            hasAnyPatches ? [...accHeader] : [],
+            hasAnyPatches ? { ...accPatches } : {},
+            nextRetractedIndices,
+          );
+        }
 
         if (!res.hasMore || res.rows.length === 0) break;
       }
@@ -257,55 +267,22 @@ export default function ScholarlyEnrichPanel({
     }
   };
 
-  const handleDownloadEnriched = async () => {
-    if (!enrichedHeader || Object.keys(patches).length === 0) return;
-    setIsDownloading(true);
-    setError(null);
-    try {
-      const res = await exportEnrichedDublinCoreApi({
-        module,
-        file,
-        sessionId: getSessionId ? getSessionId() : null,
-        collectionHandle,
-        maxAuthors,
-        deduplicate,
-        dedupMatchBy,
-        dedupStrategy,
-        wosIdField,
-        csvEncoding,
-        outputFormat,
-        enrichedHeader,
-        patches,
-        deletedIndices,
-        customColumns,
-        bulkFill,
-        cellEdits,
-        includeColumns,
-        filterQuery,
-        yearFrom,
-        yearTo,
-        onSessionExpired,
-      });
-      downloadBlob(res.blob, res.filename);
-      onDownloaded?.(res.filename, res.recordCount);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to export enriched CSV.');
-    } finally {
-      setIsDownloading(false);
-    }
-  };
-
   const enrichedRowCount = Object.keys(patches).length;
+  const hasChecked = totals.checked > 0 || totals.skippedDeleted > 0;
   const actionLabel =
-    effectiveTotal === 0
-      ? 'Enrich'
-      : nextStartRow > 0 && nextStartRow < effectiveTotal
-        ? batchChoice === 'all'
-          ? `Enrich Remaining (#${effectiveStart + 1}–#${effectiveTotal})`
-          : `Enrich Next ${batchTargetCount} (#${effectiveStart + 1}–#${batchEndNum})`
-        : batchChoice === 'all'
-          ? `Enrich All (${effectiveTotal.toLocaleString()})`
-          : `Enrich #1–#${batchEndNum}`;
+    effectiveTotal === 0 || activeTotal === 0
+      ? 'Enrich (0 active)'
+      : allChecked
+        ? batchChoice === 'all' || effectiveTotal <= Number(batchChoice)
+          ? `Re-check All (${activeTotal.toLocaleString()} active)`
+          : `Re-check #1–#${batchEndNum}`
+        : nextStartRow > 0 && nextStartRow < effectiveTotal
+          ? batchChoice === 'all'
+            ? `Enrich Remaining (#${effectiveStart + 1}–#${effectiveTotal})`
+            : `Enrich Next ${batchTargetCount} (#${effectiveStart + 1}–#${batchEndNum})`
+          : batchChoice === 'all'
+            ? `Enrich All (${activeTotal.toLocaleString()})`
+            : `Enrich #1–#${batchEndNum}`;
 
   return (
     <div className="p-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] flex flex-col gap-2">
@@ -313,7 +290,7 @@ export default function ScholarlyEnrichPanel({
         <HoverTip
           side="left"
           heading="Resumable Free Open APIs Enrichment"
-          text="Enriches records in safe 25-row chunks using OpenAlex, Unpaywall, CrossRef, DOAJ, DataCite & Europe PMC (zero timeouts on 3,000+ rows). Click again to seamlessly enrich the next batch (#26–#50, #51–#75…). Never overwrites existing fields."
+          text="Enriches active (non-deleted) records in safe 25-row chunks using OpenAlex, Unpaywall, CrossRef, DOAJ, DataCite & Europe PMC. Never overwrites existing fields — enriched fields sync straight into the preview and the Export button below."
         >
           <span className="inline-flex items-center gap-1 font-semibold text-[11px] text-zinc-800 dark:text-zinc-200 cursor-help">
             <Sparkles className="h-3 w-3 text-[#0F4C81] dark:text-blue-400" />
@@ -324,7 +301,7 @@ export default function ScholarlyEnrichPanel({
         <HoverTip
           side="left"
           heading="Batch Size per Run"
-          text="Pick how many rows to enrich on each click (runs automatically in safe 25-row chunks). Click again to seamlessly continue the next batch (#26–#50, #51–#75…)."
+          text="Pick how many rows to check on each click (runs automatically in safe 25-row chunks). Click again to seamlessly continue the next batch (#26–#50, #51–#75…)."
         >
           <select
             aria-label="Enrichment batch size"
@@ -413,16 +390,16 @@ export default function ScholarlyEnrichPanel({
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          disabled={isEnriching || isDownloading || effectiveTotal === 0}
+          disabled={isEnriching || activeTotal === 0}
           onClick={runChunkedEnrich}
-          className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-45 font-medium text-[11px] cursor-pointer"
+          className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white disabled:opacity-45 font-medium text-[11px] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81]"
         >
           {isEnriching ? (
             <Loader2 className="h-3 w-3 animate-spin" />
           ) : (
             <Sparkles className="h-3 w-3" />
           )}
-          <span className="truncate">{isEnriching ? 'Enriching…' : actionLabel}</span>
+          <span className="truncate">{isEnriching ? 'Checking…' : actionLabel}</span>
         </button>
 
         {isEnriching ? (
@@ -437,7 +414,7 @@ export default function ScholarlyEnrichPanel({
           </button>
         ) : (
           nextStartRow > 0 && (
-            <HoverTip side="left" text="Reset enrichment progress back to row #1.">
+            <HoverTip side="left" text="Reset enrichment progress and clear any enriched patches.">
               <button
                 type="button"
                 onClick={handleReset}
@@ -458,7 +435,10 @@ export default function ScholarlyEnrichPanel({
             <span>
               Chunk {progress.done}/{progress.target} ({Math.round((progress.done / Math.max(1, progress.target)) * 100)}%)
             </span>
-            <span>Total done: {enrichedRowCount}/{effectiveTotal}</span>
+            <span>
+              Checked: {totals.checked}/{activeTotal}
+              {enrichedRowCount > 0 ? ` · ${enrichedRowCount} enriched` : ''}
+            </span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-[#E5EAF0] dark:bg-[#252A33] overflow-hidden">
             <div
@@ -477,14 +457,42 @@ export default function ScholarlyEnrichPanel({
         </p>
       )}
 
-      {enrichedRowCount > 0 && (
+      {(hasChecked || enrichedRowCount > 0 || retractions.length > 0) && (
         <div className="pt-1.5 border-t border-[#EBEBEB] dark:border-[#242932] flex flex-col gap-1.5 text-[11px]">
-          <div className="flex items-start gap-1 text-emerald-800 dark:text-emerald-300 font-mono text-[10px]">
-            <CheckCircle2 className="h-3 w-3 shrink-0 mt-0.5" />
-            <span>
-              Enriched {enrichedRowCount.toLocaleString()}/{effectiveTotal.toLocaleString()} rows: +{totals.abstractsAdded} abs · +{totals.doisFound} DOIs · {totals.oaLinksFound} OA PDFs · {totals.doajVerified} DOAJ
-            </span>
-          </div>
+          {enrichedRowCount > 0 ? (
+            <>
+              <div className="flex items-start gap-1 text-emerald-800 dark:text-emerald-300 font-mono text-[10px]">
+                <CheckCircle2 className="h-3 w-3 shrink-0 mt-0.5" />
+                <span>
+                  Enriched {enrichedRowCount.toLocaleString()} of {totals.checked.toLocaleString()} checked: +{totals.abstractsAdded} abs · +{totals.doisFound} DOIs · {totals.oaLinksFound} OA PDFs · {totals.doajVerified} DOAJ
+                  {totals.skippedDeleted > 0
+                    ? ` (${totals.skippedDeleted.toLocaleString()} deleted skipped)`
+                    : ''}
+                </span>
+              </div>
+              <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                Enriched fields are synced into the preview — click <strong>Export</strong> below to download.
+              </p>
+            </>
+          ) : totals.checked > 0 ? (
+            <div className="flex items-start gap-1 text-zinc-600 dark:text-zinc-400 text-[10.5px]">
+              <Info className="h-3 w-3 shrink-0 mt-0.5 text-zinc-400" />
+              <span>
+                Checked {totals.checked.toLocaleString()} active row{totals.checked === 1 ? '' : 's'}
+                {totals.skippedDeleted > 0
+                  ? ` (${totals.skippedDeleted.toLocaleString()} deleted skipped)`
+                  : ''}{' '}
+                — no new metadata found in Open APIs.
+              </span>
+            </div>
+          ) : totals.skippedDeleted > 0 ? (
+            <div className="flex items-start gap-1 text-zinc-600 dark:text-zinc-400 text-[10.5px]">
+              <Info className="h-3 w-3 shrink-0 mt-0.5 text-zinc-400" />
+              <span>
+                Skipped {totals.skippedDeleted.toLocaleString()} deleted row{totals.skippedDeleted === 1 ? '' : 's'} — restore rows to enrich.
+              </span>
+            </div>
+          ) : null}
 
           {retractions.length > 0 && (
             <div className="p-2 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-[10px] space-y-1">
@@ -510,33 +518,6 @@ export default function ScholarlyEnrichPanel({
                 </button>
               )}
             </div>
-          )}
-
-          <button
-            type="button"
-            disabled={
-              isDownloading ||
-              isEnriching ||
-              (effectiveTotal > 0 && (deletedIndices?.length ?? 0) >= effectiveTotal)
-            }
-            onClick={handleDownloadEnriched}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-emerald-700 hover:bg-emerald-800 disabled:opacity-45 text-white font-medium text-[11px] cursor-pointer"
-          >
-            {isDownloading ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Download className="h-3 w-3" />
-            )}
-            <span>
-              {isMarcTarget
-                ? `Download Enriched DSpace CSV (${enrichedRowCount.toLocaleString()})`
-                : `Download Full ${outputFormat.toUpperCase()} (${enrichedRowCount.toLocaleString()} enriched)`}
-            </span>
-          </button>
-          {isMarcTarget && (
-            <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
-              Enriched fields are already synced into MARC21 Preview — use <strong>Export MARC</strong> below to download enriched MARC.
-            </p>
           )}
         </div>
       )}

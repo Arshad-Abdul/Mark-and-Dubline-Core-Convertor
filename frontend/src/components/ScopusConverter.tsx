@@ -1445,8 +1445,11 @@ export default function ScopusConverter({
                   <HoverTip side="left" block heading="DSpace CSV (.csv)" text="Standard DSpace 5–8 batch metadata-import CSV with || multi-value delimiters.">
                     <button
                       type="button"
-                      onClick={() => setOutputFormat('csv')}
-                      className={`w-full rounded py-1 text-xs font-mono cursor-pointer ${
+                      onClick={() => {
+                        setOutputFormat('csv');
+                        setState({ status: 'idle', message: '', recordCount: 0 });
+                      }}
+                      className={`w-full rounded py-1 text-xs font-mono cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                         outputFormat === 'csv'
                           ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
                           : 'text-zinc-600 dark:text-zinc-400'
@@ -1458,8 +1461,11 @@ export default function ScopusConverter({
                   <HoverTip side="left" block heading="Excel Workbook (.xlsx)" text="Formatted Excel file with text-locked cells (preserves DOIs, ISSNs & years cleanly for NAAC/NIRF/Dean review).">
                     <button
                       type="button"
-                      onClick={() => setOutputFormat('xlsx')}
-                      className={`w-full rounded py-1 text-xs font-mono cursor-pointer ${
+                      onClick={() => {
+                        setOutputFormat('xlsx');
+                        setState({ status: 'idle', message: '', recordCount: 0 });
+                      }}
+                      className={`w-full rounded py-1 text-xs font-mono cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                         outputFormat === 'xlsx'
                           ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
                           : 'text-zinc-600 dark:text-zinc-400'
@@ -1497,7 +1503,7 @@ export default function ScopusConverter({
                     type="text"
                     value={collectionHandle}
                     onChange={(e) => handleHandleChange(e.target.value)}
-                    placeholder="e.g. 123456789/42 (leave blank to skip)"
+                    placeholder="e.g. 123456789/42 (optional)"
                     className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400 bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                   />
                 </div>
@@ -1626,12 +1632,10 @@ export default function ScopusConverter({
                 dedupMatchBy={dedupMatchBy}
                 dedupStrategy={dedupStrategy}
                 csvEncoding={csvEncoding}
-                outputFormat={outputFormat}
                 deletedIndices={Array.from(deletedIndices)}
                 customColumns={customColumns}
                 bulkFill={bulkFill}
                 cellEdits={cellEdits}
-                includeColumns={includedColumnsList}
                 onEnrichedPatches={(header, patches, retractedRows) => {
                   const nextOverlay =
                     header.length > 0 && Object.keys(patches).length > 0
@@ -1655,23 +1659,6 @@ export default function ScopusConverter({
                     status: 'done',
                     message: `Marked ${rows.length} retracted paper(s) deleted — excluded from export.`,
                     recordCount: Math.max(0, (preview?.recordCount ?? 0) - deletedIndices.size - rows.length),
-                  });
-                }}
-                onDownloaded={(filename, recordCount) => {
-                  setState({
-                    status: 'done',
-                    message: `Saved enriched ${recordCount.toLocaleString()} records → ${filename}`,
-                    recordCount,
-                  });
-                  onRecordHistory({
-                    id: generateId(),
-                    tool: 'scopus',
-                    filename: `${file.name} (enriched)`,
-                    outputFilename: filename,
-                    outputLabel: outputFormat === 'xlsx' ? 'Enriched DSpace Excel' : 'Enriched DSpace CSV',
-                    recordCount,
-                    warningsCount: 0,
-                    timestamp: Date.now(),
                   });
                 }}
               />
@@ -1776,7 +1763,13 @@ export default function ScopusConverter({
           {preview && (
             <>
               <span>·</span>
-              <span>{preview.recordCount.toLocaleString()} records</span>
+              {deletedIndices.size > 0 ? (
+                <span className="text-rose-700 dark:text-rose-400">
+                  {activeCountForExport.toLocaleString()}/{preview.recordCount.toLocaleString()} active ({deletedIndices.size.toLocaleString()} deleted)
+                </span>
+              ) : (
+                <span>{preview.recordCount.toLocaleString()} records</span>
+              )}
               {editedCellsCount > 0 && (
                 <>
                   <span>·</span>
