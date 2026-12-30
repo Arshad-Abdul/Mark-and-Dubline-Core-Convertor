@@ -6,6 +6,8 @@ import {
   ArrowUpDown,
   BookOpenCheck,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CopyPlus,
   GripVertical,
@@ -16,6 +18,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +27,31 @@ import type { AuthoritySuggestion } from '../api';
 import { arrayMove, copyToClipboard, generateId, REORDER_MIME } from '../utils';
 import { MARC_CONTROL_TAGS, renderMarcLine } from '../utils/marcHighlight';
 import { getMarcTagLabel } from '../constants/marcTags';
+import {
+  applyLeaderMaterialPreset,
+  LDR_BIB_LEVEL_OPTIONS,
+  LDR_CATALOGING_FORM_OPTIONS,
+  LDR_ENCODING_LEVEL_OPTIONS,
+  LDR_ENCODING_OPTIONS,
+  LDR_MATERIAL_PRESETS,
+  LDR_RECORD_STATUS_OPTIONS,
+  LDR_TYPE_OPTIONS,
+  parseLeaderFields,
+  patchLeaderPosition,
+} from '../constants/marcLeader';
+import {
+  autoBuild008FromRecordFields,
+  MARC_008_CONFERENCE_OPTIONS,
+  MARC_008_FORM_OPTIONS,
+  MARC_008_LITERARY_FORM_OPTIONS,
+  MARC_008_NATURE_OPTIONS,
+  MARC_008_PUB_STATUS_OPTIONS,
+  MARC_008_SOURCE_OPTIONS,
+  MARC_COUNTRY_OPTIONS,
+  MARC_LANGUAGE_OPTIONS,
+  parse008Fields,
+  patch008Range,
+} from '../constants/marc008';
 import HoverTip from './HoverTip';
 
 interface MarcBreakerViewProps {
@@ -37,6 +65,8 @@ interface MarcBreakerViewProps {
   onEnrichRecord?: () => void;
   isEnriching?: boolean;
   onDeleteRecord?: () => void;
+  onApplyLeaderToAll?: (leader: string) => void;
+  onApply008ToAll?: (val008: string) => void;
 }
 
 interface EditableSubfield {
@@ -185,6 +215,8 @@ export default function MarcBreakerView({
   onEnrichRecord,
   isEnriching = false,
   onDeleteRecord,
+  onApplyLeaderToAll,
+  onApply008ToAll,
 }: MarcBreakerViewProps) {
   const [editorMode, setEditorMode] = useState<'structured' | 'raw'>('structured');
   const [structured, setStructured] = useState<ParsedRecord>(() => parseMrkToStructured(mrkText));
@@ -509,6 +541,39 @@ export default function MarcBreakerView({
   const [armedSf, setArmedSf] = useState<{ fieldId: string; idx: number } | null>(null);
   const [dragSf, setDragSf] = useState<{ fieldId: string; idx: number } | null>(null);
   const [overSfIdx, setOverSfIdx] = useState<number | null>(null);
+  const [showLdrHelper, setShowLdrHelper] = useState(false);
+  const [open008FieldId, setOpen008FieldId] = useState<string | null>(null);
+
+  const leaderInfo = useMemo(() => parseLeaderFields(structured.leader), [structured.leader]);
+  const has008Field = useMemo(
+    () => structured.fields.some((f) => f.tag === '008'),
+    [structured.fields],
+  );
+
+  const handleCreateAuto008 = () => {
+    const built = autoBuild008FromRecordFields(structured.leader, structured.fields);
+    const newId = generateId();
+    mutateStructured((prev) => {
+      const nextField: EditableField = {
+        id: newId,
+        tag: '008',
+        isControl: true,
+        value: built,
+        ind1: '\\',
+        ind2: '\\',
+        subfields: [],
+      };
+      // Insert in standard control-field position (after 001..007)
+      let insertAt = 0;
+      while (insertAt < prev.fields.length && parseInt(prev.fields[insertAt].tag, 10) < 8) {
+        insertAt += 1;
+      }
+      const nextFields = [...prev.fields];
+      nextFields.splice(insertAt, 0, nextField);
+      return { ...prev, fields: nextFields };
+    });
+    setOpen008FieldId(newId);
+  };
 
   const hasOutOfOrderTags = useMemo(() => {
     const tagNum = (t: string) => {
@@ -890,31 +955,333 @@ export default function MarcBreakerView({
             </div>
           )}
 
-          {/* Leader row (always locked at top per ISO 2709) */}
-          <div className="px-3 py-2 bg-[#FAFAFA] dark:bg-[#171A20] flex items-center gap-2">
-            <span className="w-4 shrink-0" aria-hidden="true" />
-            <span
-              title={getMarcTagLabel('LDR')}
-              className="font-mono text-xs font-semibold text-[#0D6E6E] dark:text-[#5EEAD4] w-16 shrink-0 cursor-help"
-            >
-              =LDR
-            </span>
-            <input
-              type="text"
-              aria-label="MARC Leader"
-              value={structured.leader}
-              onChange={(e) => mutateStructured((prev) => ({ ...prev, leader: e.target.value }))}
-              className="flex-1 min-w-0 font-mono text-xs px-2 py-1 rounded border border-[#E0E0E0] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
-            />
-            <span
-              className={`font-mono text-[10px] shrink-0 tabular-nums ${
-                structured.leader.length === 24
-                  ? 'text-zinc-400'
-                  : 'text-amber-700 dark:text-amber-400 font-semibold'
-              }`}
-            >
-              {structured.leader.length}/24
-            </span>
+          {/* Leader row (always locked at top per ISO 2709) + Interactive LDR Helper */}
+          <div className="bg-[#FAFAFA] dark:bg-[#171A20]">
+            <div className="px-3 py-2 flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <span className="w-4 shrink-0" aria-hidden="true" />
+              <span
+                title={getMarcTagLabel('LDR')}
+                className="font-mono text-xs font-semibold text-[#0D6E6E] dark:text-[#5EEAD4] w-16 shrink-0 cursor-help"
+              >
+                =LDR
+              </span>
+              <input
+                type="text"
+                aria-label="MARC Leader"
+                value={structured.leader}
+                onChange={(e) => mutateStructured((prev) => ({ ...prev, leader: e.target.value }))}
+                className="flex-1 min-w-[200px] font-mono text-xs px-2 py-1 rounded border border-[#E0E0E0] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              />
+              <span
+                className={`font-mono text-[10px] shrink-0 tabular-nums ${
+                  structured.leader.length === 24
+                    ? 'text-zinc-400'
+                    : 'text-amber-700 dark:text-amber-400 font-semibold'
+                }`}
+              >
+                {structured.leader.length}/24
+              </span>
+              <HoverTip
+                side="left"
+                heading="MARC21 Leader (LDR) Visual Helper & Presets"
+                text="Decode and edit Leader positions (Material Type, Bibliographic Level, UTF-8 flag, RDA/AACR2) or apply 1-click presets (Book/eBook, Journal, Thesis, Dataset/Software, Video, Map) without memorizing 24-character offsets."
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowLdrHelper((v) => !v)}
+                  aria-expanded={showLdrHelper}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium shrink-0 cursor-pointer ${
+                    showLdrHelper
+                      ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200'
+                      : !leaderInfo.isUtf8
+                        ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                        : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span className="font-mono text-[10.5px]">
+                    {leaderInfo.matchedPreset
+                      ? `${leaderInfo.typeCode}${leaderInfo.bibLevel}`
+                      : 'LDR'}
+                    {!leaderInfo.isUtf8 ? ' · MARC-8!' : ' · UTF-8'}
+                  </span>
+                  {showLdrHelper ? (
+                    <ChevronUp className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              </HoverTip>
+              {!has008Field && (
+                <HoverTip
+                  side="left"
+                  text="This record has no =008 fixed field (required by Koha for Year, Language & Online facets). Click to auto-generate a valid 40-char =008 and open the 008 Helper."
+                >
+                  <button
+                    type="button"
+                    onClick={handleCreateAuto008}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 text-[10.5px] font-mono font-semibold shrink-0 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>008</span>
+                  </button>
+                </HoverTip>
+              )}
+            </div>
+
+            {showLdrHelper && (
+              <div className="px-3 pb-3 pt-1.5 border-t border-[#EAEAEA] dark:border-[#242932] bg-[#F4F8FC] dark:bg-[#141A22] flex flex-col gap-2.5 text-[11px]">
+                {/* Quick Material Presets */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[10.5px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
+                      1-Click Material Presets (Sets UTF-8 Pos 09 = &lsquo;a&rsquo; &amp; RDA Pos 18 = &lsquo;i&rsquo;)
+                    </span>
+                    <select
+                      aria-label="All MARC21 Leader material presets"
+                      value={leaderInfo.matchedPreset?.id || ''}
+                      onChange={(e) => {
+                        const preset = LDR_MATERIAL_PRESETS.find((p) => p.id === e.target.value);
+                        if (!preset) return;
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: applyLeaderMaterialPreset(prev.leader, preset),
+                        }));
+                      }}
+                      className="px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#181B20] text-[11px] text-zinc-800 dark:text-zinc-200"
+                    >
+                      <option value="">All 15 Material Presets…</option>
+                      {LDR_MATERIAL_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.shortLabel} — {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {LDR_MATERIAL_PRESETS.slice(0, 8).map((p) => {
+                      const active = leaderInfo.matchedPreset?.id === p.id && leaderInfo.isUtf8;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          title={`${p.label}: ${p.useCase}`}
+                          onClick={() =>
+                            mutateStructured((prev) => ({
+                              ...prev,
+                              leader: applyLeaderMaterialPreset(prev.leader, p),
+                            }))
+                          }
+                          className={`px-2 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors ${
+                            active
+                              ? 'border-[#0F4C81] dark:border-blue-500 bg-[#0F4C81] dark:bg-blue-600 text-white font-semibold'
+                              : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#1B1E23] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
+                          }`}
+                        >
+                          {p.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Individual Position Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] font-mono text-zinc-500">Pos 05 · Record Status</span>
+                    <select
+                      aria-label="Leader position 05 record status"
+                      value={leaderInfo.status}
+                      onChange={(e) =>
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: patchLeaderPosition(prev.leader, 5, e.target.value),
+                        }))
+                      }
+                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                    >
+                      {!LDR_RECORD_STATUS_OPTIONS.some((o) => o.code === leaderInfo.status) && (
+                        <option value={leaderInfo.status}>{leaderInfo.status} — Custom</option>
+                      )}
+                      {LDR_RECORD_STATUS_OPTIONS.map((o) => (
+                        <option key={o.code} value={o.code}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] font-mono text-zinc-500">Pos 06 · Type of Record</span>
+                    <select
+                      aria-label="Leader position 06 type of record"
+                      value={leaderInfo.typeCode}
+                      onChange={(e) =>
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: patchLeaderPosition(prev.leader, 6, e.target.value),
+                        }))
+                      }
+                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                    >
+                      {!LDR_TYPE_OPTIONS.some((o) => o.code === leaderInfo.typeCode) && (
+                        <option value={leaderInfo.typeCode}>{leaderInfo.typeCode} — Custom</option>
+                      )}
+                      {LDR_TYPE_OPTIONS.map((o) => (
+                        <option key={o.code} value={o.code}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] font-mono text-zinc-500">Pos 07 · Bibliographic Level</span>
+                    <select
+                      aria-label="Leader position 07 bibliographic level"
+                      value={leaderInfo.bibLevel}
+                      onChange={(e) =>
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: patchLeaderPosition(prev.leader, 7, e.target.value),
+                        }))
+                      }
+                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                    >
+                      {!LDR_BIB_LEVEL_OPTIONS.some((o) => o.code === leaderInfo.bibLevel) && (
+                        <option value={leaderInfo.bibLevel}>{leaderInfo.bibLevel} — Custom</option>
+                      )}
+                      {LDR_BIB_LEVEL_OPTIONS.map((o) => (
+                        <option key={o.code} value={o.code}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] font-mono text-zinc-500">Pos 09 · Character Coding</span>
+                    <select
+                      aria-label="Leader position 09 character coding"
+                      value={leaderInfo.encoding}
+                      onChange={(e) =>
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: patchLeaderPosition(prev.leader, 9, e.target.value),
+                        }))
+                      }
+                      className={`px-2 py-1 rounded border text-[11px] ${
+                        !leaderInfo.isUtf8
+                          ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                          : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100'
+                      }`}
+                    >
+                      {!LDR_ENCODING_OPTIONS.some((o) => o.code === leaderInfo.encoding) && (
+                        <option value={leaderInfo.encoding}>{leaderInfo.encoding} — Custom</option>
+                      )}
+                      {LDR_ENCODING_OPTIONS.map((o) => (
+                        <option key={o.code} value={o.code}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] font-mono text-zinc-500">Pos 17 · Encoding Level</span>
+                    <select
+                      aria-label="Leader position 17 encoding level"
+                      value={leaderInfo.encodingLevel}
+                      onChange={(e) =>
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: patchLeaderPosition(prev.leader, 17, e.target.value),
+                        }))
+                      }
+                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                    >
+                      {!LDR_ENCODING_LEVEL_OPTIONS.some((o) => o.code === leaderInfo.encodingLevel) && (
+                        <option value={leaderInfo.encodingLevel}>
+                          {leaderInfo.encodingLevel} — Custom
+                        </option>
+                      )}
+                      {LDR_ENCODING_LEVEL_OPTIONS.map((o) => (
+                        <option key={o.code} value={o.code}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] font-mono text-zinc-500">Pos 18 · Cataloging Form</span>
+                    <select
+                      aria-label="Leader position 18 descriptive cataloging form"
+                      value={leaderInfo.catalogingForm}
+                      onChange={(e) =>
+                        mutateStructured((prev) => ({
+                          ...prev,
+                          leader: patchLeaderPosition(prev.leader, 18, e.target.value),
+                        }))
+                      }
+                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                    >
+                      {!LDR_CATALOGING_FORM_OPTIONS.some((o) => o.code === leaderInfo.catalogingForm) && (
+                        <option value={leaderInfo.catalogingForm}>
+                          {leaderInfo.catalogingForm} — Custom
+                        </option>
+                      )}
+                      {LDR_CATALOGING_FORM_OPTIONS.map((o) => (
+                        <option key={o.code} value={o.code}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {/* Live Byte Offset & Koha UTF-8 Hint */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#DDE6F0] dark:border-[#242C38] text-[10.5px] text-zinc-600 dark:text-zinc-400">
+                  <span>
+                    Pos 00–04 (<code className="font-mono">{leaderInfo.lengthStr}</code>) &amp; Pos 12–16 (
+                    <code className="font-mono">{leaderInfo.baseAddressStr}</code>):{' '}
+                    {leaderInfo.isPlaceholderLength
+                      ? 'Text placeholders — exact byte lengths auto-compute on .mrc export.'
+                      : 'Stored ISO 2709 byte offsets — automatically recalculated on .mrc export.'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {!leaderInfo.isUtf8 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          mutateStructured((prev) => ({
+                            ...prev,
+                            leader: patchLeaderPosition(prev.leader, 9, 'a'),
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium text-[10.5px] cursor-pointer"
+                      >
+                        Fix UTF-8 (Pos 09 = a)
+                      </button>
+                    )}
+                    {onApplyLeaderToAll && (
+                      <HoverTip
+                        side="left"
+                        text="Applies these exact Leader positions (Material Type, Status, UTF-8, RDA) as a Batch Rule across ALL records in this file — preserving every record's own byte offsets."
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onApplyLeaderToAll(structured.leader)}
+                          className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#1B1E23] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white font-medium text-[10.5px] cursor-pointer"
+                        >
+                          Apply this LDR to All Records →
+                        </button>
+                      </HoverTip>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Variable & Control field occurrences */}
@@ -1069,6 +1436,34 @@ export default function MarcBreakerView({
 
                   {/* Per-occurrence quick actions */}
                   <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                    {field.tag === '008' && (() => {
+                      const info008 = parse008Fields(field.value);
+                      const is008Open = open008FieldId === field.id;
+                      return (
+                        <HoverTip
+                          side="left"
+                          heading="MARC21 =008 Fixed Field Visual Helper"
+                          text="Visually edit 40-char 008 positions (Pub Year, Country, Print/Online Form, Language, Thesis/Conference/Fiction) or auto-fill from 264/856/041 without breaking character alignment."
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setOpen008FieldId(is008Open ? null : field.id)}
+                            aria-expanded={is008Open}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono font-medium cursor-pointer ${
+                              is008Open
+                                ? 'border-[#0F4C81] dark:border-blue-500 bg-[#0F4C81] text-white'
+                                : !info008.isValidLength
+                                  ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 font-semibold'
+                                  : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81]'
+                            }`}
+                          >
+                            <SlidersHorizontal className="h-2.5 w-2.5" />
+                            <span>{info008.summaryPill}</span>
+                          </button>
+                        </HoverTip>
+                      );
+                    })()}
+
                     {!field.isControl &&
                       (field.tag === '100' ||
                         field.tag === '700' ||
@@ -1152,6 +1547,291 @@ export default function MarcBreakerView({
                     </button>
                   </div>
                 </div>
+
+                {/* Interactive 40-Char =008 Visual Fixed-Field Helper Drawer */}
+                {field.tag === '008' && open008FieldId === field.id && (() => {
+                  const info008 = parse008Fields(field.value);
+                  return (
+                    <div className="mx-3 mb-2 p-2.5 rounded border border-[#0F4C81]/35 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#141A22] flex flex-col gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[10.5px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
+                          =008 Fixed-Length Data Elements ({info008.rawLength}/40 chars)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const rebuilt = autoBuild008FromRecordFields(
+                                structured.leader,
+                                structured.fields,
+                              );
+                              handleUpdateField(field.id, { value: rebuilt });
+                            }}
+                            className="px-2 py-0.5 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 text-white font-medium text-[10.5px] cursor-pointer"
+                          >
+                            Auto-Fill 008 from Record
+                          </button>
+                          {onApply008ToAll && (
+                            <HoverTip
+                              side="left"
+                              text="Queues a Batch 008 rule applying this record's Country (15–17), Form (23), Language (35–37) & Nature (24) across ALL records while preserving each record's own publication year."
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onApply008ToAll(info008.raw40)}
+                                className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#1B1E23] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white font-medium text-[10.5px] cursor-pointer"
+                              >
+                                Apply Country/Form/Lang to All →
+                              </button>
+                            </HoverTip>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 06 · Pub Date Status</span>
+                          <select
+                            aria-label="008 position 06 publication status"
+                            value={info008.pubStatus}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 6, e.target.value, 1),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_008_PUB_STATUS_OPTIONS.some((o) => o.code === info008.pubStatus) && (
+                              <option value={info008.pubStatus}>{info008.pubStatus} — Custom</option>
+                            )}
+                            {MARC_008_PUB_STATUS_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 07–10 · Date 1 (Pub Year)</span>
+                          <input
+                            type="text"
+                            aria-label="008 position 07-10 date 1"
+                            maxLength={4}
+                            value={info008.date1.trim()}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(
+                                  field.value,
+                                  7,
+                                  e.target.value.replace(/[^0-9u ]/gi, ''),
+                                  4,
+                                ),
+                              })
+                            }
+                            placeholder="e.g. 2025"
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 11–14 · Date 2 (End / 9999)</span>
+                          <input
+                            type="text"
+                            aria-label="008 position 11-14 date 2"
+                            maxLength={4}
+                            value={info008.date2.trim()}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(
+                                  field.value,
+                                  11,
+                                  e.target.value.replace(/[^0-9u ]/gi, ''),
+                                  4,
+                                ),
+                              })
+                            }
+                            placeholder="blank or 9999"
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          />
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 15–17 · Country / Place</span>
+                          <select
+                            aria-label="008 position 15-17 country"
+                            value={info008.country}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 15, e.target.value, 3),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_COUNTRY_OPTIONS.some((o) => o.code === info008.country) && (
+                              <option value={info008.country}>
+                                {info008.country.trim() || '(blank)'} — Custom
+                              </option>
+                            )}
+                            {MARC_COUNTRY_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 23 · Form of Item</span>
+                          <select
+                            aria-label="008 position 23 form of item"
+                            value={info008.formOfItem}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 23, e.target.value, 1),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_008_FORM_OPTIONS.some((o) => o.code === info008.formOfItem) && (
+                              <option value={info008.formOfItem}>{info008.formOfItem} — Custom</option>
+                            )}
+                            {MARC_008_FORM_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 35–37 · Language (Koha)</span>
+                          <select
+                            aria-label="008 position 35-37 language"
+                            value={info008.language}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 35, e.target.value, 3),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_LANGUAGE_OPTIONS.some((o) => o.code === info008.language) && (
+                              <option value={info008.language}>
+                                {info008.language.trim() || '(blank)'} — Custom
+                              </option>
+                            )}
+                            {MARC_LANGUAGE_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 24 · Nature (Thesis/Ref)</span>
+                          <select
+                            aria-label="008 position 24 nature of contents"
+                            value={info008.natureOfContents}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 24, e.target.value, 1),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_008_NATURE_OPTIONS.some((o) => o.code === info008.natureOfContents) && (
+                              <option value={info008.natureOfContents}>
+                                {info008.natureOfContents} — Custom
+                              </option>
+                            )}
+                            {MARC_008_NATURE_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 29 · Conference</span>
+                          <select
+                            aria-label="008 position 29 conference"
+                            value={info008.conference}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 29, e.target.value, 1),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_008_CONFERENCE_OPTIONS.some((o) => o.code === info008.conference) && (
+                              <option value={info008.conference}>{info008.conference} — Custom</option>
+                            )}
+                            {MARC_008_CONFERENCE_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 33 · Literary Form</span>
+                          <select
+                            aria-label="008 position 33 literary form"
+                            value={info008.literaryForm}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 33, e.target.value, 1),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_008_LITERARY_FORM_OPTIONS.some((o) => o.code === info008.literaryForm) && (
+                              <option value={info008.literaryForm}>{info008.literaryForm} — Custom</option>
+                            )}
+                            {MARC_008_LITERARY_FORM_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-mono text-zinc-500">Pos 39 · Cataloging Source</span>
+                          <select
+                            aria-label="008 position 39 cataloging source"
+                            value={info008.catalogingSource}
+                            onChange={(e) =>
+                              handleUpdateField(field.id, {
+                                value: patch008Range(field.value, 39, e.target.value, 1),
+                              })
+                            }
+                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                          >
+                            {!MARC_008_SOURCE_OPTIONS.some((o) => o.code === info008.catalogingSource) && (
+                              <option value={info008.catalogingSource}>
+                                {info008.catalogingSource} — Custom
+                              </option>
+                            )}
+                            {MARC_008_SOURCE_OPTIONS.map((o) => (
+                              <option key={o.code} value={o.code}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="px-2 py-1 rounded bg-white dark:bg-[#181B20] border border-[#DDE6F0] dark:border-[#242C38] font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto whitespace-pre">
+                        =008  {info008.raw40}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Inline Authority & Linked Data Lookup Drawer (LCNAF / LCSH / VIAF / OCLC FAST / Wikidata) */}
                 {authFieldId === field.id && (

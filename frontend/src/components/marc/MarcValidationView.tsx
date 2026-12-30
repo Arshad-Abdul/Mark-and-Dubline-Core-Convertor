@@ -76,9 +76,21 @@ export default function MarcValidationView({
   const fullRange = computeRange(enrichCursor.full);
   const doabRange = computeRange(enrichCursor.doab);
   const viafRange = computeRange(enrichCursor.viaf);
+  const fullAllChecked = preview.recordCount > 0 && enrichCursor.full >= preview.recordCount;
+  const doabAllChecked = preview.recordCount > 0 && enrichCursor.doab >= preview.recordCount;
+  const viafAllChecked = preview.recordCount > 0 && enrichCursor.viaf >= preview.recordCount;
 
-  const rangeLabel = (r: { start: number; end: number; indices: number[] }, verb: string) => {
+  const rangeLabel = (
+    r: { start: number; end: number; indices: number[] },
+    verb: string,
+    allDone: boolean,
+  ) => {
     if (preview.recordCount === 0) return verb;
+    if (allDone) {
+      return batchSize === 'all' || preview.recordCount <= Number(batchSize)
+        ? `Re-check All (${preview.recordCount.toLocaleString()})`
+        : `Re-check #1–#${r.end}`;
+    }
     if (batchSize === 'all' && r.start === 0) return `${verb} All (${preview.recordCount.toLocaleString()})`;
     if (r.start > 0) return `${verb} Next ${r.indices.length} (#${r.start + 1}–#${r.end})`;
     return `${verb} #1–#${r.end}`;
@@ -186,14 +198,14 @@ export default function MarcValidationView({
               ) : (
                 <BookOpenCheck className="h-3 w-3 text-[#0F4C81] dark:text-blue-400" />
               )}
-              <span>{rangeLabel(fullRange, 'Enrich')}</span>
+              <span>{rangeLabel(fullRange, 'Enrich', fullAllChecked)}</span>
             </button>
           </HoverTip>
 
           <HoverTip
             side="bottom"
-            heading="Tag Open Access Books (DOAB)"
-            text="Checks this batch against the Directory of Open Access Books (DOAB) and automatically adds 506 Open Access status, 540 Creative Commons license, and verified free 856$u links."
+            heading="Tag Open Access Books (Unpaywall / DOAB)"
+            text="Checks this batch via Unpaywall (indexing DOAB & OAPEN) + CrossRef DOI resolution and automatically adds 506 Open Access status, 540 Creative Commons license, and verified free 856$u links."
           >
             <button
               type="button"
@@ -201,7 +213,13 @@ export default function MarcValidationView({
               onClick={() => onEnrichBatch(doabRange.indices, { doabOnly: true })}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-emerald-600 disabled:opacity-45 cursor-pointer"
             >
-              <span>{doabRange.start > 0 ? `DOAB #${doabRange.start + 1}–#${doabRange.end}` : 'Tag OA (DOAB)'}</span>
+              <span>
+                {doabAllChecked
+                  ? 'Re-check OA'
+                  : doabRange.start > 0
+                    ? `OA #${doabRange.start + 1}–#${doabRange.end}`
+                    : 'Tag OA (Unpaywall/DOAB)'}
+              </span>
             </button>
           </HoverTip>
 
@@ -216,7 +234,13 @@ export default function MarcValidationView({
               onClick={() => onEnrichBatch(viafRange.indices, { standardizeAuthors: true })}
               className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
             >
-              <span>{viafRange.start > 0 ? `VIAF #${viafRange.start + 1}–#${viafRange.end}` : 'Authors (VIAF)'}</span>
+              <span>
+                {viafAllChecked
+                  ? 'Re-check VIAF'
+                  : viafRange.start > 0
+                    ? `VIAF #${viafRange.start + 1}–#${viafRange.end}`
+                    : 'Authors (VIAF)'}
+              </span>
             </button>
           </HoverTip>
 

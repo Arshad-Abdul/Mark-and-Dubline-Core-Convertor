@@ -1624,7 +1624,7 @@ export default function CitationConverter({
                           maxLength={4}
                           value={liveYearFrom}
                           onChange={(e) => setLiveYearFrom(e.target.value.replace(/[^\d]/g, ''))}
-                          placeholder="From (e.g. 2024)"
+                          placeholder="From (2024)"
                           className="w-24 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         />
                         <span>–</span>
@@ -1634,7 +1634,7 @@ export default function CitationConverter({
                           maxLength={4}
                           value={liveYearTo}
                           onChange={(e) => setLiveYearTo(e.target.value.replace(/[^\d]/g, ''))}
-                          placeholder="To (e.g. 2026)"
+                          placeholder="To (2026)"
                           className="w-24 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         />
                       </label>

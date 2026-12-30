@@ -155,7 +155,10 @@ export async function buildMarcFromDelimitedMapping(
   {
     mappings = [],
     generateLeader = true,
+    leaderMaterial = 'am',
     generate008 = true,
+    defaultLanguage = 'eng',
+    defaultCountry = 'auto',
     generateRda = true,
     fix245Indicators = true,
     kohaItemType942c = '',
@@ -415,8 +418,11 @@ export async function buildMarcFromDelimitedMapping(
       }
     }
 
+    const cleanMat = /^[a-z]{2}$/i.test(String(leaderMaterial || '').trim())
+      ? String(leaderMaterial).trim().toLowerCase()
+      : 'am';
     return {
-      leader: generateLeader ? '00000nam a2200000 i 4500' : '',
+      leader: generateLeader ? `00000n${cleanMat} a2200000 i 4500` : '',
       fields: sortFields(fields),
     };
   };
@@ -535,7 +541,25 @@ export async function buildMarcFromDelimitedMapping(
 
   const postOps = [];
   if (generateLeader) postOps.push({ type: 'normalizeLeader' });
-  if (generate008) postOps.push({ type: 'generate008' });
+  if (generate008) {
+    const cleanLang = /^[a-z]{3}$/i.test(String(defaultLanguage || '').trim())
+      ? String(defaultLanguage).trim().toLowerCase()
+      : 'eng';
+    const rawCountry = String(defaultCountry || 'auto');
+    const isAutoCountry = rawCountry.trim().toLowerCase() === 'auto' || rawCountry.trim() === '';
+    postOps.push({
+      type: 'set008',
+      mode: 'missingOnly',
+      pubStatus: 'auto',
+      date1Mode: 'auto',
+      date2Mode: 'auto',
+      countryMode: isAutoCountry ? 'auto' : 'fixed',
+      countryCode: isAutoCountry ? 'xx ' : rawCountry,
+      formMode: 'auto',
+      languageMode: 'auto',
+      defaultLanguage: cleanLang,
+    });
+  }
   if (generateRda) postOps.push({ type: 'generateRda' });
   if (fix245Indicators) postOps.push({ type: 'fixIndicators' });
 

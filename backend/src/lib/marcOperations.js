@@ -248,28 +248,141 @@ function normalizeIsbnSubfieldValue(rawVal) {
   return `${normalized}${cleanTrailing}`;
 }
 
-function buildGenerated008(record) {
+const COUNTRY_PLACE_PATTERNS = [
+  [/\b(new\s+delhi|delhi|mumbai|bombay|hyderabad|bengaluru|bangalore|chennai|madras|kolkata|calcutta|pune|jaipur|lucknow|chandigarh|noida|gurgaon|gurugram|ahmedabad|kochi|thiruvananthapuram|varanasi|patna|bhopal|indore|india)\b/i, 'ii '],
+  [/\b(new\s+york|ithaca|albany|rochester|syracuse|buffalo|\bny\b)\b/i, 'nyu'],
+  [/\b(boston|cambridge,?\s*ma|massachusetts|amherst|\bma\b)\b/i, 'mau'],
+  [/\b(chicago|urbana|evanston|illinois|\bil\b)\b/i, 'ilu'],
+  [/\b(berkeley|stanford|los\s+angeles|san\s+francisco|san\s+diego|oakland|thousand\s+oaks|california|\bca\b)\b/i, 'cau'],
+  [/\b(princeton|hoboken|new\s+brunswick|upper\s+saddle\s+river|new\s+jersey|\bnj\b)\b/i, 'nju'],
+  [/\b(philadelphia|pittsburgh|pennsylvania|\bpa\b)\b/i, 'pau'],
+  [/\b(washington,?\s*d\.?c\.?)\b/i, 'dcu'],
+  [/\b(london|oxford|cambridge|manchester|edinburgh|abingdon|basingstoke|chichester|bristol|glasgow|england|united\s+kingdom|\bu\.?k\.?)\b/i, 'enk'],
+  [/\b(berlin|munich|münchen|heidelberg|wiesbaden|frankfurt|stuttgart|hamburg|göttingen|leipzig|germany|deutschland)\b/i, 'gw '],
+  [/\b(amsterdam|dordrecht|leiden|rotterdam|utrecht|netherlands|holland)\b/i, 'ne '],
+  [/\b(cham|basel|geneva|zurich|zürich|bern|lausanne|switzerland)\b/i, 'sz '],
+  [/\b(paris|lyon|marseille|france)\b/i, 'fr '],
+  [/\b(singapore)\b/i, 'si '],
+  [/\b(tokyo|kyoto|osaka|japan)\b/i, 'ja '],
+  [/\b(beijing|shanghai|hong\s+kong|china)\b/i, 'cc '],
+  [/\b(toronto|montreal|ottawa|vancouver|waterloo|canada)\b/i, 'xxc'],
+  [/\b(sydney|melbourne|canberra|brisbane|australia)\b/i, 'at '],
+  [/\b(united\s+states|\bu\.?s\.?a\.?)\b/i, 'xxu'],
+];
+
+export function detectCountryCodeFromRecord(record) {
+  const fields = record?.fields || [];
+  const placeParts = [];
+  for (const tag of ['264', '260']) {
+    for (const f of fields) {
+      if (f.tag !== tag || !Array.isArray(f.subfields)) continue;
+      for (const sf of f.subfields) {
+        if (sf.code === 'a' && sf.value) placeParts.push(sf.value);
+      }
+    }
+  }
+  const combined = placeParts.join(' ');
+  if (!combined.trim()) return 'xx ';
+  for (const [rx, code] of COUNTRY_PLACE_PATTERNS) {
+    if (rx.test(combined)) return code;
+  }
+  return 'xx ';
+}
+
+function padFixed(str, len, fill = ' ') {
+  return String(str ?? '').padEnd(len, fill).slice(0, len);
+}
+
+function extractPubYearFromRecord(record) {
+  const fields = record?.fields || [];
+  const f264c = fields.find((f) => f.tag === '264')?.subfields?.find((s) => s.code === 'c')?.value || '';
+  const f260c = fields.find((f) => f.tag === '260')?.subfields?.find((s) => s.code === 'c')?.value || '';
+  const yearMatch = `${f264c} ${f260c}`.match(/\b(1[789]\d{2}|20\d{2})\b/);
+  return yearMatch ? yearMatch[1] : '';
+}
+
+function buildGenerated008(record, opts = {}) {
   const now = new Date();
   const yy = String(now.getUTCFullYear()).slice(-2);
   const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(now.getUTCDate()).padStart(2, '0');
   const dateEntered = `${yy}${mm}${dd}`;
 
-  const fields = record.fields || [];
-  const f264c = fields.find((f) => f.tag === '264')?.subfields?.find((s) => s.code === 'c')?.value || '';
-  const f260c = fields.find((f) => f.tag === '260')?.subfields?.find((s) => s.code === 'c')?.value || '';
-  const yearMatch = `${f264c} ${f260c}`.match(/\b(1[789]\d{2}|20\d{2})\b/);
-  const pubType = yearMatch ? 's' : 'n';
-  const pubYear = yearMatch ? yearMatch[1] : '    ';
+  const ldr = String(record?.leader || '');
+  const ldrType = ldr[6] || 'a';
+  const ldrLevel = ldr[7] || 'm';
+  const isSerial = ldrLevel === 's';
+  const isThesis = ldrType === 't';
 
-  const formOfItem = isOnlineRecord(record) ? 'o' : ' ';
-  const lang = getRecordLanguage(record) || 'eng';
-  const lang3 = lang.padEnd(3, ' ').slice(0, 3);
+  const autoYear = extractPubYearFromRecord(record);
+  let pubType =
+    opts.pubStatus && opts.pubStatus !== 'keep' && opts.pubStatus !== 'auto'
+      ? String(opts.pubStatus)[0]
+      : isSerial
+        ? 'c'
+        : autoYear
+          ? 's'
+          : 'n';
 
-  // Exact 40-char MARC21 Books 008:
-  // 00-05 date(6) | 06 type(1) | 07-10 date1(4) | 11-14 date2(4) | 15-17 place(3)
-  // 18-22 ill/aud(5) | 23 form(1) | 24-34 cont/misc(11) | 35-37 lang(3) | 38-39 mod/src(2)
-  return `${dateEntered}${pubType}${pubYear}    xx      ${formOfItem}           ${lang3} d`;
+  let date1 = autoYear || '    ';
+  if (opts.date1Mode === 'fixed' && opts.date1Value) {
+    date1 = padFixed(String(opts.date1Value).replace(/[^0-9u ]/gi, ''), 4, ' ');
+  }
+  if (pubType === 'n' && /\d{4}/.test(date1)) pubType = 's';
+
+  let date2 = isSerial || pubType === 'c' ? '9999' : '    ';
+  if (opts.date2Mode === 'fixed' && opts.date2Value !== undefined) {
+    date2 = padFixed(String(opts.date2Value).replace(/[^0-9u ]/gi, ''), 4, ' ');
+  }
+
+  let country = 'xx ';
+  if (opts.countryMode === 'fixed' && opts.countryCode) {
+    country = padFixed(String(opts.countryCode).toLowerCase(), 3, ' ');
+  } else if (opts.countryMode === 'auto' || opts.autoCountry) {
+    country = detectCountryCodeFromRecord(record);
+  }
+
+  let formOfItem = isOnlineRecord(record) ? 'o' : ' ';
+  if (opts.formMode === 'o' || opts.formMode === ' ') {
+    formOfItem = opts.formMode;
+  }
+
+  const defaultLang =
+    opts.defaultLanguage && /^[a-z]{3}$/i.test(String(opts.defaultLanguage).trim())
+      ? String(opts.defaultLanguage).trim().toLowerCase()
+      : 'eng';
+  let lang = getRecordLanguage(record) || defaultLang;
+  if (opts.languageMode === 'fixed' && opts.languageCode) {
+    const cleanLang = String(opts.languageCode).trim().toLowerCase();
+    if (cleanLang) lang = cleanLang;
+  }
+  const lang3 = padFixed(lang, 3, ' ');
+
+  const chars = `${dateEntered}${pubType}${date1}${date2}${country}     ${formOfItem}           ${lang3} d`
+    .padEnd(40, ' ')
+    .slice(0, 40)
+    .split('');
+
+  // Pos 24: Nature of contents (e.g. 'm' = Thesis/dissertation, 'b' = Bibliography, 'f' = Handbook)
+  if (opts.natureOfContents && opts.natureOfContents !== 'keep') {
+    chars[24] = opts.natureOfContents === 'clear' ? ' ' : String(opts.natureOfContents)[0];
+  } else if (isThesis) {
+    chars[24] = 'm';
+  }
+  // Pos 29: Conference publication (0/1)
+  if (opts.conference === '0' || opts.conference === '1') {
+    chars[29] = opts.conference;
+  }
+  // Pos 33: Literary form (0 = Non-fiction, 1 = Fiction)
+  if (opts.literaryForm === '0' || opts.literaryForm === '1') {
+    chars[33] = opts.literaryForm;
+  }
+  // Pos 39: Cataloging source ('d' = Other/Local, 'c' = Cooperative, ' ' = National)
+  if (opts.catalogingSource && opts.catalogingSource !== 'keep') {
+    chars[39] = String(opts.catalogingSource)[0];
+  }
+
+  return chars.join('');
 }
 
 /**
@@ -1291,6 +1404,185 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
           const nextLeader = chars.join('');
           if (nextLeader !== orig) {
             rec.leader = nextLeader;
+            stats.fieldsModified += 1;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'setLeader': {
+        const targetScope = ['all', 'selected', 'nonUtf8', 'matchType'].includes(op.targetScope)
+          ? op.targetScope
+          : 'all';
+        const targetOrigSet = Array.isArray(op.targetOrigIndices)
+          ? new Set(op.targetOrigIndices.map((n) => parseInt(String(n), 10)).filter((n) => !Number.isNaN(n)))
+          : null;
+        const matchTypeCode = String(op.matchTypeCode || '').trim();
+        const matchBibLevel = String(op.matchBibLevel || '').trim();
+
+        const keepOrChar = (val) => {
+          if (val === undefined || val === null || val === '' || val === 'keep') return null;
+          return String(val)[0];
+        };
+
+        const setStatus = keepOrChar(op.status);
+        const setType = keepOrChar(op.typeCode);
+        const setLevel = keepOrChar(op.bibLevel);
+        const setEncoding = op.encoding === ' ' ? ' ' : keepOrChar(op.encoding);
+        const setEncLevel = op.encodingLevel === ' ' ? ' ' : keepOrChar(op.encodingLevel);
+        const setCatForm = op.catalogingForm === ' ' ? ' ' : keepOrChar(op.catalogingForm);
+
+        items.forEach(({ rec, origIdx }) => {
+          const orig = rec.leader || '';
+          const padded = (orig || '00000nam a2200000 i 4500').padEnd(24, ' ').slice(0, 24);
+
+          if (targetScope === 'selected' && (!targetOrigSet || !targetOrigSet.has(origIdx))) return;
+          if (targetScope === 'nonUtf8' && padded[9] === 'a') return;
+          if (targetScope === 'matchType') {
+            if (matchTypeCode && padded[6] !== matchTypeCode[0]) return;
+            if (matchBibLevel && padded[7] !== matchBibLevel[0]) return;
+          }
+
+          const chars = padded.split('');
+          for (let p = 0; p < 5; p += 1) {
+            if (!/\d/.test(chars[p])) chars[p] = '0';
+          }
+          for (let p = 12; p < 17; p += 1) {
+            if (!/\d/.test(chars[p])) chars[p] = '0';
+          }
+          if (setStatus !== null) chars[5] = setStatus;
+          if (setType !== null) chars[6] = setType;
+          if (setLevel !== null) chars[7] = setLevel;
+          if (setEncoding !== null) chars[9] = setEncoding;
+          if (chars[10] === ' ') chars[10] = '2';
+          if (chars[11] === ' ') chars[11] = '2';
+          if (setEncLevel !== null) chars[17] = setEncLevel;
+          if (setCatForm !== null) chars[18] = setCatForm;
+          chars[20] = '4';
+          chars[21] = '5';
+          chars[22] = '0';
+          chars[23] = '0';
+
+          const nextLeader = chars.join('');
+          if (nextLeader !== orig) {
+            rec.leader = nextLeader;
+            stats.fieldsModified += 1;
+            modifiedOrigSet.add(origIdx);
+          }
+        });
+        break;
+      }
+
+      case 'set008': {
+        const mode = ['missingOnly', 'updateExisting', 'rebuildAll'].includes(op.mode)
+          ? op.mode
+          : 'updateExisting';
+        const targetScope = op.targetScope === 'selected' ? 'selected' : 'all';
+        const targetOrigSet = Array.isArray(op.targetOrigIndices)
+          ? new Set(op.targetOrigIndices.map((n) => parseInt(String(n), 10)).filter((n) => !Number.isNaN(n)))
+          : null;
+
+        items.forEach(({ rec, origIdx }) => {
+          if (targetScope === 'selected' && (!targetOrigSet || !targetOrigSet.has(origIdx))) return;
+
+          const existingIdx = rec.fields.findIndex((f) => f.tag === '008');
+          const existingVal = existingIdx !== -1 && typeof rec.fields[existingIdx].value === 'string'
+            ? rec.fields[existingIdx].value
+            : '';
+          const hasValid40 = existingIdx !== -1 && existingVal.length === 40;
+
+          if (mode === 'missingOnly' && hasValid40) return;
+
+          let nextVal = '';
+          if (mode === 'rebuildAll' || !hasValid40) {
+            nextVal = buildGenerated008(rec, {
+              pubStatus: op.pubStatus,
+              date1Mode: op.date1Mode,
+              date1Value: op.date1Value,
+              date2Mode: op.date2Mode,
+              date2Value: op.date2Value,
+              countryMode: op.countryMode,
+              countryCode: op.countryCode,
+              autoCountry: op.countryMode === 'auto',
+              formMode: op.formMode,
+              languageMode: op.languageMode,
+              languageCode: op.languageCode,
+              defaultLanguage: op.defaultLanguage,
+              natureOfContents: op.natureOfContents,
+              conference: op.conference,
+              literaryForm: op.literaryForm,
+              catalogingSource: op.catalogingSource,
+            });
+          } else {
+            // Patch ONLY chosen positions inside existing valid 40-char 008
+            const chars = existingVal.split('');
+            const setRange = (start, str) => {
+              for (let i = 0; i < str.length && start + i < 40; i += 1) {
+                chars[start + i] = str[i];
+              }
+            };
+
+            const ldrLevel = String(rec.leader || '')[7] || 'm';
+            const autoYear = extractPubYearFromRecord(rec);
+
+            if (op.pubStatus && op.pubStatus !== 'keep') {
+              chars[6] =
+                op.pubStatus === 'auto'
+                  ? ldrLevel === 's'
+                    ? 'c'
+                    : autoYear
+                      ? 's'
+                      : 'n'
+                  : String(op.pubStatus)[0];
+            }
+            if (op.date1Mode === 'auto' && autoYear) {
+              setRange(7, autoYear);
+            } else if (op.date1Mode === 'fixed' && op.date1Value) {
+              setRange(7, padFixed(String(op.date1Value).replace(/[^0-9u ]/gi, ''), 4, ' '));
+            }
+            if (op.date2Mode === 'auto') {
+              setRange(11, chars[6] === 'c' ? '9999' : '    ');
+            } else if (op.date2Mode === 'fixed' && op.date2Value !== undefined) {
+              setRange(11, padFixed(String(op.date2Value).replace(/[^0-9u ]/gi, ''), 4, ' '));
+            }
+            if (op.countryMode === 'auto') {
+              setRange(15, detectCountryCodeFromRecord(rec));
+            } else if (op.countryMode === 'fixed' && op.countryCode) {
+              setRange(15, padFixed(String(op.countryCode).toLowerCase(), 3, ' '));
+            }
+            if (op.formMode === 'auto') {
+              chars[23] = isOnlineRecord(rec) ? 'o' : ' ';
+            } else if (op.formMode === 'o' || op.formMode === ' ') {
+              chars[23] = op.formMode;
+            }
+            if (op.natureOfContents && op.natureOfContents !== 'keep') {
+              chars[24] = op.natureOfContents === 'clear' ? ' ' : String(op.natureOfContents)[0];
+            }
+            if (op.conference === '0' || op.conference === '1') {
+              chars[29] = op.conference;
+            }
+            if (op.literaryForm === '0' || op.literaryForm === '1') {
+              chars[33] = op.literaryForm;
+            }
+            if (op.languageMode === 'auto') {
+              const autoLang = getRecordLanguage(rec) || op.defaultLanguage || 'eng';
+              setRange(35, padFixed(autoLang.toLowerCase(), 3, ' '));
+            } else if (op.languageMode === 'fixed' && op.languageCode) {
+              setRange(35, padFixed(String(op.languageCode).trim().toLowerCase(), 3, ' '));
+            }
+            if (op.catalogingSource && op.catalogingSource !== 'keep') {
+              chars[39] = String(op.catalogingSource)[0];
+            }
+            nextVal = chars.join('');
+          }
+
+          if (existingIdx === -1) {
+            rec.fields = sortFieldsByTag([...rec.fields, { tag: '008', value: nextVal }]);
+            stats.fieldsAdded += 1;
+            modifiedOrigSet.add(origIdx);
+          } else if (nextVal !== existingVal) {
+            rec.fields[existingIdx] = { tag: '008', value: nextVal };
             stats.fieldsModified += 1;
             modifiedOrigSet.add(origIdx);
           }

@@ -13,6 +13,7 @@ import {
   FilePlus2,
   GitMerge,
   GripVertical,
+  Info,
   Loader2,
   RotateCcw,
   Scissors,
@@ -118,6 +119,23 @@ function detectFormat(filename: string): MarcFormat | null {
   if (ext === 'xml') return 'marcxml';
   if (ext === 'mrc' || ext === 'mrk' || ext === 'csv' || ext === 'xlsx') return ext;
   return null;
+}
+
+function formatMarcExportLabel(fmt: MarcFormat): string {
+  switch (fmt) {
+    case 'mrc':
+      return 'MARC21 (.mrc)';
+    case 'mrk':
+      return 'MARC Breaker (.mrk)';
+    case 'marcxml':
+      return 'MARCXML (.xml)';
+    case 'csv':
+      return 'CSV (.csv)';
+    case 'xlsx':
+      return 'Excel (.xlsx)';
+    default:
+      return String(fmt).toUpperCase();
+  }
 }
 
 function loadSettings(): Settings {
@@ -276,6 +294,7 @@ export default function MarcConverter({
   const [isConverting, setIsConverting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
   // Full-workspace drag overlay & refs
   const [isDragging, setIsDragging] = useState(false);
@@ -1293,6 +1312,7 @@ export default function MarcConverter({
     setIsSplitting(true);
     setError(null);
     setSuccess(null);
+    setInfoNotice(null);
     setLastDeletedBatch([]);
 
     try {
@@ -1446,6 +1466,7 @@ export default function MarcConverter({
     setIsEnriching(true);
     setError(null);
     setSuccess(null);
+    setInfoNotice(null);
     setLastDeletedBatch([]);
 
     const modeKey: 'full' | 'doab' | 'viaf' = flags?.doabOnly
@@ -1454,10 +1475,10 @@ export default function MarcConverter({
         ? 'viaf'
         : 'full';
     const modeLabel = flags?.doabOnly
-      ? 'DOAB Open Access'
+      ? 'Unpaywall / DOAB Open Access'
       : flags?.standardizeAuthors
         ? 'VIAF Authority'
-        : 'LoC / Harvard / OpenLibrary / Google Books / DOAB / CrossRef';
+        : 'LoC / Harvard / OpenLibrary / Google Books / Unpaywall / CrossRef';
 
     const startEpoch = workspaceEpochRef.current;
     const CHUNK_SIZE = 25;
@@ -1526,17 +1547,21 @@ export default function MarcConverter({
 
       if (controller.signal.aborted) {
         if (totalChecked > 0) {
-          setSuccess(
-            `Stopped after ${totalChecked} record(s) — kept ${totalEnriched} enriched record(s).`,
-          );
+          if (totalEnriched > 0) {
+            setSuccess(
+              `Stopped after ${totalChecked} record(s) — kept ${totalEnriched} enriched record(s).`,
+            );
+          } else {
+            setInfoNotice(`Stopped after checking ${totalChecked} record(s) — 0 records needed updates.`);
+          }
         }
       } else if (totalEnriched > 0) {
         setSuccess(
           `Enriched ${totalEnriched} of ${totalChecked} record(s) via ${modeLabel}.`,
         );
       } else {
-        setSuccess(
-          `Checked ${totalChecked} record(s): ${firstReason || `No missing metadata matched in ${modeLabel}.`}`,
+        setInfoNotice(
+          `Checked ${totalChecked} record(s): ${firstReason || `No new metadata found in ${modeLabel}.`}`,
         );
       }
     } catch (err) {
@@ -2749,22 +2774,26 @@ export default function MarcConverter({
             )}
 
             {/* Always-visible inline status / error feedback banner across all center views */}
-            {(error || success) && (
+            {(error || success || infoNotice) && (
               <div
                 role={error ? 'alert' : 'status'}
                 className={`px-3 py-1.5 border-b text-[11px] flex items-center justify-between gap-2 shrink-0 ${
                   error
                     ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
-                    : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                    : success
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                      : 'border-[#D4D4D4] dark:border-[#323842] bg-[#F4F6F9] dark:bg-[#1D2129] text-zinc-700 dark:text-zinc-300'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5 min-w-0">
                   {error ? (
                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
+                  ) : success ? (
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Info className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
                   )}
-                  <span className="truncate">{error || success}</span>
+                  <span className="truncate">{error || success || infoNotice}</span>
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {!error && success && lastDeletedBatch.length > 0 && (
@@ -2782,6 +2811,7 @@ export default function MarcConverter({
                     onClick={() => {
                       setError(null);
                       setSuccess(null);
+                      setInfoNotice(null);
                       setLastDeletedBatch([]);
                     }}
                     aria-label="Dismiss notification"
@@ -2873,6 +2903,51 @@ export default function MarcConverter({
                               `Record #${activeIndex + 1}`,
                           )
                         }
+                        onApplyLeaderToAll={(ldrStr) => {
+                          const padded = ldrStr.padEnd(24, ' ').slice(0, 24);
+                          handleAddOperation({
+                            id: generateId(),
+                            enabled: true,
+                            type: 'setLeader',
+                            targetScope: 'all',
+                            status: padded[5] || 'n',
+                            typeCode: padded[6] || 'a',
+                            bibLevel: padded[7] || 'm',
+                            encoding: padded[9] || 'a',
+                            encodingLevel: padded[17],
+                            catalogingForm: padded[18],
+                            label: `Set LDR (${padded[6]}${padded[7]} · ${padded[9] === 'a' ? 'UTF-8' : 'MARC-8'} · all)`,
+                          });
+                          setRightPane('tools');
+                          setSuccess(
+                            `Queued Batch Leader (${padded[6]}${padded[7]}) across all ${preview.recordCount.toLocaleString()} records — inspect Diff or Undo anytime.`,
+                          );
+                        }}
+                        onApply008ToAll={(val008) => {
+                          const norm = val008.padEnd(40, ' ').slice(0, 40);
+                          const country = norm.slice(15, 18);
+                          const form = norm[23] === 'o' ? 'o' : ' ';
+                          const lang = norm.slice(35, 38).trim() || 'eng';
+                          const nat = norm[24] === ' ' ? 'keep' : norm[24];
+                          handleAddOperation({
+                            id: generateId(),
+                            enabled: true,
+                            type: 'set008',
+                            mode: 'updateExisting',
+                            targetScope: 'all',
+                            countryMode: country.trim() ? 'fixed' : 'keep',
+                            countryCode: country,
+                            formMode: form,
+                            languageMode: 'fixed',
+                            languageCode: lang,
+                            natureOfContents: nat,
+                            label: `Set 008 (${country.trim() || 'xx'}, ${form === 'o' ? 'Online' : 'Print'}, ${lang} · all)`,
+                          });
+                          setRightPane('tools');
+                          setSuccess(
+                            `Queued Batch 008 (${country.trim() || 'xx'}, ${form === 'o' ? 'Online' : 'Print'}, ${lang}) across all ${preview.recordCount.toLocaleString()} records.`,
+                          );
+                        }}
                       />
                     ))}
 
@@ -3154,8 +3229,13 @@ export default function MarcConverter({
                               role="radio"
                               aria-checked={isSelected}
                               disabled={isDisabled}
-                              onClick={() => setSettings((s) => ({ ...s, outputFormat: fmt.id }))}
-                              className={`w-full flex items-center justify-between px-2.5 py-2 rounded border text-left transition-colors ${
+                              onClick={() => {
+                                setSettings((s) => ({ ...s, outputFormat: fmt.id }));
+                                setSuccess(null);
+                                setError(null);
+                                setInfoNotice(null);
+                              }}
+                              className={`w-full flex items-center justify-between px-2.5 py-2 rounded border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                                 isSelected
                                   ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200'
                                   : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200 hover:border-zinc-400'
@@ -3411,7 +3491,7 @@ export default function MarcConverter({
                         <span>
                           {files.length > 1
                             ? `Convert ${files.length} Files (.zip)`
-                            : `Export ${effectiveOutputFormat.toUpperCase()}`}
+                            : `Export ${formatMarcExportLabel(effectiveOutputFormat)}`}
                         </span>
                       </>
                     )}
@@ -3498,6 +3578,13 @@ export default function MarcConverter({
                       <span>{success}</span>
                     </div>
                   )}
+
+                  {infoNotice && !success && !error && (
+                    <div role="status" className="p-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#F4F6F9] dark:bg-[#1D2129] text-zinc-700 dark:text-zinc-300 flex items-start gap-1.5">
+                      <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-zinc-500 dark:text-zinc-400" />
+                      <span>{infoNotice}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3507,7 +3594,12 @@ export default function MarcConverter({
                 <select
                   aria-label="Quick export format"
                   value={effectiveOutputFormat}
-                  onChange={(e) => setSettings((s) => ({ ...s, outputFormat: e.target.value as MarcFormat }))}
+                  onChange={(e) => {
+                    setSettings((s) => ({ ...s, outputFormat: e.target.value as MarcFormat }));
+                    setSuccess(null);
+                    setError(null);
+                    setInfoNotice(null);
+                  }}
                   className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs font-mono text-zinc-800 dark:text-zinc-200"
                 >
                   {FORMATS.map((fmt) => (
@@ -3534,7 +3626,7 @@ export default function MarcConverter({
                       ? batchMode === 'join'
                         ? `Merge → ${effectiveOutputFormat.toUpperCase()}`
                         : `Export ZIP`
-                      : `Export ${effectiveOutputFormat.toUpperCase()}`}
+                      : `Export ${formatMarcExportLabel(effectiveOutputFormat)}`}
                   </span>
                 </button>
               </div>
@@ -3635,6 +3727,9 @@ export default function MarcConverter({
             </button>
           )}
           {success && <span className="text-emerald-700 dark:text-emerald-400">{success}</span>}
+          {infoNotice && !success && !error && (
+            <span className="text-zinc-700 dark:text-zinc-300">{infoNotice}</span>
+          )}
           {error && <span className="text-rose-700 dark:text-rose-400">{error}</span>}
         </div>
       </footer>

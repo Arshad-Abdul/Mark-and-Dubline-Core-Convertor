@@ -26,6 +26,7 @@ import { loadLibraryDefaults } from '../constants/marcPresets';
 import MarcPresetsSection from './marc/MarcPresetsSection';
 import MarcQuickFixesSection from './marc/MarcQuickFixesSection';
 import MarcDeleteRecordsSection from './marc/MarcDeleteRecordsSection';
+import MarcFixedFieldsSection from './marc/MarcFixedFieldsSection';
 import MarcKoha952Section from './marc/MarcKoha952Section';
 import HoverTip from './HoverTip';
 
@@ -57,6 +58,7 @@ interface MarcBatchToolsPanelProps {
 type ToolSection =
   | 'presets'
   | 'quick'
+  | 'fixedFields'
   | 'subfields'
   | 'addDelete'
   | 'deleteRecords'
@@ -1658,7 +1660,16 @@ export default function MarcBatchToolsPanel({
         )}
       </div>
 
-      {/* 6. Upgraded Koha 952 Holdings & Barcode Builder */}
+      {/* 6. Batch Leader (=LDR) & 008 Fixed Fields */}
+      <MarcFixedFieldsSection
+        isOpen={openSection === 'fixedFields'}
+        onToggle={() => toggleSection('fixedFields')}
+        totalRecords={totalRecords}
+        selectedRecordOrigIndices={selectedRecordOrigIndices}
+        onAddOperation={onAddOperation}
+      />
+
+      {/* 7. Upgraded Koha 952 Holdings & Barcode Builder */}
       <MarcKoha952Section
         isOpen={openSection === 'koha'}
         onToggle={() => toggleSection('koha')}

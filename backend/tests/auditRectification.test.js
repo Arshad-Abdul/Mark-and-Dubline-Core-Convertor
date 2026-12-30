@@ -579,4 +579,73 @@ describe('Comprehensive System Deep Audit Rectification Suite', () => {
     expect(enrichRes.stats.modifiedRows).toBe(0);
     expect(enrichRes.header).toEqual(['id', 'dc.title', 'dc.identifier.doi']);
   });
+
+  it('Batch setLeader & set008 ops + Delimited material/language/country work cleanly and preserve byte offsets & 40-char 008', async () => {
+    const recs = parseMarcMnemonic(
+      [
+        '=LDR  00520nmm  2200181   4500\n=008  220207s2022    xx                  eng d\n=245  00$aVendor eBook\n=264  \\1$aNew Delhi :$bOxford,$c2022.\n=856  40$uhttps://example.org/ebook',
+        '=LDR  00610nas a2200205 i 4500\n=245  00$aIndian Journal of Testing\n=264  \\1$aHyderabad :$bIITH Press,$c2020.',
+      ].join('\n\n'),
+    );
+
+    // 1. Batch setLeader: matchType nmm -> nam + UTF-8 + RDA (leaves serial nas untouched!)
+    const { records: ldrUpdated } = applyMarcOperations(recs, [
+      {
+        type: 'setLeader',
+        targetScope: 'matchType',
+        matchTypeCode: 'm',
+        matchBibLevel: 'm',
+        typeCode: 'a',
+        bibLevel: 'm',
+        encoding: 'a',
+        catalogingForm: 'i',
+      },
+    ]);
+    expect(ldrUpdated[0].leader).toBe('00520nam a2200181 i 4500');
+    expect(ldrUpdated[1].leader).toBe('00610nas a2200205 i 4500');
+
+    // 2. Batch set008 updateExisting: auto country from 264$a (New Delhi/Hyderabad -> 'ii '), auto Online/Print, preserve existing 2022 year, build serial 9999 for missing 008
+    const { records: f008Updated } = applyMarcOperations(ldrUpdated, [
+      {
+        type: 'set008',
+        mode: 'updateExisting',
+        countryMode: 'auto',
+        formMode: 'auto',
+        languageMode: 'fixed',
+        languageCode: 'hin',
+      },
+    ]);
+    const v0 = f008Updated[0].fields.find((f) => f.tag === '008').value;
+    const v1 = f008Updated[1].fields.find((f) => f.tag === '008').value;
+    expect(v0).toHaveLength(40);
+    expect(v0.slice(7, 11)).toBe('2022'); // preserved original year
+    expect(v0.slice(15, 18)).toBe('ii '); // New Delhi -> India
+    expect(v0[23]).toBe('o'); // 856$u -> Online
+    expect(v0.slice(35, 38)).toBe('hin');
+    expect(v1).toHaveLength(40);
+    expect(v1[6]).toBe('c'); // serial nas -> continuing
+    expect(v1.slice(7, 15)).toBe('20209999');
+    expect(v1.slice(15, 18)).toBe('ii '); // Hyderabad -> India
+    expect(v1[23]).toBe(' '); // Print
+
+    // 3. Excel/CSV -> MARC honors leaderMaterial (tm thesis), defaultLanguage (tel), defaultCountry (auto -> ii )
+    const csv = 'Title,Place,Year\n"PhD Thesis on AI","Hyderabad","2025"\n';
+    const mapped = await buildMarcFromDelimitedMapping(Buffer.from(csv, 'utf8'), 'theses.csv', {
+      mappings: [
+        { sourceColumn: 'Title', tag: '245', ind1: '0', ind2: '0', subfield: 'a', enabled: true },
+        { sourceColumn: 'Place', tag: '264', ind1: ' ', ind2: '1', subfield: 'a', enabled: true },
+        { sourceColumn: 'Year', tag: '264', ind1: ' ', ind2: '1', subfield: 'c', enabled: true },
+      ],
+      leaderMaterial: 'tm',
+      defaultLanguage: 'tel',
+      defaultCountry: 'auto',
+    });
+    expect(mapped.records[0].leader).toBe('00000ntm a2200000 i 4500');
+    const thesis008 = mapped.records[0].fields.find((f) => f.tag === '008').value;
+    expect(thesis008).toHaveLength(40);
+    expect(thesis008.slice(7, 11)).toBe('2025');
+    expect(thesis008.slice(15, 18)).toBe('ii ');
+    expect(thesis008[24]).toBe('m'); // thesis code auto-set
+    expect(thesis008.slice(35, 38)).toBe('tel');
+  });
 });

@@ -20,6 +20,14 @@ import MarcLinksView from '../components/marc/MarcLinksView';
 import MarcKoha952Section from '../components/marc/MarcKoha952Section';
 import MarcHoldingsView from '../components/marc/MarcHoldingsView';
 import MarcQuickFixesSection from '../components/marc/MarcQuickFixesSection';
+import MarcFixedFieldsSection from '../components/marc/MarcFixedFieldsSection';
+import MarcValidationView from '../components/marc/MarcValidationView';
+import GuidePage from '../components/GuidePage';
+import {
+  applyLeaderMaterialPreset,
+  LDR_MATERIAL_PRESETS,
+  parseLeaderFields,
+} from '../constants/marcLeader';
 import {
   applyPresetToMappings,
   BUILTIN_DELIMITED_PRESETS,
@@ -1074,5 +1082,188 @@ describe('MARC21 Workbench Core UI Components', () => {
     expect(subfieldA.className).not.toContain('ml-1');
     expect(subfieldB.className).toContain('ml-1');
     expect(subfield2.className).toContain('ml-1');
+  });
+
+  it('MarcBreakerView LDR Helper detects legacy MARC-8, applies material preset preserving byte offsets, and saves', () => {
+    const onSaveEdit = vi.fn();
+    const legacyMrk = [
+      '=LDR  00520nam  2200181   4500',
+      '=245  00$aSample Legacy Book',
+    ].join('\n');
+
+    render(
+      <MarcBreakerView
+        recordIndex={0}
+        mrkText={legacyMrk}
+        isManuallyEdited={false}
+        onSaveEdit={onSaveEdit}
+        onRevertEdit={vi.fn()}
+      />,
+    );
+
+    // Flags MARC-8 on pos 09 blank
+    const helperToggle = screen.getByRole('button', { name: /am · MARC-8!/i });
+    fireEvent.click(helperToggle);
+
+    // Apply Thesis / Manuscript (tm) preset -> preserves 00520 & 2200181, upgrades pos 06/07/09/18
+    fireEvent.click(screen.getByRole('button', { name: /Thesis \/ Manuscript \(tm\)/i }));
+    const ldrInput = screen.getByLabelText(/MARC Leader/i) as HTMLInputElement;
+    expect(ldrInput.value).toBe('00520ntm a2200181 i 4500');
+
+    // Verify helper pure functions as well
+    const info = parseLeaderFields('00000nmm a2200000 i 4500');
+    expect(info.isUtf8).toBe(true);
+    expect(info.isPlaceholderLength).toBe(true);
+    expect(info.matchedPreset?.id).toBe('computer');
+    expect(applyLeaderMaterialPreset('00520nmm  2200181   4500', LDR_MATERIAL_PRESETS[0])).toBe(
+      '00520nam a2200181 i 4500',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Apply Changes/i }));
+    expect(onSaveEdit).toHaveBeenCalledTimes(1);
+    expect(onSaveEdit.mock.calls[0][1]).toContain('=LDR  00520ntm a2200181 i 4500');
+  });
+
+  it('MarcValidationView switches to Re-check All once all records are checked and shows honest Unpaywall/DOAB label', () => {
+    const mockPreview = {
+      inputFormat: 'mrk' as const,
+      recordCount: 4,
+      previewCount: 1,
+      warningsCount: 0,
+      warnings: [],
+      detailedWarnings: [],
+      tags: [{ tag: '245', count: 4, label: 'Title Statement' }],
+      tagStats: [],
+      activeRecordIndex: 0,
+      activeRecordMrk: '=LDR  00000nam a2200000 i 4500\n=245  00$aBook',
+      recordSummaries: [],
+      header: ['LDR', '245$a'],
+      labelRow: ['Leader', 'Title'],
+      rows: [['00000nam a2200000 i 4500', 'Book']],
+      duplicateCount: 0,
+    };
+
+    render(
+      <MarcValidationView
+        preview={mockPreview}
+        kohaMode={false}
+        isEnriching={false}
+        enrichProgress={null}
+        enrichCursor={{ full: 4, doab: 0, viaf: 4 }}
+        isExportingQa={false}
+        isQuickFixQueued={() => false}
+        onToggleKohaMode={vi.fn()}
+        onEnrichBatch={vi.fn()}
+        onResetEnrichCursor={vi.fn()}
+        onCancelEnrich={vi.fn()}
+        onDownloadQaReport={vi.fn()}
+        onInspectRecord={vi.fn()}
+        onQuickFix={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /Re-check All \(4\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Tag OA \(Unpaywall\/DOAB\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Re-check VIAF/i })).toBeInTheDocument();
+  });
+
+  it('MarcFixedFieldsSection queues batch setLeader and set008 rules cleanly', () => {
+    const onAddOp = vi.fn();
+    render(
+      <MarcFixedFieldsSection
+        isOpen={true}
+        onToggle={vi.fn()}
+        totalRecords={50}
+        selectedRecordOrigIndices={[0, 2]}
+        onAddOperation={onAddOp}
+      />,
+    );
+
+    // Queue Batch Leader (switch scope to matchType nmm -> nam)
+    fireEvent.change(screen.getByLabelText(/Target Records/i), { target: { value: 'matchType' } });
+    fireEvent.click(screen.getByRole('button', { name: /Queue Batch Leader Rule/i }));
+    expect(onAddOp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'setLeader',
+        targetScope: 'matchType',
+        matchTypeCode: 'm',
+        matchBibLevel: 'm',
+        typeCode: 'a',
+        bibLevel: 'm',
+        encoding: 'a',
+        catalogingForm: 'i',
+      }),
+    );
+
+    // Switch to 008 Fixed Field tab and queue batch 008 update
+    fireEvent.click(screen.getByRole('button', { name: /008 Fixed Field/i }));
+    fireEvent.change(screen.getByLabelText(/Pos 35–37 Language/i), { target: { value: 'fixed' } });
+    fireEvent.change(screen.getByLabelText(/Language Code/i), { target: { value: 'hin' } });
+    fireEvent.click(screen.getByRole('button', { name: /Queue Batch 008 Rule/i }));
+    expect(onAddOp).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'set008',
+        mode: 'updateExisting',
+        countryMode: 'auto',
+        formMode: 'auto',
+        languageMode: 'fixed',
+        languageCode: 'hin',
+      }),
+    );
+  });
+
+  it('MarcBreakerView supports +008 auto-creation, interactive 008 Helper, and Apply LDR to All Records', () => {
+    const onSaveEdit = vi.fn();
+    const onApplyLeaderToAll = vi.fn();
+    const mrkNo008 = [
+      '=LDR  00520nam a2200181 i 4500',
+      '=245  00$aHandbook of Indian History',
+      '=264  \\1$aNew Delhi :$bOUP,$c2025.',
+      '=856  40$uhttps://example.org/ebook',
+    ].join('\n');
+
+    render(
+      <MarcBreakerView
+        recordIndex={0}
+        mrkText={mrkNo008}
+        isManuallyEdited={false}
+        onSaveEdit={onSaveEdit}
+        onRevertEdit={vi.fn()}
+        onApplyLeaderToAll={onApplyLeaderToAll}
+      />,
+    );
+
+    // Click + 008 pill -> creates valid 40-char 008 (2025, ii , Online, eng) and opens helper
+    fireEvent.click(screen.getByRole('button', { name: /^008$/i }));
+    const langSelect = screen.getByLabelText(/008 position 35-37 language/i) as HTMLSelectElement;
+    expect(langSelect.value).toBe('eng');
+    fireEvent.change(langSelect, { target: { value: 'hin' } });
+
+    // Open LDR Helper and click Apply this LDR to All Records
+    fireEvent.click(screen.getByRole('button', { name: /am · UTF-8/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Apply this LDR to All Records/i }));
+    expect(onApplyLeaderToAll).toHaveBeenCalledWith('00520nam a2200181 i 4500');
+
+    // Apply edits and verify exact 40-char 008 with ii , o, hin
+    fireEvent.click(screen.getByRole('button', { name: /Apply Changes/i }));
+    expect(onSaveEdit).toHaveBeenCalledTimes(1);
+    const saved = onSaveEdit.mock.calls[0][1] as string;
+    const line008 = saved.split('\n').find((l) => l.startsWith('=008')) || '';
+    const val008 = line008.slice(6);
+    expect(val008).toHaveLength(40);
+    expect(val008.slice(7, 11)).toBe('2025');
+    expect(val008.slice(15, 18)).toBe('ii ');
+    expect(val008[23]).toBe('o');
+    expect(val008.slice(35, 38)).toBe('hin');
+  });
+
+  it('GuidePage renders dedicated Leader (=LDR) and 008 Fixed Field guide sections', () => {
+    render(<GuidePage onNavigateModule={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Leader \(=LDR\) Detailed Guide/i }));
+    expect(screen.getByText(/MARC21 Leader \(=LDR\) — Complete 24-Character Guide/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /008 Fixed Field Guide/i }));
+    expect(screen.getByText(/MARC21 =008 Fixed-Length Data Elements — Complete 40-Character Guide/i)).toBeInTheDocument();
   });
 });

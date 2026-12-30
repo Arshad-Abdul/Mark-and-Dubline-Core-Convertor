@@ -305,6 +305,46 @@ export type MarcOperation =
   | { id: string; enabled?: boolean; label: string; type: 'generate008' }
   | { id: string; enabled?: boolean; label: string; type: 'generateRda'; forceOnline?: boolean }
   | { id: string; enabled?: boolean; label: string; type: 'normalizeLeader' }
+  | {
+      id: string;
+      enabled?: boolean;
+      label: string;
+      type: 'setLeader';
+      targetScope?: 'all' | 'selected' | 'nonUtf8' | 'matchType';
+      targetOrigIndices?: number[];
+      matchTypeCode?: string;
+      matchBibLevel?: string;
+      status?: string;
+      typeCode?: string;
+      bibLevel?: string;
+      encoding?: string;
+      encodingLevel?: string;
+      catalogingForm?: string;
+    }
+  | {
+      id: string;
+      enabled?: boolean;
+      label: string;
+      type: 'set008';
+      mode?: 'missingOnly' | 'updateExisting' | 'rebuildAll';
+      targetScope?: 'all' | 'selected';
+      targetOrigIndices?: number[];
+      pubStatus?: string;
+      date1Mode?: 'keep' | 'auto' | 'fixed';
+      date1Value?: string;
+      date2Mode?: 'keep' | 'auto' | 'fixed';
+      date2Value?: string;
+      countryMode?: 'keep' | 'auto' | 'fixed';
+      countryCode?: string;
+      formMode?: 'keep' | 'auto' | 'o' | ' ';
+      natureOfContents?: string;
+      conference?: string;
+      literaryForm?: string;
+      languageMode?: 'keep' | 'auto' | 'fixed';
+      languageCode?: string;
+      defaultLanguage?: string;
+      catalogingSource?: string;
+    }
   | { id: string; enabled?: boolean; label: string; type: 'sortFields' }
   | {
       id: string;

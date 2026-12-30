@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Binary,
   BookOpen,
   Check,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
   Layers,
   Search,
   Server,
+  SlidersHorizontal,
   Tag,
   X,
 } from 'lucide-react';
@@ -32,11 +34,41 @@ import {
 } from '../constants/guideData';
 import type { GuideChecklistItem, MarcTagGroup } from '../constants/guideData';
 import { DEFAULT_SERVER_LIMITS } from '../constants/csvEncoding';
+import {
+  LDR_BIB_LEVEL_OPTIONS,
+  LDR_CATALOGING_FORM_OPTIONS,
+  LDR_ENCODING_LEVEL_OPTIONS,
+  LDR_ENCODING_OPTIONS,
+  LDR_MATERIAL_PRESETS,
+  LDR_RECORD_STATUS_OPTIONS,
+  LDR_TYPE_OPTIONS,
+} from '../constants/marcLeader';
+import {
+  MARC_008_CONFERENCE_OPTIONS,
+  MARC_008_EXAMPLES,
+  MARC_008_FORM_OPTIONS,
+  MARC_008_LITERARY_FORM_OPTIONS,
+  MARC_008_NATURE_OPTIONS,
+  MARC_008_POSITIONS_DOC,
+  MARC_008_PUB_STATUS_OPTIONS,
+  MARC_008_SOURCE_OPTIONS,
+  MARC_COUNTRY_OPTIONS,
+  MARC_LANGUAGE_OPTIONS,
+} from '../constants/marc008';
 import type { AppMode, ServerLimits } from '../types';
 import { copyToClipboard } from '../utils';
 import MarcSyntaxBlock from './MarcSyntaxBlock';
 
-type GuideSectionId = 'overview' | 'modules' | 'koha' | 'dspace' | 'marcFormats' | 'tags' | 'faqs';
+type GuideSectionId =
+  | 'overview'
+  | 'modules'
+  | 'koha'
+  | 'dspace'
+  | 'marcFormats'
+  | 'ldrGuide'
+  | 'f008Guide'
+  | 'tags'
+  | 'faqs';
 
 interface GuidePageProps {
   onNavigateModule: (mode: Exclude<AppMode, 'book'>) => void;
@@ -75,6 +107,18 @@ const SECTIONS: { id: GuideSectionId; label: string; shortLabel: string; descrip
     description: 'Vice-versa conversions, standards, encodings & all 10 file types',
   },
   {
+    id: 'ldrGuide',
+    label: 'Leader (=LDR) Detailed Guide',
+    shortLabel: 'Leader (=LDR)',
+    description: 'All 24 positions, nam vs nmm, 00520 vs 00000, UTF-8, RDA & 15 presets',
+  },
+  {
+    id: 'f008Guide',
+    label: '008 Fixed Field Guide',
+    shortLabel: '008 Field',
+    description: 'All 40 positions, Koha facets, country & language codes & examples',
+  },
+  {
     id: 'tags',
     label: 'MARC21 Tag Reference',
     shortLabel: 'MARC Tags',
@@ -102,6 +146,9 @@ export default function GuidePage({
   const [openDspaceIds, setOpenDspaceIds] = useState<Set<string>>(() => new Set());
   const [openMarcRuleIds, setOpenMarcRuleIds] = useState<Set<string>>(() => new Set());
   const [openFormatIds, setOpenFormatIds] = useState<Set<string>>(() => new Set());
+  const [openLdrGuide, setOpenLdrGuide] = useState(false);
+  const [openLdrAccIds, setOpenLdrAccIds] = useState<Set<string>>(() => new Set());
+  const [open008AccIds, setOpen008AccIds] = useState<Set<string>>(() => new Set());
   const [fileKindFilter, setFileKindFilter] = useState<
     'ALL' | 'MARC' | 'Spreadsheet' | 'Citation' | 'Archive'
   >('ALL');
@@ -242,6 +289,8 @@ export default function GuidePage({
     koha: filteredKoha.length,
     dspace: filteredDspace.length,
     marcFormats: filteredMarcRules.length + filteredFormats.length + filteredFiles.length,
+    ldrGuide: LDR_MATERIAL_PRESETS.length,
+    f008Guide: MARC_008_POSITIONS_DOC.length,
     tags: filteredTags.length,
     faqs: filteredFaqs.length,
   };
@@ -252,6 +301,8 @@ export default function GuidePage({
     if (id === 'koha') return <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />;
     if (id === 'dspace') return <Server className="h-3.5 w-3.5 shrink-0" />;
     if (id === 'marcFormats') return <FileCode2 className="h-3.5 w-3.5 shrink-0" />;
+    if (id === 'ldrGuide') return <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />;
+    if (id === 'f008Guide') return <Binary className="h-3.5 w-3.5 shrink-0" />;
     if (id === 'tags') return <Tag className="h-3.5 w-3.5 shrink-0" />;
     return <HelpCircle className="h-3.5 w-3.5 shrink-0" />;
   };
@@ -1072,6 +1123,121 @@ export default function GuidePage({
                   })}
                 </div>
 
+                {/* Part B2: MARC21 Leader (=LDR) Format Reference & All 15 Material Presets (Collapsed by default) */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setOpenLdrGuide((v) => !v)}
+                    aria-expanded={openLdrGuide || Boolean(q && /ldr|leader|nam|nmm|4500/i.test(q))}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          MARC21 Leader (=LDR) Formats &amp; All {LDR_MATERIAL_PRESETS.length} Material Types
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+                          nam vs nmm · 00520 vs 00000 · UTF-8 &amp; RDA
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                        Understand every position in the 24-character Leader (record length, books/eBooks vs datasets, UTF-8 pos 09, RDA pos 18) and copy any material preset.
+                      </p>
+                    </div>
+                    {openLdrGuide || Boolean(q && /ldr|leader|nam|nmm|4500/i.test(q)) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+
+                  {(openLdrGuide || Boolean(q && /ldr|leader|nam|nmm|4500/i.test(q))) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                        <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] space-y-1">
+                          <div className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
+                            00520…2200181 vs 00000…2200000
+                          </div>
+                          <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                            Binary <code className="font-mono">.mrc</code> stores real byte length (<code className="font-mono">00520</code>) and base address (<code className="font-mono">00181</code>). Text <code className="font-mono">.mrk</code> uses <code className="font-mono">00000</code> placeholders — exact byte counts are automatically recalculated whenever you export <code className="font-mono">.mrc</code>.
+                          </p>
+                        </div>
+                        <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] space-y-1">
+                          <div className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
+                            nam (Books/eBooks) vs nmm (Datasets/Software)
+                          </div>
+                          <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                            Under modern RDA, both printed books <strong>and textual eBooks (PDF/EPUB)</strong> use <code className="font-mono">nam</code> (Type <code className="font-mono">a</code> + Monograph <code className="font-mono">m</code>). Reserve <code className="font-mono">nmm</code> for software, research datasets, GIS data, or interactive multimedia.
+                          </p>
+                        </div>
+                        <div className="p-2.5 rounded border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/25 space-y-1">
+                          <div className="font-mono font-semibold text-amber-900 dark:text-amber-200">
+                            Pos 09: Blank (MARC-8) vs &lsquo;a&rsquo; (UTF-8)
+                          </div>
+                          <p className="text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+                            A space at position 09 (<code className="font-mono">nam  22</code>) means legacy MARC-8. Koha requires <code className="font-mono">a</code> (<code className="font-mono">nam a22</code>) for UTF-8 Unicode so Hindi/Devanagari and European accents stay intact.
+                          </p>
+                        </div>
+                        <div className="p-2.5 rounded border border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#F4F8FC] dark:bg-[#131C28] space-y-1">
+                          <div className="font-mono font-semibold text-[#0F4C81] dark:text-blue-200">
+                            Pos 18: Blank / &lsquo;a&rsquo; (AACR2) vs &lsquo;i&rsquo; (RDA)
+                          </div>
+                          <p className="text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                            Modern RDA records (with <code className="font-mono">040$e rda</code> and <code className="font-mono">336/337/338</code>) use <code className="font-mono">i</code> at position 18 (<code className="font-mono">… i 4500</code>). Use Breaker&rsquo;s <strong>LDR Helper</strong> to switch presets in 1 click!
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                            <tr>
+                              <th className="py-1.5 px-2.5 font-mono w-16">06+07</th>
+                              <th className="py-1.5 px-2.5">Material Type</th>
+                              <th className="py-1.5 px-2.5 font-mono">Modern UTF-8 + RDA Leader</th>
+                              <th className="py-1.5 px-2.5">Library Use Case</th>
+                              <th className="py-1.5 px-2.5 text-right w-16">Copy</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
+                            {LDR_MATERIAL_PRESETS.map((p) => (
+                              <tr key={p.id} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
+                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                  {p.typeCode}
+                                  {p.bibLevel}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                                  {p.label}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-mono text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                  {p.template}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-zinc-600 dark:text-zinc-400">
+                                  {p.useCase}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(`ldr-fmt-${p.id}`, `=LDR  ${p.template}`)}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                                  >
+                                    {copiedKey === `ldr-fmt-${p.id}` ? (
+                                      <Check className="h-2.5 w-2.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="h-2.5 w-2.5" />
+                                    )}
+                                    <span>{copiedKey === `ldr-fmt-${p.id}` ? 'Done' : 'Copy'}</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Part C: All Supported File Types */}
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1181,7 +1347,813 @@ export default function GuidePage({
               </>
             )}
 
-            {/* SECTION 6: DETAILED MARC21 TAGS ENCYCLOPEDIA */}
+            {/* SECTION 6A: DEDICATED LEADER (=LDR) DETAILED GUIDE */}
+            {activeSection === 'ldrGuide' && (
+              <>
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                  <div>
+                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                      MARC21 Leader (=LDR) — Complete 24-Character Guide
+                    </h1>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Everything about the mandatory 24-character record header: byte offsets (00520 vs 00000), material types (nam vs nmm), UTF-8 pos 09, RDA pos 18, and all 15 library presets.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenLdrAccIds(new Set(['compare', 'positions', 'presets', 'codes', 'howto']))
+                      }
+                      className="text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Expand all
+                    </button>
+                    <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpenLdrAccIds(new Set())}
+                      className="text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                    >
+                      Collapse all
+                    </button>
+                  </div>
+                </div>
+
+                {/* Visual 24-Character Ruler Map */}
+                <div className="p-3.5 rounded border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
+                      Visual 24-Character Leader Map (0-Indexed Positions 00–23)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('ldr-ruler', '=LDR  00000nam a2200000 i 4500')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                    >
+                      {copiedKey === 'ldr-ruler' ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === 'ldr-ruler' ? 'Copied' : 'Copy Recommended Book/eBook LDR'}</span>
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto pb-1">
+                    <div className="inline-flex items-stretch gap-1 font-mono text-[11px] min-w-[660px]">
+                      {[
+                        { pos: '00–04', val: '00520', label: 'Rec Length', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '05', val: 'n', label: 'Status', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '06', val: 'a', label: 'Type', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
+                        { pos: '07', val: 'm', label: 'Bib Lvl', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
+                        { pos: '08', val: '␣', label: 'Ctrl', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '09', val: 'a', label: 'UTF-8', cls: 'bg-emerald-100/80 dark:bg-emerald-950/60 border-emerald-600 text-emerald-900 dark:text-emerald-200' },
+                        { pos: '10–11', val: '22', label: 'Fixed', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                        { pos: '12–16', val: '00181', label: 'Base Addr', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '17', val: '␣', label: 'Enc Lvl', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '18', val: 'i', label: 'RDA/ISBD', cls: 'bg-indigo-100/80 dark:bg-indigo-950/60 border-indigo-500 text-indigo-900 dark:text-indigo-200' },
+                        { pos: '19', val: '␣', label: 'Multi', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '20–23', val: '4500', label: 'Entry Map', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                      ].map((seg) => (
+                        <div
+                          key={seg.pos}
+                          className={`px-2 py-1.5 rounded border text-center flex flex-col items-center ${seg.cls}`}
+                        >
+                          <span className="text-[9px] text-zinc-500 dark:text-zinc-400">{seg.pos}</span>
+                          <span className="text-sm font-bold leading-tight mt-0.5">{seg.val}</span>
+                          <span className="font-sans text-[9.5px] mt-0.5 whitespace-nowrap">{seg.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                    Highlighted positions are the ones librarians check most: <strong>06+07</strong> (Material Type &amp; Level), <strong>09</strong> (<code className="font-mono">a</code> = UTF-8 required by Koha), and <strong>18</strong> (<code className="font-mono">i</code> = Modern RDA).
+                  </p>
+                </div>
+
+                {/* Accordion 1: Real Side-by-Side Comparison (00520 vs 00000, nam vs nmm, MARC-8 vs UTF-8) */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpenLdrAccIds, 'compare')}
+                    aria-expanded={openLdrAccIds.has('compare') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        1. Real Leader Comparison: 00520 vs 00000 · nam vs nmm · Blank vs &lsquo;a&rsquo; · Blank vs &lsquo;i&rsquo;
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Why different MARC files show 00520nam, 00520nmm, 00000nam a…i, or 00000nmm a…i — and which one to pick.
+                      </p>
+                    </div>
+                    {openLdrAccIds.has('compare') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(openLdrAccIds.has('compare') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
+                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
+                        <table className="w-full min-w-[660px] border-collapse text-left text-[11px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                            <tr>
+                              <th className="py-1.5 px-2.5 font-mono">Leader String (24 chars)</th>
+                              <th className="py-1.5 px-2.5">Key Flags</th>
+                              <th className="py-1.5 px-2.5">Real Meaning &amp; Recommendation</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
+                            <tr>
+                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00520nam  2200181   4500</td>
+                              <td className="py-1.5 px-2.5 font-mono text-amber-700 dark:text-amber-300 whitespace-nowrap">Book · MARC-8 · Non-ISBD</td>
+                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                Came from an older binary <code className="font-mono">.mrc</code> (520 bytes, base 181). Pos 09 is blank (legacy MARC-8) — upgrade pos 09 to <code className="font-mono">a</code> before Koha import!
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00520nmm  2200181   4500</td>
+                              <td className="py-1.5 px-2.5 font-mono text-amber-700 dark:text-amber-300 whitespace-nowrap">Computer File · MARC-8</td>
+                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                Legacy <code className="font-mono">.mrc</code> tagged as Computer File (<code className="font-mono">m</code>). Use only for software/datasets — if it is a textual eBook (PDF/EPUB), change <code className="font-mono">nmm → nam</code> in Batch Tools!
+                              </td>
+                            </tr>
+                            <tr className="bg-emerald-50/50 dark:bg-emerald-950/20">
+                              <td className="py-1.5 px-2.5 font-mono font-semibold text-emerald-900 dark:text-emerald-200 whitespace-pre">00000nam a2200000 i 4500</td>
+                              <td className="py-1.5 px-2.5 font-mono text-emerald-700 dark:text-emerald-300 whitespace-nowrap">Book/eBook · UTF-8 · RDA</td>
+                              <td className="py-1.5 px-2.5 text-zinc-800 dark:text-zinc-200">
+                                <strong>BEST STANDARD for 90% of library print books &amp; eBooks!</strong> <code className="font-mono">00000</code> placeholders auto-compute into exact byte lengths when exported to <code className="font-mono">.mrc</code>.
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00000nmm a2200000 i 4500</td>
+                              <td className="py-1.5 px-2.5 font-mono text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">Dataset/Software · UTF-8 · RDA</td>
+                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                Modern UTF-8 + RDA leader for research datasets, software programs, GIS files, CD-ROMs, and interactive multimedia.
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00520cam a2200181 i 4500</td>
+                              <td className="py-1.5 px-2.5 font-mono text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">Revised Book · UTF-8 · RDA</td>
+                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                Very common in WorldCat &amp; Library of Congress: <code className="font-mono">c</code> at pos 05 means Corrected/Revised record.
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="p-2.5 rounded border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/25 text-[11px] text-amber-900 dark:text-amber-200">
+                        <strong>Important RDA Rule for eBooks:</strong> Always use <code className="font-mono">nam</code> (Language material) for textual eBooks (OUP, Springer, CUP, Wiley PDF/EPUB), NOT <code className="font-mono">nmm</code>. Online format is indicated via <code className="font-mono">006 m</code>, <code className="font-mono">007 cr</code>, <code className="font-mono">008 pos 23 = o</code>, and RDA <code className="font-mono">337/338</code>!
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 2: Complete 24-Char Position Reference */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpenLdrAccIds, 'positions')}
+                    aria-expanded={openLdrAccIds.has('positions') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        2. Every Character Position Explained (Positions 00 through 23)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Complete ISO 2709 / Library of Congress specification for all 24 Leader bytes.
+                      </p>
+                    </div>
+                    {openLdrAccIds.has('positions') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(openLdrAccIds.has('positions') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
+                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
+                        <table className="w-full min-w-[580px] border-collapse text-left text-[11px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                            <tr>
+                              <th className="py-1.5 px-2.5 font-mono w-20">Pos</th>
+                              <th className="py-1.5 px-2.5 w-44">Element Name</th>
+                              <th className="py-1.5 px-2.5">Allowed Values &amp; Practical Meaning</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
+                            {[
+                              ['00–04', 'Record Length', '5-digit byte length of the full ISO 2709 binary record (e.g. 00520). In .mrk text files, 00000 is a placeholder automatically recalculated when exporting .mrc.'],
+                              ['05', 'Record Status', 'n = New, c = Corrected/revised, d = Deleted, a = Increase in encoding level, p = Prepublication (CIP).'],
+                              ['06', 'Type of Record', 'a = Language material (books & eBooks), m = Computer file/dataset, t = Thesis/manuscript, g = Video/DVD, i = Audiobook, j = Music, e = Map, k = Photo/graphic.'],
+                              ['07', 'Bibliographic Level', 'm = Monograph (book/eBook), s = Serial (journal), a = Monographic component part (chapter), b = Serial component (article), i = Integrating (website/DB), c = Collection.'],
+                              ['08', 'Type of Control', 'Blank = No specified control (standard); a = Archival control.'],
+                              ['09', 'Character Coding Scheme', 'a = UCS/Unicode (UTF-8) — MANDATORY for Koha & modern ILS! Blank = Legacy MARC-8 (breaks non-ASCII accents).'],
+                              ['10', 'Indicator Count', 'Always fixed as 2 in MARC21.'],
+                              ['11', 'Subfield Code Count', 'Always fixed as 2 in MARC21 ($ + 1-char code).'],
+                              ['12–16', 'Base Address of Data', '5-digit byte offset where variable fields begin (Leader 24 + Directory + terminator). 00000 in .mrk auto-computes on .mrc export.'],
+                              ['17', 'Encoding Level', 'Blank = Full cataloging, 1 = Full not examined, 4 = Core, 7 = Minimal vendor stub, 8 = Prepublication (CIP), I/K/M = OCLC levels.'],
+                              ['18', 'Descriptive Cataloging Form', 'i = ISBD punctuation included (Modern RDA standard), a = AACR2 (legacy), c = ISBD punctuation omitted, blank = Non-ISBD.'],
+                              ['19', 'Multipart Resource Level', 'Blank = Not specified (standard), a = Set, b = Part with independent title, c = Part with dependent title.'],
+                              ['20–23', 'Entry Map', 'Always fixed as 4500 in MARC21 (4-digit field length, 5-digit starting offset, 0 implementation-defined).'],
+                            ].map(([pos, name, desc]) => (
+                              <tr key={pos}>
+                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">{pos}</td>
+                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100">{name}</td>
+                                <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">{desc}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 3: All 15 Official Material Presets */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpenLdrAccIds, 'presets')}
+                    aria-expanded={openLdrAccIds.has('presets') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        3. All {LDR_MATERIAL_PRESETS.length} Official MARC21 Material Presets (Pos 06 + 07 · UTF-8 + RDA)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Ready-to-copy Leaders for Books, eBooks, Journals, Theses, Datasets, Videos, Audiobooks, Maps &amp; Archives.
+                      </p>
+                    </div>
+                    {openLdrAccIds.has('presets') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(openLdrAccIds.has('presets') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
+                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                            <tr>
+                              <th className="py-1.5 px-2.5 font-mono w-16">06+07</th>
+                              <th className="py-1.5 px-2.5">Material Type</th>
+                              <th className="py-1.5 px-2.5 font-mono">Modern UTF-8 + RDA Leader</th>
+                              <th className="py-1.5 px-2.5">Use Case</th>
+                              <th className="py-1.5 px-2.5 text-right w-16">Copy</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
+                            {LDR_MATERIAL_PRESETS.map((p) => (
+                              <tr key={p.id} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
+                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                  {p.typeCode}
+                                  {p.bibLevel}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                                  {p.label}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-mono text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                  {p.template}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-zinc-600 dark:text-zinc-400">
+                                  {p.useCase}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(`ldr-sec-${p.id}`, `=LDR  ${p.template}`)}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                                  >
+                                    {copiedKey === `ldr-sec-${p.id}` ? (
+                                      <Check className="h-2.5 w-2.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="h-2.5 w-2.5" />
+                                    )}
+                                    <span>{copiedKey === `ldr-sec-${p.id}` ? 'Done' : 'Copy'}</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 4: Status, Type, Level, Encoding, Rules Code Tables */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpenLdrAccIds, 'codes')}
+                    aria-expanded={openLdrAccIds.has('codes') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        4. Code Tables: Pos 05 Status · Pos 06 Type · Pos 07 Level · Pos 09 · Pos 17 · Pos 18
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Complete dropdown code reference for custom cataloging and WorldCat/OCLC record inspection.
+                      </p>
+                    </div>
+                    {openLdrAccIds.has('codes') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(openLdrAccIds.has('codes') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                      {[
+                        ['Pos 05 — Record Status', LDR_RECORD_STATUS_OPTIONS],
+                        ['Pos 09 — Character Coding', LDR_ENCODING_OPTIONS],
+                        ['Pos 06 — Type of Record', LDR_TYPE_OPTIONS],
+                        ['Pos 07 — Bibliographic Level', LDR_BIB_LEVEL_OPTIONS],
+                        ['Pos 17 — Encoding Level', LDR_ENCODING_LEVEL_OPTIONS],
+                        ['Pos 18 — Descriptive Cataloging Form', LDR_CATALOGING_FORM_OPTIONS],
+                      ].map(([heading, list]) => (
+                        <div
+                          key={heading as string}
+                          className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden"
+                        >
+                          <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
+                            {heading as string}
+                          </div>
+                          <ul className="divide-y divide-[#F0F0F0] dark:divide-[#22272F]">
+                            {(list as typeof LDR_RECORD_STATUS_OPTIONS).map((opt) => (
+                              <li key={opt.code} className="px-2.5 py-1.5">
+                                <div className="font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                                  {opt.label}
+                                </div>
+                                <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                  {opt.note}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 5: How to Edit LDR in This App (Single vs Bulk vs Excel) */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpenLdrAccIds, 'howto')}
+                    aria-expanded={openLdrAccIds.has('howto') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        5. How to Edit =LDR in This App (1 Record, 500+ Records in Bulk, or From Excel)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Never edit 500 records one-by-one — use Batch Tools or Excel Material selector.
+                      </p>
+                    </div>
+                    {openLdrAccIds.has('howto') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(openLdrAccIds.has('howto') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] space-y-2.5 text-xs text-zinc-700 dark:text-zinc-300">
+                      <ul className="list-disc pl-5 space-y-1.5">
+                        <li>
+                          <strong>Single record (Breaker):</strong> Click the pill button right beside <code className="font-mono">=LDR</code> (e.g. <code className="font-mono">am · UTF-8</code> or amber <code className="font-mono">am · MARC-8!</code>) to pick a 1-click preset or adjust any position. Need that same Leader across the entire file? Click <strong>Apply this LDR to All Records →</strong> right inside the Helper!
+                        </li>
+                        <li>
+                          <strong>Bulk all / selected / filtered records (Batch Tools):</strong> Open <strong>MARC21 Workbench → Batch Tools → Leader (LDR) &amp; 008 Batch → Leader (=LDR)</strong>. Choose <em>All records</em>, <em>Selected records</em>, <em>Only legacy MARC-8</em>, or <em>Only matching type</em> (for example, replace all <code className="font-mono">nmm</code> vendor eBooks with <code className="font-mono">nam</code> across 1,000+ records in 1 click!).
+                        </li>
+                        <li>
+                          <strong>From spreadsheets (Excel/CSV → MARC):</strong> In the right sidebar under <em>Auto-Generate MARC Essentials</em>, choose your <strong>Material</strong> preset (Book/eBook, Journal, Thesis, Dataset, Video, etc.) before exporting.
+                        </li>
+                      </ul>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateModule('marc')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F4C81] text-white text-[11px] font-medium hover:bg-[#0B3B66] cursor-pointer"
+                        >
+                          <span>Open MARC21 Workbench</span>
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigateModule('delimited')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[11px] font-medium hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] cursor-pointer"
+                        >
+                          <span>Open Excel/CSV → MARC</span>
+                          <ArrowRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* SECTION 6B: DEDICATED 008 FIXED FIELD GUIDE */}
+            {activeSection === 'f008Guide' && (
+              <>
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                  <div>
+                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                      MARC21 =008 Fixed-Length Data Elements — Complete 40-Character Guide
+                    </h1>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Master the exact 40-character control field that drives Koha OPAC search facets: Publication Year, Language, Online/eBook vs Print, Country, Thesis &amp; Fiction flags.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpen008AccIds(new Set(['positions', 'examples', 'statusForm', 'countryLang', 'flagsHowto']))
+                      }
+                      className="text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Expand all
+                    </button>
+                    <span className="text-zinc-300 dark:text-zinc-600">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setOpen008AccIds(new Set())}
+                      className="text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                    >
+                      Collapse all
+                    </button>
+                  </div>
+                </div>
+
+                {/* Visual 40-Character 008 Ruler Map */}
+                <div className="p-3.5 rounded border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
+                      Visual 40-Character =008 Ruler (Books / eBooks Layout · Pos 00–39)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopy('f008-ruler', '=008  261230s2025    ii      ob    001 0 eng d')
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                    >
+                      {copiedKey === 'f008-ruler' ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === 'f008-ruler' ? 'Copied' : 'Copy Sample Indian eBook 008'}</span>
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto pb-1">
+                    <div className="inline-flex items-stretch gap-1 font-mono text-[11px] min-w-[700px]">
+                      {[
+                        { pos: '00–05', val: '261230', label: 'Entered', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '06', val: 's', label: 'Status', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '07–10', val: '2025', label: 'Year (Koha)', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
+                        { pos: '11–14', val: '␣␣␣␣', label: 'Date 2', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '15–17', val: 'ii␣', label: 'Country', cls: 'bg-indigo-100/80 dark:bg-indigo-950/60 border-indigo-500 text-indigo-900 dark:text-indigo-200' },
+                        { pos: '18–22', val: '␣␣␣␣␣', label: 'Ill/Aud', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                        { pos: '23', val: 'o', label: 'Online/Print', cls: 'bg-emerald-100/80 dark:bg-emerald-950/60 border-emerald-600 text-emerald-900 dark:text-emerald-200' },
+                        { pos: '24–27', val: 'b␣␣␣', label: 'Contents', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '28–34', val: '␣001␣0␣', label: 'Conf/Idx/Fic', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '35–37', val: 'eng', label: 'Lang (Koha)', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
+                        { pos: '38–39', val: '␣d', label: 'Mod/Src', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                      ].map((seg) => (
+                        <div
+                          key={seg.pos}
+                          className={`px-2 py-1.5 rounded border text-center flex flex-col items-center ${seg.cls}`}
+                        >
+                          <span className="text-[9px] text-zinc-500 dark:text-zinc-400">{seg.pos}</span>
+                          <span className="text-sm font-bold leading-tight mt-0.5">{seg.val}</span>
+                          <span className="font-sans text-[9.5px] mt-0.5 whitespace-nowrap">{seg.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                    Never add or remove spaces manually in <code className="font-mono">=008</code> — if total length shifts from <strong>40 characters</strong>, Koha reads the wrong column for Language &amp; Year! Always use Breaker&rsquo;s <strong>008 Helper</strong> or <strong>Batch Tools → Leader &amp; 008 Batch</strong>.
+                  </p>
+                </div>
+
+                {/* Accordion 1: All 40 Positions Breakdown */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpen008AccIds, 'positions')}
+                    aria-expanded={open008AccIds.has('positions') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        1. Every =008 Position Explained (Positions 00–39 &amp; Koha OPAC Impact)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Exact byte offsets, meanings, and how Koha search facets read each block.
+                      </p>
+                    </div>
+                    {open008AccIds.has('positions') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(open008AccIds.has('positions') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
+                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                            <tr>
+                              <th className="py-1.5 px-2.5 font-mono w-20">Pos</th>
+                              <th className="py-1.5 px-2.5 font-mono w-12">Len</th>
+                              <th className="py-1.5 px-2.5 w-44">Element</th>
+                              <th className="py-1.5 px-2.5">Meaning</th>
+                              <th className="py-1.5 px-2.5 w-52">Koha / ILS Impact</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
+                            {MARC_008_POSITIONS_DOC.map((row) => (
+                              <tr key={row.pos}>
+                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                  {row.pos}
+                                </td>
+                                <td className="py-1.5 px-2.5 font-mono text-zinc-500">{row.length}</td>
+                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100">
+                                  {row.name}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                  {row.meaning}
+                                </td>
+                                <td className="py-1.5 px-2.5 text-[#0F4C81] dark:text-blue-300">
+                                  {row.kohaImpact}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 2: Real-World Examples (Print, eBook, Hindi, Thesis, Serial) */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpen008AccIds, 'examples')}
+                    aria-expanded={open008AccIds.has('examples') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        2. Real-World =LDR + =008 Examples (Print, eBook, Hindi, PhD Thesis, Journal)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Copy-ready 40-character templates paired with their matching Leaders.
+                      </p>
+                    </div>
+                    {open008AccIds.has('examples') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(open008AccIds.has('examples') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-2.5 text-xs">
+                      {MARC_008_EXAMPLES.map((ex) => {
+                        const snippet = `=LDR  ${ex.ldr}\n=008  ${ex.value008}`;
+                        return (
+                          <div
+                            key={ex.id}
+                            className="rounded border border-[#E0E0E0] dark:border-[#2A303A] overflow-hidden"
+                          >
+                            <div className="px-3 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+                                {ex.label}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(`ex008-${ex.id}`, snippet)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                              >
+                                {copiedKey === `ex008-${ex.id}` ? (
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>{copiedKey === `ex008-${ex.id}` ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </div>
+                            <div className="p-2.5 bg-white dark:bg-[#141619] space-y-1.5 overflow-x-auto">
+                              <MarcSyntaxBlock text={snippet} />
+                              <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                                {ex.explanation}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 3: Pub Status (Pos 06) & Form of Item (Pos 23) */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpen008AccIds, 'statusForm')}
+                    aria-expanded={open008AccIds.has('statusForm') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        3. Publication Date Status (Pos 06) &amp; Print vs Online Form of Item (Pos 23)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        When to use s, c (ongoing journal 9999), m, r, t — and o (Online eBook) vs blank (Print).
+                      </p>
+                    </div>
+                    {open008AccIds.has('statusForm') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(open008AccIds.has('statusForm') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                      {[
+                        ['Pos 06 — Type of Date / Publication Status', MARC_008_PUB_STATUS_OPTIONS],
+                        ['Pos 23 — Form of Item (Print / Online / Media)', MARC_008_FORM_OPTIONS],
+                      ].map(([heading, list]) => (
+                        <div
+                          key={heading as string}
+                          className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden"
+                        >
+                          <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
+                            {heading as string}
+                          </div>
+                          <ul className="divide-y divide-[#F0F0F0] dark:divide-[#22272F]">
+                            {(list as typeof MARC_008_PUB_STATUS_OPTIONS).map((opt) => (
+                              <li key={opt.code} className="px-2.5 py-1.5">
+                                <div className="font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                                  {opt.label}
+                                </div>
+                                {opt.note && (
+                                  <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                    {opt.note}
+                                  </div>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 4: Indian & Global Country (15-17) + Language (35-37) Codes */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpen008AccIds, 'countryLang')}
+                    aria-expanded={open008AccIds.has('countryLang') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        4. Indian &amp; Global MARC Country Codes (Pos 15–17) &amp; Language Codes (Pos 35–37)
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        3-character MARC codes: ii  (India), nyu, enk, gw , sz  and eng, hin, tel, tam, san, urd, ben, mar…
+                      </p>
+                    </div>
+                    {open008AccIds.has('countryLang') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(open008AccIds.has('countryLang') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                      <div className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden">
+                        <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
+                          Pos 15–17 · Country Codes (2-letter codes end with 1 trailing space!)
+                        </div>
+                        <ul className="divide-y divide-[#F0F0F0] dark:divide-[#22272F] max-h-80 overflow-y-auto">
+                          {MARC_COUNTRY_OPTIONS.map((opt) => (
+                            <li key={opt.code} className="px-2.5 py-1.5">
+                              <div className="font-mono font-medium text-zinc-900 dark:text-zinc-100">
+                                {opt.label}
+                              </div>
+                              {opt.note && (
+                                <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                  {opt.note}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden">
+                        <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
+                          Pos 35–37 · Language Codes (ISO 639-2 · Koha Language Facet)
+                        </div>
+                        <ul className="divide-y divide-[#F0F0F0] dark:divide-[#22272F] max-h-80 overflow-y-auto">
+                          {MARC_LANGUAGE_OPTIONS.map((opt) => (
+                            <li key={opt.code} className="px-2.5 py-1.5 font-mono text-zinc-800 dark:text-zinc-200">
+                              {opt.label}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Accordion 5: Books/Thesis Special Flags & How to Edit 008 in This App */}
+                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleSet(setOpen008AccIds, 'flagsHowto')}
+                    aria-expanded={open008AccIds.has('flagsHowto') || Boolean(q)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                  >
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        5. Thesis / Conference / Fiction Flags (Pos 24, 29, 33, 39) &amp; Bulk Editing in This App
+                      </div>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Auto-fill 008 per record or batch-update Country, Language &amp; Online status across thousands of records.
+                      </p>
+                    </div>
+                    {open008AccIds.has('flagsHowto') || Boolean(q) ? (
+                      <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
+                    )}
+                  </button>
+                  {(open008AccIds.has('flagsHowto') || Boolean(q)) && (
+                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[11px]">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                        {[
+                          ['Pos 24 — Nature of Contents (m = Thesis)', MARC_008_NATURE_OPTIONS],
+                          ['Pos 29 — Conference & Pos 33 — Literary Form', [...MARC_008_CONFERENCE_OPTIONS, ...MARC_008_LITERARY_FORM_OPTIONS.slice(1)]],
+                          ['Pos 39 — Cataloging Source', MARC_008_SOURCE_OPTIONS],
+                        ].map(([heading, list]) => (
+                          <div
+                            key={heading as string}
+                            className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden"
+                          >
+                            <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
+                              {heading as string}
+                            </div>
+                            <ul className="divide-y divide-[#F0F0F0] dark:divide-[#22272F]">
+                              {(list as typeof MARC_008_NATURE_OPTIONS).map((opt, idx) => (
+                                <li key={`${opt.code}-${idx}`} className="px-2.5 py-1 font-mono text-zinc-800 dark:text-zinc-200">
+                                  {opt.label}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="p-3 rounded border border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#F4F8FC] dark:bg-[#131C28] text-xs text-zinc-700 dark:text-zinc-300 space-y-1.5">
+                        <div className="font-semibold text-[#0F4C81] dark:text-blue-300">
+                          How to Edit =008 Without Breaking Alignment
+                        </div>
+                        <ul className="list-disc pl-5 space-y-1 text-[11.5px]">
+                          <li>
+                            <strong>Single record (Breaker):</strong> Click the live pill on the <code className="font-mono">=008</code> row (e.g. <code className="font-mono">2025 · eng · Online</code>) — or click <code className="font-mono">+ 008</code> on the <code className="font-mono">=LDR</code> bar if missing — to edit dropdowns or click <strong>Auto-Fill 008 from Record</strong>.
+                          </li>
+                          <li>
+                            <strong>Bulk update (Batch Tools):</strong> Open <strong>Batch Tools → Leader (LDR) &amp; 008 Batch → 008 Fixed Field</strong>. Choose <em>Update chosen pos</em> to safely update ONLY Country (auto-detected from <code className="font-mono">264$a</code>!), Language (e.g. <code className="font-mono">hin</code>), or Online (<code className="font-mono">o</code>) across 50,000 records without touching each book&rsquo;s publication year!
+                          </li>
+                          <li>
+                            <strong>From Excel/CSV:</strong> Pick <strong>008 Language</strong> and <strong>008 Country</strong> (or <em>Auto from 264$a</em>) right inside <em>Excel/CSV → MARC</em>.
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* SECTION 7: DETAILED MARC21 TAGS ENCYCLOPEDIA */}
             {activeSection === 'tags' && (
               <>
                 <div className="pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
@@ -1377,6 +2349,43 @@ export default function GuidePage({
                                 <span>{copiedKey === `tag-${t.tag}` ? 'Copied' : 'Copy'}</span>
                               </button>
                             </div>
+
+                            {t.tag === 'LDR' && (
+                              <div className="rounded border border-[#EAEAEA] dark:border-[#262B33] overflow-x-auto">
+                                <div className="px-2.5 py-1.5 bg-[#F4F8FC] dark:bg-[#131C28] border-b border-[#EAEAEA] dark:border-[#262B33] text-[11px] font-semibold text-[#0F4C81] dark:text-blue-300">
+                                  All {LDR_MATERIAL_PRESETS.length} Official MARC21 Leader Material Templates (UTF-8 + RDA)
+                                </div>
+                                <table className="w-full min-w-[540px] border-collapse text-left text-[11px]">
+                                  <thead className="bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] text-zinc-600 dark:text-zinc-400">
+                                    <tr>
+                                      <th className="py-1 px-2.5 font-mono w-14">06+07</th>
+                                      <th className="py-1 px-2.5">Material</th>
+                                      <th className="py-1 px-2.5 font-mono">Template</th>
+                                      <th className="py-1 px-2.5">Use Case</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#F0F0F0] dark:divide-[#22272F]">
+                                    {LDR_MATERIAL_PRESETS.map((p) => (
+                                      <tr key={p.id}>
+                                        <td className="py-1 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                          {p.typeCode}
+                                          {p.bibLevel}
+                                        </td>
+                                        <td className="py-1 px-2.5 font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                          {p.label}
+                                        </td>
+                                        <td className="py-1 px-2.5 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                                          {p.template}
+                                        </td>
+                                        <td className="py-1 px-2.5 text-zinc-600 dark:text-zinc-400">
+                                          {p.useCase}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

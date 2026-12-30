@@ -44,6 +44,8 @@ import {
   getTodayIsoDate,
   KOHA_952_EXTRA_PRESETS,
 } from '../constants/koha952Options';
+import { LDR_MATERIAL_PRESETS } from '../constants/marcLeader';
+import { MARC_COUNTRY_OPTIONS, MARC_LANGUAGE_OPTIONS } from '../constants/marc008';
 import {
   createSampleFile,
   downloadSampleFile,
@@ -167,7 +169,10 @@ export default function DelimitedToMarcConverter({
   // Output, Koha 952, Split & enrichment options
   const [outputFormat, setOutputFormat] = useState<TargetMarcFormat>('mrc');
   const [generateLeader, setGenerateLeader] = useState(true);
+  const [leaderMaterial, setLeaderMaterial] = useState('am');
   const [generate008, setGenerate008] = useState(true);
+  const [defaultLanguage, setDefaultLanguage] = useState('eng');
+  const [defaultCountry, setDefaultCountry] = useState('auto');
   const [generateRda, setGenerateRda] = useState(true);
   const [fix245Indicators, setFix245Indicators] = useState(true);
   const [enrichByIsbn, setEnrichByIsbn] = useState(false);
@@ -453,7 +458,10 @@ export default function DelimitedToMarcConverter({
       const effStrat = overrides?.dedupStrategy ?? dedupStrategy;
       form.append('mappings', JSON.stringify(mappings));
       form.append('generateLeader', String(generateLeader));
+      form.append('leaderMaterial', leaderMaterial);
       form.append('generate008', String(generate008));
+      form.append('defaultLanguage', defaultLanguage);
+      form.append('defaultCountry', defaultCountry);
       form.append('generateRda', String(generateRda));
       form.append('fix245Indicators', String(fix245Indicators));
       form.append('deduplicate', String(effDedup));
@@ -491,7 +499,9 @@ export default function DelimitedToMarcConverter({
       dedupMatchBy,
       dedupStrategy,
       deduplicate,
+      defaultCountry,
       defaultKoha952,
+      defaultLanguage,
       enrichByIsbn,
       enrichLimit,
       extra952Code,
@@ -502,6 +512,7 @@ export default function DelimitedToMarcConverter({
       generateRda,
       includeCoverLink,
       kohaItemType942c,
+      leaderMaterial,
       mappings,
     ],
   );
@@ -601,13 +612,16 @@ export default function DelimitedToMarcConverter({
     dedupMatchBy,
     dedupStrategy,
     deduplicate,
+    defaultCountry,
     defaultKoha952,
+    defaultLanguage,
     file,
     fix245Indicators,
     generate008,
     generateLeader,
     generateRda,
     kohaItemType942c,
+    leaderMaterial,
     mappings,
     previewLimit,
     previewOffset,
@@ -2023,8 +2037,12 @@ export default function DelimitedToMarcConverter({
                     <HoverTip key={fmt} side="left" block heading={`MARC ${label}`} text={tip}>
                       <button
                         type="button"
-                        onClick={() => setOutputFormat(fmt)}
-                        className={`w-full py-1 rounded font-mono text-xs cursor-pointer ${
+                        onClick={() => {
+                          setOutputFormat(fmt);
+                          setSuccess(null);
+                          setError(null);
+                        }}
+                        className={`w-full py-1 rounded font-mono text-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                           outputFormat === fmt
                             ? 'bg-white dark:bg-[#252A33] text-[#0F4C81] dark:text-blue-300 font-semibold'
                             : 'text-zinc-600 dark:text-zinc-400'
@@ -2044,23 +2062,75 @@ export default function DelimitedToMarcConverter({
                 <HoverTip
                   side="left"
                   block
-                  text="Automatically builds the mandatory 24-character =LDR header with UTF-8 flag so Koha & MarcEdit read accents and records cleanly."
+                  text="Automatically builds the mandatory 24-character =LDR header with UTF-8 flag and chosen material type so Koha & MarcEdit read accents and records cleanly."
                 >
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={generateLeader} onChange={(e) => setGenerateLeader(e.target.checked)} className="accent-[#0F4C81]" />
                     <span>Valid 24-char UTF-8 Leader (=LDR)</span>
                   </label>
                 </HoverTip>
+                {generateLeader && (
+                  <div className="pl-5 flex items-center justify-between gap-2 text-[11px] text-zinc-600 dark:text-zinc-400">
+                    <span className="shrink-0">Material:</span>
+                    <select
+                      aria-label="MARC Leader material type"
+                      value={leaderMaterial}
+                      onChange={(e) => setLeaderMaterial(e.target.value)}
+                      className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                    >
+                      {LDR_MATERIAL_PRESETS.map((p) => (
+                        <option key={p.id} value={`${p.typeCode}${p.bibLevel}`}>
+                          {p.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <HoverTip
                   side="left"
                   block
-                  text="Automatically generates the 40-character =008 fixed field using each book's publication year and online/print status (needed for Koha search filters)."
+                  text="Automatically generates the 40-character =008 fixed field using each record's publication year, country, online/print status, and language (powers Koha OPAC search facets)."
                 >
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input type="checkbox" checked={generate008} onChange={(e) => setGenerate008(e.target.checked)} className="accent-[#0F4C81]" />
                     <span>40-char 008 fixed field</span>
                   </label>
                 </HoverTip>
+                {generate008 && (
+                  <div className="pl-5 grid grid-cols-2 gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400">
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px]">008 Language</span>
+                      <select
+                        aria-label="Default 008 language"
+                        value={defaultLanguage}
+                        onChange={(e) => setDefaultLanguage(e.target.value)}
+                        className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                      >
+                        {MARC_LANGUAGE_OPTIONS.map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.code} — {o.label.slice(6)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px]">008 Country</span>
+                      <select
+                        aria-label="Default 008 country"
+                        value={defaultCountry}
+                        onChange={(e) => setDefaultCountry(e.target.value)}
+                        className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                      >
+                        <option value="auto">Auto (264$a)</option>
+                        {MARC_COUNTRY_OPTIONS.map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.code.trim()} — {o.label.slice(6)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
                 <HoverTip
                   side="left"
                   block
@@ -2632,7 +2702,11 @@ export default function DelimitedToMarcConverter({
                   <>
                     <Download className="h-3.5 w-3.5" />
                     <span>
-                      Export {outputFormat.toUpperCase()} ({activeExportCount.toLocaleString()} rec)
+                      {outputFormat === 'mrc'
+                        ? `Export MARC21 (.mrc · ${activeExportCount.toLocaleString()})`
+                        : outputFormat === 'mrk'
+                          ? `Export MARC Breaker (.mrk · ${activeExportCount.toLocaleString()})`
+                          : `Export MARCXML (.xml · ${activeExportCount.toLocaleString()})`}
                     </span>
                   </>
                 )}
@@ -2770,13 +2844,32 @@ export default function DelimitedToMarcConverter({
           {recordCount > 0 && (
             <>
               <span>·</span>
-              <span>{recordCount.toLocaleString()} rows</span>
+              {deletedIndices.size > 0 ? (
+                <span className="text-rose-700 dark:text-rose-400">
+                  {activeExportCount.toLocaleString()}/{recordCount.toLocaleString()} active ({deletedIndices.size.toLocaleString()} deleted)
+                </span>
+              ) : (
+                <span>{recordCount.toLocaleString()} rows</span>
+              )}
+              {editedRowCount > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-[#0F4C81] dark:text-blue-300">{editedRowCount} edited</span>
+                </>
+              )}
               <span>·</span>
               <span>{mappedCount} mapped cols</span>
             </>
           )}
         </div>
-        <span className="hidden sm:inline shrink-0">Excel / CSV → MARC21 · UTF-8 · max {limits.maxFileSizeMb} MB</span>
+        <span className="hidden sm:inline shrink-0">
+          {outputFormat === 'mrc'
+            ? 'MARC21 (.mrc)'
+            : outputFormat === 'mrk'
+              ? 'MARC Breaker (.mrk)'
+              : 'MARCXML (.xml)'}{' '}
+          · UTF-8 · max {limits.maxFileSizeMb} MB
+        </span>
       </footer>
     </div>
   );
