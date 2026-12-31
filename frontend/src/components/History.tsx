@@ -40,9 +40,9 @@ export default function History({ open, entries, onClose, onClear }: Props) {
         aria-modal="true"
         aria-label="Recent conversions"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md h-full bg-white dark:bg-[#181B20] border-l border-[#DCDCDC] dark:border-[#2B3038] flex flex-col"
+        className="w-full max-w-md h-full bg-white dark:bg-[#181B20] border-l border-[#D8D8D8] dark:border-[#262B33] flex flex-col"
       >
-        <div className="h-10 px-4 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between shrink-0">
+        <div className="h-10 px-4 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between shrink-0">
           <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
             Session History ({entries.length})
           </span>
@@ -78,10 +78,10 @@ export default function History({ open, entries, onClose, onClear }: Props) {
             entries.map((entry) => (
               <div key={entry.id} className="px-4 py-3 text-xs flex flex-col gap-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] uppercase text-zinc-500 dark:text-zinc-400">
+                  <span className="font-mono text-[11px] uppercase text-zinc-500 dark:text-zinc-400">
                     {TOOL_LABELS[entry.tool] || entry.tool} · {entry.outputLabel}
                   </span>
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400 tabular-nums">
                     <Clock className="h-3 w-3" />
                     {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>

@@ -198,7 +198,7 @@ export default function HoverTip({
             )}
             <div className="text-zinc-200">{text}</div>
             {steps && steps.length > 0 && (
-              <ul className="mt-1.5 pt-1.5 border-t border-white/10 space-y-0.5 text-[10.5px] text-zinc-300 list-disc pl-3.5">
+              <ul className="mt-1.5 pt-1.5 border-t border-white/10 space-y-0.5 text-[11px] text-zinc-300 list-disc pl-3.5">
                 {steps.map((s, idx) => (
                   <li key={idx}>{s}</li>
                 ))}

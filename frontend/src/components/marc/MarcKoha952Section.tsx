@@ -45,7 +45,7 @@ interface MarcKoha952SectionProps {
 }
 
 const INPUT_CLS =
-  'w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]';
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]';
 
 export default function MarcKoha952Section({
   isOpen,
@@ -385,7 +385,7 @@ export default function MarcKoha952Section({
           <span className="flex items-center gap-1.5 min-w-0">
             <span>Koha 952 Holdings Builder</span>
             {holdingsSummary && (
-              <span className="font-mono text-[10px] text-zinc-500 font-normal">
+              <span className="font-mono text-[11px] text-zinc-500 font-normal">
                 ({holdingsSummary.totalItems.toLocaleString()} items)
               </span>
             )}
@@ -402,7 +402,7 @@ export default function MarcKoha952Section({
         <div className="px-3 pb-3 pt-1 flex flex-col gap-2.5">
           {/* Live Bibs vs Items Holdings Summary Strip (Clickable Filters) */}
           {holdingsSummary && (
-            <div className="p-2 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-[#F6F8FA] dark:bg-[#181C22] flex flex-col gap-1.5 text-[10.5px]">
+            <div className="p-2 rounded border border-[#D8D8D8] dark:border-[#323842] bg-[#F6F8FA] dark:bg-[#181C22] flex flex-col gap-1.5 text-[11px]">
               <div className="flex items-center justify-between gap-1">
                 <span className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
                   {holdingsSummary.totalBibs.toLocaleString()} Bibs ·{' '}
@@ -412,7 +412,7 @@ export default function MarcKoha952Section({
                   <button
                     type="button"
                     onClick={() => onOpenHoldingsTab('all')}
-                    className="text-[10px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                    className="text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
                   >
                     Open Register →
                   </button>
@@ -423,7 +423,7 @@ export default function MarcKoha952Section({
                   type="button"
                   onClick={() => onQuickFilterHoldings?.('has952')}
                   title="Filter left navigator to records that have 952"
-                  className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 font-mono text-[10px] hover:border-emerald-500 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 font-mono text-[11px] hover:border-emerald-500 cursor-pointer"
                 >
                   Has 952: {holdingsSummary.bibsWith952}
                 </button>
@@ -431,10 +431,10 @@ export default function MarcKoha952Section({
                   type="button"
                   onClick={() => onQuickFilterHoldings?.('missing952')}
                   title="Filter left navigator to records missing 952"
-                  className={`px-1.5 py-0.5 rounded border font-mono text-[10px] cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded border font-mono text-[11px] cursor-pointer ${
                     holdingsSummary.bibsMissing952 > 0
                       ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-300 hover:border-amber-500'
-                      : 'bg-white dark:bg-[#141619] border-[#DCDCDC] dark:border-[#323842] text-zinc-500'
+                      : 'bg-white dark:bg-[#141619] border-[#D8D8D8] dark:border-[#323842] text-zinc-500'
                   }`}
                 >
                   No 952: {holdingsSummary.bibsMissing952}
@@ -444,7 +444,7 @@ export default function MarcKoha952Section({
                     type="button"
                     onClick={() => onQuickFilterHoldings?.('multi952')}
                     title="Filter left navigator to records with 2+ items (multiple 952)"
-                    className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-[#0F4C81] dark:text-blue-300 font-mono text-[10px] cursor-pointer"
+                    className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-[#0F4C81] dark:text-blue-300 font-mono text-[11px] cursor-pointer"
                   >
                     Multi-Item: {holdingsSummary.multiItemBibs}
                   </button>
@@ -454,7 +454,7 @@ export default function MarcKoha952Section({
                     type="button"
                     onClick={() => onQuickFilterHoldings?.('missingBarcode')}
                     title="Filter left navigator to records with 952 items missing $p barcode"
-                    className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-300 font-mono text-[10px] cursor-pointer"
+                    className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-300 font-mono text-[11px] cursor-pointer"
                   >
                     No $p: {holdingsSummary.itemsMissingBarcode}
                   </button>
@@ -468,7 +468,7 @@ export default function MarcKoha952Section({
                         : onQuickFilterHoldings?.('duplicateBarcode')
                     }
                     title="Inspect duplicate 952$p barcodes (Koha rejects duplicate barcodes on import)"
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 font-mono text-[10px] font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-300 font-mono text-[11px] font-semibold cursor-pointer"
                   >
                     <AlertTriangle className="h-2.5 w-2.5" />
                     <span>Dup $p: {holdingsSummary.duplicateBarcodesCount}</span>
@@ -481,21 +481,21 @@ export default function MarcKoha952Section({
           {/* Action Mode Switcher + 1-click Barcode-Only shortcut */}
           <div>
             <div className="flex items-center justify-between mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 Action Mode
               </span>
               {holdingsSummary && holdingsSummary.itemsMissingBarcode > 0 && (
                 <button
                   type="button"
                   onClick={handleBarcodeOnlyShortcut}
-                  className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
                 >
                   <Barcode className="h-3 w-3" />
                   <span>Fill Missing $p Only</span>
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-3 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5 text-[10.5px]">
+            <div className="grid grid-cols-3 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5 text-[11px]">
               {(
                 [
                   ['add', 'Add 952', 'Append new 952 item(s) to each targeted bib record.'],
@@ -524,7 +524,7 @@ export default function MarcKoha952Section({
           <div className="flex flex-col gap-1.5">
             <div className="grid grid-cols-1 gap-1.5">
               <div>
-                <label htmlFor="koha-scope" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="koha-scope" className="block text-[11px] text-zinc-500 mb-0.5">
                   Target Records
                 </label>
                 <select
@@ -552,7 +552,7 @@ export default function MarcKoha952Section({
               </div>
 
               {scopeBlocked && (
-                <p className="text-[10.5px] text-amber-700 dark:text-amber-300">
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">
                   Tick checkboxes in the left Record Navigator first to target selected records.
                 </p>
               )}
@@ -560,7 +560,7 @@ export default function MarcKoha952Section({
               {targetScope === 'range' && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label htmlFor="koha-rstart" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-rstart" className="block text-[11px] text-zinc-500 mb-0.5">
                       From Record #
                     </label>
                     <input
@@ -574,7 +574,7 @@ export default function MarcKoha952Section({
                     />
                   </div>
                   <div>
-                    <label htmlFor="koha-rend" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-rend" className="block text-[11px] text-zinc-500 mb-0.5">
                       To Record #
                     </label>
                     <input
@@ -600,12 +600,12 @@ export default function MarcKoha952Section({
                     max={50}
                     value={copiesPerRecord}
                     onChange={(e) => setCopiesPerRecord(e.target.value)}
-                    className="w-16 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-0.5 font-mono text-xs text-right text-zinc-900 dark:text-zinc-100"
+                    className="w-16 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-0.5 font-mono text-xs text-right text-zinc-900 dark:text-zinc-100"
                   />
                 </div>
               ) : (
                 <div>
-                  <label htmlFor="koha-itemfilter" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="koha-itemfilter" className="block text-[11px] text-zinc-500 mb-0.5">
                     Multi-Item Records (Which 952 to update)
                   </label>
                   <select
@@ -626,7 +626,7 @@ export default function MarcKoha952Section({
           {/* Core Subfields ($a, $b, $c, $y, $o) */}
           <div className="pt-1.5 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 Core Subfields ($a, $b, $c, $y, $o)
               </span>
               {actionMode !== 'add' && (homeBranch || holdingBranch || location || itemType) && (
@@ -639,7 +639,7 @@ export default function MarcKoha952Section({
                     setItemType('');
                     setCallNumberSource('none');
                   }}
-                  className="text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                  className="text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
                 >
                   Clear $a–$o
                 </button>
@@ -647,7 +647,7 @@ export default function MarcKoha952Section({
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <div>
-                <label htmlFor="koha-a" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="koha-a" className="block text-[11px] text-zinc-500 mb-0.5">
                   $a Home Branch
                 </label>
                 <input
@@ -664,7 +664,7 @@ export default function MarcKoha952Section({
                 />
               </div>
               <div>
-                <label htmlFor="koha-b" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="koha-b" className="block text-[11px] text-zinc-500 mb-0.5">
                   $b Holding Branch
                 </label>
                 <input
@@ -677,7 +677,7 @@ export default function MarcKoha952Section({
                 />
               </div>
               <div>
-                <label htmlFor="koha-c" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="koha-c" className="block text-[11px] text-zinc-500 mb-0.5">
                   $c Shelving Loc
                 </label>
                 <input
@@ -690,7 +690,7 @@ export default function MarcKoha952Section({
                 />
               </div>
               <div>
-                <label htmlFor="koha-y" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="koha-y" className="block text-[11px] text-zinc-500 mb-0.5">
                   $y Item Type
                 </label>
                 <input
@@ -704,7 +704,7 @@ export default function MarcKoha952Section({
               </div>
             </div>
             <div>
-              <label htmlFor="koha-o" className="block text-[10px] text-zinc-500 mb-0.5">
+              <label htmlFor="koha-o" className="block text-[11px] text-zinc-500 mb-0.5">
                 $o Call Number Source
               </label>
               <select
@@ -724,7 +724,7 @@ export default function MarcKoha952Section({
           {/* Smart Barcode ($p) Engine */}
           <div className="pt-1.5 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-1">
-              <label htmlFor="koha-bc-mode" className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <label htmlFor="koha-bc-mode" className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 Barcode ($p) Engine
               </label>
               {holdingsSummary?.highestBarcode && (
@@ -732,7 +732,7 @@ export default function MarcKoha952Section({
                   type="button"
                   onClick={handleContinueAfterHighest}
                   title={`Auto-fill Prefix, Pad & Start # continuing after highest existing barcode "${holdingsSummary.highestBarcode.raw}"`}
-                  className="inline-flex items-center gap-0.5 text-[10px] font-mono text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-mono text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                 >
                   <Sparkles className="h-2.5 w-2.5" />
                   <span>
@@ -760,7 +760,7 @@ export default function MarcKoha952Section({
               <>
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label htmlFor="koha-p" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-p" className="block text-[11px] text-zinc-500 mb-0.5">
                       Prefix (blank = numeric)
                     </label>
                     <input
@@ -773,7 +773,7 @@ export default function MarcKoha952Section({
                     />
                   </div>
                   <div>
-                    <label htmlFor="koha-suf" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-suf" className="block text-[11px] text-zinc-500 mb-0.5">
                       Suffix (optional)
                     </label>
                     <input
@@ -788,7 +788,7 @@ export default function MarcKoha952Section({
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   <div>
-                    <label htmlFor="koha-start" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-start" className="block text-[11px] text-zinc-500 mb-0.5">
                       Start #
                     </label>
                     <input
@@ -801,7 +801,7 @@ export default function MarcKoha952Section({
                     />
                   </div>
                   <div>
-                    <label htmlFor="koha-step" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-step" className="block text-[11px] text-zinc-500 mb-0.5">
                       Step
                     </label>
                     <input
@@ -814,7 +814,7 @@ export default function MarcKoha952Section({
                     />
                   </div>
                   <div>
-                    <label htmlFor="koha-pad" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="koha-pad" className="block text-[11px] text-zinc-500 mb-0.5">
                       Zero-Pad
                     </label>
                     <select
@@ -840,7 +840,7 @@ export default function MarcKoha952Section({
                       value={barcodeCopySep}
                       onChange={(e) => setBarcodeCopySep(e.target.value)}
                       placeholder="-C"
-                      className="w-20 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-0.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                      className="w-20 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-0.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
                     />
                   </div>
                 )}
@@ -858,7 +858,7 @@ export default function MarcKoha952Section({
                   className={INPUT_CLS}
                 />
                 {targetScope !== 'current' && (
-                  <span className="text-[10px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                  <span className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
                     <span>Koha requires unique barcodes — prefer &ldquo;Only current record&rdquo; for fixed values.</span>
                   </span>
@@ -907,7 +907,7 @@ export default function MarcKoha952Section({
                   placeholder={'Paste 1 barcode per line:\nACC101\nACC102\nACC103'}
                   className={`${INPUT_CLS} resize-y`}
                 />
-                <span className="font-mono text-[10px] text-zinc-500">
+                <span className="font-mono text-[11px] text-zinc-500">
                   {parsedBarcodeList.length} barcode{parsedBarcodeList.length === 1 ? '' : 's'} ready (assigned 1-by-1 across matching items)
                 </span>
               </div>
@@ -916,7 +916,7 @@ export default function MarcKoha952Section({
 
           {/* Extra Custom Subfields + Dynamic Auto-Pull */}
           <div className="pt-1.5 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-col gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
               Extra Subfields ($z, $8, $d, $e, $g, custom $)
             </span>
 
@@ -969,7 +969,7 @@ export default function MarcKoha952Section({
                   type="button"
                   onClick={() => setNewSubValue(getTodayIsoDate())}
                   title="Insert today's date (YYYY-MM-DD)"
-                  className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[10px] font-mono text-[#0F4C81] dark:text-blue-300 shrink-0 cursor-pointer"
+                  className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] font-mono text-[#0F4C81] dark:text-blue-300 shrink-0 cursor-pointer"
                 >
                   Today
                 </button>
@@ -990,7 +990,7 @@ export default function MarcKoha952Section({
                 {extraSubfields.map((sf) => (
                   <span
                     key={sf.code}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#192536] border border-[#0F4C81]/30 dark:border-blue-500/35 font-mono text-[10.5px] text-[#0F4C81] dark:text-blue-200 max-w-full"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#192536] border border-[#0F4C81]/30 dark:border-blue-500/35 font-mono text-[11px] text-[#0F4C81] dark:text-blue-200 max-w-full"
                   >
                     <span className="truncate">
                       <strong>${sf.code}</strong>
@@ -1010,7 +1010,7 @@ export default function MarcKoha952Section({
                   <button
                     type="button"
                     onClick={() => setExtraSubfields([])}
-                    className="inline-flex items-center gap-0.5 text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer px-1"
+                    className="inline-flex items-center gap-0.5 text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer px-1"
                   >
                     <Trash2 className="h-2.5 w-2.5" />
                     <span>Clear</span>
@@ -1053,15 +1053,15 @@ export default function MarcKoha952Section({
 
           {/* Live Preview before Queueing */}
           {livePreview.line && (
-            <div className="p-2 rounded border border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#F4F8FC] dark:bg-[#131C28] text-[10.5px]">
-              <div className="font-semibold text-[9.5px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300 mb-0.5">
+            <div className="p-2 rounded border border-[#0F4C81]/25 dark:border-blue-500/30 bg-[#F4F8FC] dark:bg-[#131C28] text-[11px]">
+              <div className="font-semibold text-[11px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300 mb-0.5">
                 Live Preview
               </div>
-              <div className="font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100 break-all">
+              <div className="font-mono text-[11px] text-zinc-900 dark:text-zinc-100 break-all">
                 {livePreview.line}
               </div>
               {livePreview.nextBarcodes.length > 0 && (
-                <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                   Next $p: {livePreview.nextBarcodes.join(' → ')}
                 </div>
               )}

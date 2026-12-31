@@ -31,7 +31,10 @@ interface MarcFixedFieldsSectionProps {
 }
 
 const INPUT_CLS =
-  'w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+
+const SELECT_CLS =
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
 
 export default function MarcFixedFieldsSection({
   isOpen,
@@ -216,7 +219,7 @@ export default function MarcFixedFieldsSection({
       {isOpen && (
         <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
           {/* Sub-mode switcher */}
-          <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5 text-[11px]">
+          <div className="grid grid-cols-2 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setSubTab('ldr')}
@@ -244,7 +247,7 @@ export default function MarcFixedFieldsSection({
           {subTab === 'ldr' ? (
             <div className="flex flex-col gap-2">
               <div>
-                <label htmlFor="batch-ldr-scope" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="batch-ldr-scope" className="block text-[11px] text-zinc-500 mb-0.5">
                   Target Records
                 </label>
                 <select
@@ -253,7 +256,7 @@ export default function MarcFixedFieldsSection({
                   onChange={(e) =>
                     setLdrScope(e.target.value as 'all' | 'selected' | 'nonUtf8' | 'matchType')
                   }
-                  className={INPUT_CLS}
+                  className={SELECT_CLS}
                 >
                   <option value="all">All records ({totalRecords.toLocaleString()})</option>
                   <option value="selected">
@@ -266,14 +269,14 @@ export default function MarcFixedFieldsSection({
 
               {ldrScope === 'matchType' && (
                 <div>
-                  <label htmlFor="batch-ldr-match" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-match" className="block text-[11px] text-zinc-500 mb-0.5">
                     Replace records currently having Pos 06+07:
                   </label>
                   <select
                     id="batch-ldr-match"
                     value={matchMat}
                     onChange={(e) => setMatchMat(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     {LDR_MATERIAL_PRESETS.map((p) => (
                       <option key={p.id} value={`${p.typeCode}${p.bibLevel}`}>
@@ -286,14 +289,14 @@ export default function MarcFixedFieldsSection({
               )}
 
               <div>
-                <label htmlFor="batch-ldr-preset" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="batch-ldr-preset" className="block text-[11px] text-zinc-500 mb-0.5">
                   1-Click Material Preset
                 </label>
                 <select
                   id="batch-ldr-preset"
                   value={ldrPresetId}
                   onChange={(e) => applyLdrPresetChoice(e.target.value)}
-                  className={INPUT_CLS}
+                  className={SELECT_CLS}
                 >
                   <option value="">Custom position edits…</option>
                   {LDR_MATERIAL_PRESETS.map((p) => (
@@ -306,7 +309,7 @@ export default function MarcFixedFieldsSection({
 
               <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label htmlFor="batch-ldr-type" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-type" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 06 Type
                   </label>
                   <select
@@ -316,7 +319,7 @@ export default function MarcFixedFieldsSection({
                       setLdrType(e.target.value);
                       setLdrPresetId('');
                     }}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {LDR_TYPE_OPTIONS.map((o) => (
@@ -328,7 +331,7 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-ldr-lvl" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-lvl" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 07 Bib Level
                   </label>
                   <select
@@ -338,7 +341,7 @@ export default function MarcFixedFieldsSection({
                       setLdrLevel(e.target.value);
                       setLdrPresetId('');
                     }}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {LDR_BIB_LEVEL_OPTIONS.map((o) => (
@@ -350,14 +353,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-ldr-enc" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-enc" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 09 Encoding
                   </label>
                   <select
                     id="batch-ldr-enc"
                     value={ldrEncoding}
                     onChange={(e) => setLdrEncoding(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {LDR_ENCODING_OPTIONS.map((o) => (
@@ -369,14 +372,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-ldr-cat" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-cat" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 18 Rules
                   </label>
                   <select
                     id="batch-ldr-cat"
                     value={ldrCatForm}
                     onChange={(e) => setLdrCatForm(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {LDR_CATALOGING_FORM_OPTIONS.map((o) => (
@@ -388,14 +391,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-ldr-status" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-status" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 05 Status
                   </label>
                   <select
                     id="batch-ldr-status"
                     value={ldrStatus}
                     onChange={(e) => setLdrStatus(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {LDR_RECORD_STATUS_OPTIONS.map((o) => (
@@ -407,14 +410,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-ldr-enclvl" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-ldr-enclvl" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 17 Enc Level
                   </label>
                   <select
                     id="batch-ldr-enclvl"
                     value={ldrEncLevel}
                     onChange={(e) => setLdrEncLevel(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {LDR_ENCODING_LEVEL_OPTIONS.map((o) => (
@@ -426,9 +429,9 @@ export default function MarcFixedFieldsSection({
                 </div>
               </div>
 
-              <div className="px-2 py-1 rounded bg-[#F4F8FC] dark:bg-[#131C28] border border-[#DDE6F0] dark:border-[#242C38] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+              <div className="px-2 py-1 rounded bg-[#F4F8FC] dark:bg-[#131C28] border border-[#DDE6F0] dark:border-[#242C38] font-mono text-[11px] text-[#0F4C81] dark:text-blue-300">
                 =LDR  {previewLdrString}
-                <div className="font-sans text-[9.5px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                <div className="font-sans text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                   Preserves each record&rsquo;s own byte offsets (00–04 &amp; 12–16).
                 </div>
               </div>
@@ -447,7 +450,7 @@ export default function MarcFixedFieldsSection({
             <div className="flex flex-col gap-2">
               <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label htmlFor="batch-008-mode" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-mode" className="block text-[11px] text-zinc-500 mb-0.5">
                     Action Mode
                   </label>
                   <select
@@ -456,7 +459,7 @@ export default function MarcFixedFieldsSection({
                     onChange={(e) =>
                       setF008Mode(e.target.value as 'updateExisting' | 'missingOnly' | 'rebuildAll')
                     }
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="updateExisting">Update chosen pos</option>
                     <option value="missingOnly">Only missing/short</option>
@@ -465,14 +468,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-008-scope" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-scope" className="block text-[11px] text-zinc-500 mb-0.5">
                     Target Scope
                   </label>
                   <select
                     id="batch-008-scope"
                     value={f008Scope}
                     onChange={(e) => setF008Scope(e.target.value as 'all' | 'selected')}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="all">All ({totalRecords.toLocaleString()})</option>
                     <option value="selected">Selected ({selectedRecordOrigIndices.length})</option>
@@ -482,14 +485,14 @@ export default function MarcFixedFieldsSection({
 
               <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label htmlFor="batch-008-country" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-country" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 15–17 Country
                   </label>
                   <select
                     id="batch-008-country"
                     value={countryMode}
                     onChange={(e) => setCountryMode(e.target.value as 'keep' | 'auto' | 'fixed')}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     <option value="auto">Auto from 264$a</option>
@@ -499,14 +502,14 @@ export default function MarcFixedFieldsSection({
 
                 {countryMode === 'fixed' ? (
                   <div>
-                    <label htmlFor="batch-008-ccode" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="batch-008-ccode" className="block text-[11px] text-zinc-500 mb-0.5">
                       Country Code
                     </label>
                     <select
                       id="batch-008-ccode"
                       value={countryCode}
                       onChange={(e) => setCountryCode(e.target.value)}
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       {MARC_COUNTRY_OPTIONS.map((o) => (
                         <option key={o.code} value={o.code}>
@@ -517,14 +520,14 @@ export default function MarcFixedFieldsSection({
                   </div>
                 ) : (
                   <div>
-                    <label htmlFor="batch-008-form" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="batch-008-form" className="block text-[11px] text-zinc-500 mb-0.5">
                       Pos 23 Form
                     </label>
                     <select
                       id="batch-008-form"
                       value={formMode}
                       onChange={(e) => setFormMode(e.target.value as 'keep' | 'auto' | 'o' | ' ')}
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       <option value="keep">Keep existing</option>
                       <option value="auto">Auto (856→Online)</option>
@@ -536,14 +539,14 @@ export default function MarcFixedFieldsSection({
 
                 {countryMode === 'fixed' && (
                   <div>
-                    <label htmlFor="batch-008-form-2" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="batch-008-form-2" className="block text-[11px] text-zinc-500 mb-0.5">
                       Pos 23 Form
                     </label>
                     <select
                       id="batch-008-form-2"
                       value={formMode}
                       onChange={(e) => setFormMode(e.target.value as 'keep' | 'auto' | 'o' | ' ')}
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       <option value="keep">Keep existing</option>
                       <option value="auto">Auto (856→Online)</option>
@@ -554,14 +557,14 @@ export default function MarcFixedFieldsSection({
                 )}
 
                 <div>
-                  <label htmlFor="batch-008-lang" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-lang" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 35–37 Language
                   </label>
                   <select
                     id="batch-008-lang"
                     value={languageMode}
                     onChange={(e) => setLanguageMode(e.target.value as 'keep' | 'auto' | 'fixed')}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     <option value="auto">Auto (041$a / eng)</option>
@@ -571,14 +574,14 @@ export default function MarcFixedFieldsSection({
 
                 {languageMode === 'fixed' && (
                   <div>
-                    <label htmlFor="batch-008-lcode" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="batch-008-lcode" className="block text-[11px] text-zinc-500 mb-0.5">
                       Language Code
                     </label>
                     <select
                       id="batch-008-lcode"
                       value={languageCode}
                       onChange={(e) => setLanguageCode(e.target.value)}
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       {MARC_LANGUAGE_OPTIONS.map((o) => (
                         <option key={o.code} value={o.code}>
@@ -590,14 +593,14 @@ export default function MarcFixedFieldsSection({
                 )}
 
                 <div>
-                  <label htmlFor="batch-008-d1" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-d1" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 07–10 Date 1
                   </label>
                   <select
                     id="batch-008-d1"
                     value={date1Mode}
                     onChange={(e) => setDate1Mode(e.target.value as 'keep' | 'auto' | 'fixed')}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     <option value="auto">Auto from 264$c</option>
@@ -607,7 +610,7 @@ export default function MarcFixedFieldsSection({
 
                 {date1Mode === 'fixed' && (
                   <div>
-                    <label htmlFor="batch-008-d1v" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="batch-008-d1v" className="block text-[11px] text-zinc-500 mb-0.5">
                       Year (YYYY)
                     </label>
                     <input
@@ -623,14 +626,14 @@ export default function MarcFixedFieldsSection({
                 )}
 
                 <div>
-                  <label htmlFor="batch-008-pub" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-pub" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 06 Pub Status
                   </label>
                   <select
                     id="batch-008-pub"
                     value={pubStatus}
                     onChange={(e) => setPubStatus(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     <option value="auto">Auto (LDR/Year)</option>
@@ -643,14 +646,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-008-d2" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-d2" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 11–14 Date 2
                   </label>
                   <select
                     id="batch-008-d2"
                     value={date2Mode}
                     onChange={(e) => setDate2Mode(e.target.value as 'keep' | 'auto' | 'fixed')}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     <option value="auto">Auto (9999 serial)</option>
@@ -660,7 +663,7 @@ export default function MarcFixedFieldsSection({
 
                 {date2Mode === 'fixed' && (
                   <div>
-                    <label htmlFor="batch-008-d2v" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="batch-008-d2v" className="block text-[11px] text-zinc-500 mb-0.5">
                       Date 2 (4 chars)
                     </label>
                     <input
@@ -676,14 +679,14 @@ export default function MarcFixedFieldsSection({
                 )}
 
                 <div>
-                  <label htmlFor="batch-008-nat" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-nat" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 24 Contents
                   </label>
                   <select
                     id="batch-008-nat"
                     value={natureOfContents}
                     onChange={(e) => setNatureOfContents(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     <option value="clear">Clear (blank)</option>
@@ -696,14 +699,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-008-conf" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-conf" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 29 Conference
                   </label>
                   <select
                     id="batch-008-conf"
                     value={conference}
                     onChange={(e) => setConference(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {MARC_008_CONFERENCE_OPTIONS.filter((o) => o.code !== ' ').map((o) => (
@@ -715,14 +718,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-008-lit" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-lit" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 33 Fiction
                   </label>
                   <select
                     id="batch-008-lit"
                     value={literaryForm}
                     onChange={(e) => setLiteraryForm(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {MARC_008_LITERARY_FORM_OPTIONS.filter((o) => o.code !== ' ').map((o) => (
@@ -734,14 +737,14 @@ export default function MarcFixedFieldsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="batch-008-src" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="batch-008-src" className="block text-[11px] text-zinc-500 mb-0.5">
                     Pos 39 Source
                   </label>
                   <select
                     id="batch-008-src"
                     value={catalogingSource}
                     onChange={(e) => setCatalogingSource(e.target.value)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="keep">Keep existing</option>
                     {MARC_008_SOURCE_OPTIONS.map((o) => (

@@ -313,30 +313,32 @@ export default function GuidePage({
     setter: React.Dispatch<React.SetStateAction<Set<string>>>,
     prefix: string,
   ) => (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {items.map((item) => {
         const isOpen = openSet.has(item.id) || Boolean(q);
         return (
           <div
             key={item.id}
-            className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
+            className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
           >
             <button
               type="button"
               onClick={() => toggleSet(setter, item.id)}
               aria-expanded={isOpen}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  <span className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                     {item.title}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+                  <span className="px-2 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[11px] text-[#0F4C81] dark:text-blue-300">
                     {item.badge}
                   </span>
                 </div>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{item.summary}</p>
+                <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                  {item.summary}
+                </p>
               </div>
               {isOpen ? (
                 <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
@@ -346,37 +348,37 @@ export default function GuidePage({
             </button>
 
             {isOpen && (
-              <div className="p-4 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
-                <ul className="list-disc pl-5 space-y-1.5 text-zinc-700 dark:text-zinc-300 leading-relaxed">
+              <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
+                <ul className="list-disc pl-5 space-y-2 text-zinc-700 dark:text-zinc-300 leading-relaxed">
                   {item.points.map((pt, i) => (
                     <li key={i}>{pt}</li>
                   ))}
                 </ul>
 
                 {item.exampleCode && (
-                  <div className="rounded border border-[#E0E0E0] dark:border-[#2A303A] overflow-hidden">
-                    <div className="px-3 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] flex items-center justify-between gap-2 text-[11px]">
+                  <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-hidden">
+                    <div className="px-3.5 py-2 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] flex items-center justify-between gap-2 text-xs">
                       <span className="font-mono font-semibold text-zinc-700 dark:text-zinc-300">
                         {item.exampleLabel || 'Example'}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleCopy(`${prefix}-${item.id}`, item.exampleCode!)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer"
                       >
                         {copiedKey === `${prefix}-${item.id}` ? (
-                          <Check className="h-3 w-3 text-emerald-600" />
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
                         ) : (
-                          <Copy className="h-3 w-3" />
+                          <Copy className="h-3.5 w-3.5" />
                         )}
                         <span>{copiedKey === `${prefix}-${item.id}` ? 'Copied' : 'Copy'}</span>
                       </button>
                     </div>
-                    <div className="p-2.5 overflow-x-auto bg-white dark:bg-[#141619]">
+                    <div className="p-3.5 overflow-x-auto bg-white dark:bg-[#141619]">
                       {item.isMarcExample ? (
                         <MarcSyntaxBlock text={item.exampleCode} />
                       ) : (
-                        <pre className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200 whitespace-pre">
+                        <pre className="font-mono text-xs text-zinc-800 dark:text-zinc-200 whitespace-pre leading-relaxed">
                           <code>{item.exampleCode}</code>
                         </pre>
                       )}
@@ -394,9 +396,9 @@ export default function GuidePage({
   return (
     <div className="min-h-full lg:h-full flex flex-col bg-white dark:bg-[#141619]">
       {/* Top Guide Command Toolbar */}
-      <div className="px-3 py-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="inline-flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-zinc-100">
+      <div className="px-4 py-2.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">
             <BookOpen className="h-4 w-4 text-[#0F4C81] dark:text-blue-400 shrink-0" />
             <span>User Guide &amp; MARC21 Reference</span>
           </div>
@@ -406,7 +408,7 @@ export default function GuidePage({
             aria-label="Jump to guide section"
             value={activeSection}
             onChange={(e) => setActiveSection(e.target.value as GuideSectionId)}
-            className="lg:hidden rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-medium text-zinc-900 dark:text-zinc-100"
+            className="lg:hidden rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs font-medium text-zinc-900 dark:text-zinc-100"
           >
             {SECTIONS.map((s) => (
               <option key={s.id} value={s.id}>
@@ -416,24 +418,24 @@ export default function GuidePage({
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           {/* Global Search across Guide */}
-          <div className="relative flex-1 sm:flex-initial sm:w-72">
-            <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="relative flex-1 sm:flex-initial sm:w-80">
+            <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={globalQuery}
               onChange={(e) => setGlobalQuery(e.target.value)}
               placeholder="Search Koha, DSpace, tag 245, 952, .mrc…"
               aria-label="Search guide"
-              className="w-full pl-8 pr-7 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]"
+              className="w-full pl-8 pr-7 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]"
             />
             {globalQuery && (
               <button
                 type="button"
                 aria-label="Clear guide search"
                 onClick={() => setGlobalQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -450,7 +452,7 @@ export default function GuidePage({
                 e.target.value = '';
               }
             }}
-            className="rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-[#EEF4FA] dark:bg-[#182536] px-2.5 py-1 text-xs font-medium text-[#0F4C81] dark:text-blue-300 cursor-pointer"
+            className="rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-[#EEF4FA] dark:bg-[#182536] px-3 py-1.5 text-xs font-medium text-[#0F4C81] dark:text-blue-300 cursor-pointer"
           >
             <option value="" disabled>
               Launch Module…
@@ -464,13 +466,13 @@ export default function GuidePage({
         </div>
       </div>
 
-      {/* Main 2-Pane Guide Layout (Full 100% Width Content!) */}
+      {/* Main 2-Pane Guide Layout (Clean Rail + Spacious 100% Width Content) */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        {/* Left Navigation Rail */}
-        <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-[#DCDCDC] dark:border-[#262B33] bg-[#F7F7F7] dark:bg-[#181B20] lg:overflow-y-auto">
+        {/* Left Navigation Rail — Crisp 1-line items with generous spacing */}
+        <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-[#D8D8D8] dark:border-[#262B33] bg-[#F7F7F7] dark:bg-[#181B20] lg:overflow-y-auto flex flex-col justify-between">
           <nav
             aria-label="Guide sections"
-            className="flex lg:flex-col gap-1 p-2 overflow-x-auto no-scrollbar"
+            className="flex lg:flex-col gap-1 p-2.5 lg:p-3 overflow-x-auto no-scrollbar"
           >
             {SECTIONS.map((sec) => {
               const active = activeSection === sec.id;
@@ -478,26 +480,22 @@ export default function GuidePage({
                 <button
                   key={sec.id}
                   type="button"
+                  title={sec.description}
                   onClick={() => setActiveSection(sec.id)}
-                  className={`flex items-start justify-between gap-2 px-2.5 py-2 rounded text-left transition-colors cursor-pointer shrink-0 lg:shrink lg:w-full border ${
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-left transition-colors cursor-pointer shrink-0 lg:shrink lg:w-full border ${
                     active
-                      ? 'bg-[#E8EEF5] dark:bg-[#1E293B] border-[#0F4C81]/40 dark:border-blue-500/40 text-[#0F4C81] dark:text-blue-300'
-                      : 'bg-white lg:bg-transparent dark:bg-[#141619] lg:dark:bg-transparent border-[#E2E2E2] lg:border-transparent dark:border-[#262B33] lg:dark:border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-[#ECECEC] dark:hover:bg-[#1E222A]'
+                      ? 'bg-[#E8EEF5] dark:bg-[#1E293B] border-[#0F4C81]/40 dark:border-blue-500/40 text-[#0F4C81] dark:text-blue-200 font-semibold'
+                      : 'bg-white lg:bg-transparent dark:bg-[#141619] lg:dark:bg-transparent border-[#E5E5E5] lg:border-transparent dark:border-[#262B33] lg:dark:border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-[#ECECEC] dark:hover:bg-[#1E222A]'
                   }`}
                 >
-                  <div className="flex items-start gap-2 min-w-0">
-                    <span className="mt-0.5">{sectionIcon(sec.id)}</span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold leading-tight whitespace-nowrap lg:whitespace-normal">
-                        <span className="hidden sm:inline">{sec.label}</span>
-                        <span className="sm:hidden">{sec.shortLabel}</span>
-                      </div>
-                      <div className="hidden lg:block text-[10.5px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
-                        {sec.description}
-                      </div>
-                    </div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="shrink-0">{sectionIcon(sec.id)}</span>
+                    <span className="text-[13px] leading-snug whitespace-nowrap lg:whitespace-normal truncate">
+                      <span className="hidden sm:inline">{sec.label}</span>
+                      <span className="sm:hidden">{sec.shortLabel}</span>
+                    </span>
                   </div>
-                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 shrink-0">
+                  <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 shrink-0 tabular-nums">
                     {sectionCounts[sec.id]}
                   </span>
                 </button>
@@ -506,12 +504,12 @@ export default function GuidePage({
           </nav>
 
           {/* Desktop Quick Server Limits Card */}
-          <div className="hidden lg:block m-2 mt-2 p-2.5 rounded border border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619] text-[11px] space-y-1">
-            <div className="font-semibold text-[10px] uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-              <Database className="h-3 w-3" />
+          <div className="hidden lg:block m-3 p-3.5 rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619] text-xs space-y-1.5">
+            <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5" />
               <span>Active Server Limits</span>
             </div>
-            <div className="font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 space-y-0.5">
+            <div className="font-mono text-[13px] text-zinc-700 dark:text-zinc-300 leading-relaxed space-y-1 leading-snug">
               <div>Max File: {limits.maxFileSizeMb} MB</div>
               <div>Max Records: {limits.maxRecords.toLocaleString()}</div>
               <div>Max .xlsx: {limits.maxXlsxRecords.toLocaleString()} rows</div>
@@ -520,9 +518,9 @@ export default function GuidePage({
           </div>
         </aside>
 
-        {/* Right Full-Width (100%) Scrollable Documentation Content */}
-        <div className="flex-1 min-w-0 lg:overflow-y-auto p-4 sm:p-5">
-          <div className="w-full flex flex-col gap-5">
+        {/* Right Full-Width (100%) Scrollable Documentation Content with Generous Whitespace */}
+        <div className="flex-1 min-w-0 lg:overflow-y-auto p-5 sm:p-8">
+          <div className="w-full flex flex-col gap-6">
             {/* Search Banner when globalQuery active */}
             {q && (
               <div className="p-2.5 rounded border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -565,25 +563,25 @@ export default function GuidePage({
             {/* SECTION 1: QUICK START & BULK UPLOAD FORMATS */}
             {activeSection === 'overview' && (
               <>
-                <div className="pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
-                  <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                <div className="pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                  <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                     Quick Start — Which Module &amp; Format Should I Use?
                   </h1>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 leading-relaxed">
+                  <p className="text-[13px] sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 leading-relaxed">
                     Pick the right workspace for your file, check the recommended bulk-upload format for Koha and DSpace, or expand a step-by-step recipe below.
                   </p>
                 </div>
 
                 {/* Best Format for Bulk Upload: Koha vs DSpace vs Excel */}
-                <div className="flex flex-col gap-2">
-                  <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                <div className="flex flex-col gap-3">
+                  <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                     Recommended Format for Bulk Upload (Koha vs DSpace vs Excel)
                   </h2>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-[13px]">
                     {BULK_UPLOAD_RECOMMENDATIONS.map((rec) => (
                       <div
                         key={rec.platform}
-                        className="p-3 rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col gap-1.5"
+                        className="p-4 rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col gap-2.5"
                       >
                         <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                           {rec.platform}
@@ -591,13 +589,13 @@ export default function GuidePage({
                         <div className="px-2 py-1 rounded bg-[#E8EEF5] dark:bg-[#1E293B] border border-[#0F4C81]/30 dark:border-blue-500/35 font-mono text-[11px] font-semibold text-[#0F4C81] dark:text-blue-300">
                           Best: {rec.bestFormat}
                         </div>
-                        <p className="text-[11px] text-zinc-700 dark:text-zinc-300">
+                        <p className="text-[13px] text-zinc-700 dark:text-zinc-300 leading-relaxed">
                           <strong>Also:</strong> {rec.secondary}
                         </p>
-                        <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                           <strong>Key Rule:</strong> {rec.keyRule}
                         </p>
-                        <p className="text-[10.5px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded px-2 py-1 mt-auto">
+                        <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded px-2 py-1 mt-auto">
                           {rec.avoid}
                         </p>
                       </div>
@@ -606,13 +604,13 @@ export default function GuidePage({
                 </div>
 
                 {/* Module Decision Table */}
-                <div className="flex flex-col gap-2">
-                  <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                <div className="flex flex-col gap-3">
+                  <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                     Which Module Should I Open?
                   </h2>
-                  <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                    <table className="w-full min-w-[600px] border-collapse text-left text-xs">
-                      <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                  <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                    <table className="w-full min-w-[600px] border-collapse text-left text-[13px]">
+                      <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                         <tr>
                           <th className="py-2 px-3">What You Have / Want to Do</th>
                           <th className="py-2 px-3">Use Module</th>
@@ -629,7 +627,7 @@ export default function GuidePage({
                             <td className="py-2.5 px-3 font-semibold text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
                               {m.name}
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <td className="py-2.5 px-3 font-mono text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                               {m.outputs.slice(0, 3).join(', ')}
                             </td>
                             <td className="py-2.5 px-3">
@@ -650,9 +648,9 @@ export default function GuidePage({
                 </div>
 
                 {/* Common Library Recipes (Collapsed by default) */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                       Step-by-Step Library Workflow Recipes ({filteredWorkflows.length})
                     </h2>
                     <div className="flex items-center gap-2 text-[11px]">
@@ -679,24 +677,24 @@ export default function GuidePage({
                     return (
                       <div
                         key={wf.id}
-                        className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20]"
+                        className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]"
                       >
                         <button
                           type="button"
                           onClick={() => toggleSet(setOpenWorkflowIds, wf.id)}
                           aria-expanded={open}
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                          className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                         >
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                                 {wf.title}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+                              <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[11px] text-[#0F4C81] dark:text-blue-300">
                                 {wf.badge}
                               </span>
                             </div>
-                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                               {wf.summary}
                             </p>
                           </div>
@@ -707,7 +705,7 @@ export default function GuidePage({
                           )}
                         </button>
                         {open && (
-                          <div className="px-3.5 pb-3 pt-2 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-2.5 text-xs">
+                          <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[13px] sm:text-sm">
                             <ol className="list-decimal pl-5 space-y-1.5 text-zinc-700 dark:text-zinc-300">
                               {wf.steps.map((step, i) => (
                                 <li key={i}>{step}</li>
@@ -735,12 +733,12 @@ export default function GuidePage({
             {/* SECTION 2: ALL 5 MODULES HOW-TO GUIDE */}
             {activeSection === 'modules' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       How to Use Every Module ({filteredModules.length})
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Click any module below to expand step-by-step instructions, supported formats, and tips.
                     </p>
                   </div>
@@ -768,9 +766,9 @@ export default function GuidePage({
                   return (
                     <div
                       key={mod.id}
-                      className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
+                      className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
                     >
-                      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]">
+                      <div className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]">
                         <button
                           type="button"
                           onClick={() => toggleSet(setOpenModuleIds, mod.id)}
@@ -781,10 +779,10 @@ export default function GuidePage({
                             {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                           </span>
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                            <div className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                               {mod.name}
                             </div>
-                            <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            <div className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                               {mod.tagline}
                             </div>
                           </div>
@@ -800,17 +798,17 @@ export default function GuidePage({
                       </div>
 
                       {isOpen && (
-                        <div className="p-4 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-xs">
+                        <div className="p-4 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F9FA] dark:bg-[#181B20]">
-                              <div className="font-semibold text-[10.5px] uppercase tracking-wider text-zinc-500 mb-1">
+                              <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 mb-1">
                                 Accepted Inputs
                               </div>
                               <div className="flex flex-wrap gap-1">
                                 {mod.inputs.map((inp) => (
                                   <span
                                     key={inp}
-                                    className="px-1.5 py-0.5 rounded bg-white dark:bg-[#141619] border border-[#DCDCDC] dark:border-[#323842] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                                    className="px-1.5 py-0.5 rounded bg-white dark:bg-[#141619] border border-[#D8D8D8] dark:border-[#323842] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
                                   >
                                     {inp}
                                   </span>
@@ -818,14 +816,14 @@ export default function GuidePage({
                               </div>
                             </div>
                             <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F9FA] dark:bg-[#181B20]">
-                              <div className="font-semibold text-[10.5px] uppercase tracking-wider text-zinc-500 mb-1">
+                              <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 mb-1">
                                 Output Formats
                               </div>
                               <div className="flex flex-wrap gap-1">
                                 {mod.outputs.map((out) => (
                                   <span
                                     key={out}
-                                    className="px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#182536] border border-[#0F4C81]/30 dark:border-blue-500/35 font-mono text-[10.5px] text-[#0F4C81] dark:text-blue-200"
+                                    className="px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#182536] border border-[#0F4C81]/30 dark:border-blue-500/35 font-mono text-[11px] text-[#0F4C81] dark:text-blue-200"
                                   >
                                     {out}
                                   </span>
@@ -853,12 +851,12 @@ export default function GuidePage({
                               {mod.keyFeatures.map((feat) => (
                                 <div
                                   key={feat.title}
-                                  className="p-2.5 rounded border border-[#E8E8E8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]"
+                                  className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]"
                                 >
                                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                                     {feat.title}
                                   </div>
-                                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5 leading-snug">
+                                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed mt-0.5 leading-snug">
                                     {feat.detail}
                                   </p>
                                 </div>
@@ -880,12 +878,12 @@ export default function GuidePage({
             {/* SECTION 3: IMPORTANT FOR KOHA */}
             {activeSection === 'koha' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       Important for Koha ILS ({filteredKoha.length})
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Best bulk-upload format (.mrc UTF-8), mandatory Koha tags (942$c &amp; 952), barcode uniqueness, and multi-copy holdings rules.
                     </p>
                   </div>
@@ -934,12 +932,12 @@ export default function GuidePage({
             {/* SECTION 4: IMPORTANT FOR DSPACE */}
             {activeSection === 'dspace' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       Important for DSpace Repository ({filteredDspace.length})
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Best bulk-import format (CSV UTF-8 without BOM), collection handle, || delimiter, QA checks, and Scopus/WoS/BibTeX merging.
                     </p>
                   </div>
@@ -996,12 +994,12 @@ export default function GuidePage({
             {/* SECTION 5: IMPORTANT FOR MARC21 & ALL FILE FORMATS */}
             {activeSection === 'marcFormats' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       Important for MARC21 &amp; All File Formats
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Vice-versa conversion rules, lossless Excel/CSV round-trips, standards, character encodings, and every supported file extension.
                     </p>
                   </div>
@@ -1033,16 +1031,16 @@ export default function GuidePage({
                 </div>
 
                 {/* Part A: Essential MARC21 & Round-Trip Rules */}
-                <div className="flex flex-col gap-2">
-                  <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                <div className="flex flex-col gap-3">
+                  <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                     Key MARC21 &amp; Conversion Rules ({filteredMarcRules.length})
                   </h2>
                   {renderChecklistAccordions(filteredMarcRules, openMarcRuleIds, setOpenMarcRuleIds, 'marcr')}
                 </div>
 
                 {/* Part B: Metadata Format Standards */}
-                <div className="flex flex-col gap-2">
-                  <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                <div className="flex flex-col gap-3">
+                  <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                     Metadata Standards &amp; Encodings ({filteredFormats.length})
                   </h2>
                   {filteredFormats.map((fmt) => {
@@ -1050,24 +1048,24 @@ export default function GuidePage({
                     return (
                       <div
                         key={fmt.id}
-                        className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
+                        className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
                       >
                         <button
                           type="button"
                           onClick={() => toggleSet(setOpenFormatIds, fmt.id)}
                           aria-expanded={isOpen}
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                          className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                         >
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                                 {fmt.name}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded bg-white dark:bg-[#141619] border border-[#DCDCDC] dark:border-[#323842] font-mono text-[10px] text-zinc-600 dark:text-zinc-400">
+                              <span className="px-1.5 py-0.5 rounded bg-white dark:bg-[#141619] border border-[#D8D8D8] dark:border-[#323842] font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
                                 {fmt.standard}
                               </span>
                             </div>
-                            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{fmt.summary}</p>
+                            <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">{fmt.summary}</p>
                           </div>
                           {isOpen ? (
                             <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
@@ -1077,14 +1075,14 @@ export default function GuidePage({
                         </button>
 
                         {isOpen && (
-                          <div className="p-4 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
+                          <div className="p-4 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
                             <ul className="list-disc pl-5 space-y-1.5 text-zinc-700 dark:text-zinc-300 leading-relaxed">
                               {fmt.structurePoints.map((pt, i) => (
                                 <li key={i}>{pt}</li>
                               ))}
                             </ul>
 
-                            <div className="rounded border border-[#E0E0E0] dark:border-[#2A303A] overflow-hidden">
+                            <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-hidden">
                               <div className="px-3 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] flex items-center justify-between gap-2 text-[11px]">
                                 <span className="font-mono font-semibold text-zinc-700 dark:text-zinc-300">
                                   {fmt.exampleLabel}
@@ -1092,7 +1090,7 @@ export default function GuidePage({
                                 <button
                                   type="button"
                                   onClick={() => handleCopy(`fmt-${fmt.id}`, fmt.exampleCode)}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                                 >
                                   {copiedKey === `fmt-${fmt.id}` ? (
                                     <Check className="h-3 w-3 text-emerald-600" />
@@ -1124,23 +1122,23 @@ export default function GuidePage({
                 </div>
 
                 {/* Part B2: MARC21 Leader (=LDR) Format Reference & All 15 Material Presets (Collapsed by default) */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setOpenLdrGuide((v) => !v)}
                     aria-expanded={openLdrGuide || Boolean(q && /ldr|leader|nam|nmm|4500/i.test(q))}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                           MARC21 Leader (=LDR) Formats &amp; All {LDR_MATERIAL_PRESETS.length} Material Types
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+                        <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[11px] text-[#0F4C81] dark:text-blue-300">
                           nam vs nmm · 00520 vs 00000 · UTF-8 &amp; RDA
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                      <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed mt-0.5">
                         Understand every position in the 24-character Leader (record length, books/eBooks vs datasets, UTF-8 pos 09, RDA pos 18) and copy any material preset.
                       </p>
                     </div>
@@ -1152,9 +1150,9 @@ export default function GuidePage({
                   </button>
 
                   {(openLdrGuide || Boolean(q && /ldr|leader|nam|nmm|4500/i.test(q))) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-                        <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] space-y-1">
+                        <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] space-y-1">
                           <div className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
                             00520…2200181 vs 00000…2200000
                           </div>
@@ -1162,7 +1160,7 @@ export default function GuidePage({
                             Binary <code className="font-mono">.mrc</code> stores real byte length (<code className="font-mono">00520</code>) and base address (<code className="font-mono">00181</code>). Text <code className="font-mono">.mrk</code> uses <code className="font-mono">00000</code> placeholders — exact byte counts are automatically recalculated whenever you export <code className="font-mono">.mrc</code>.
                           </p>
                         </div>
-                        <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] space-y-1">
+                        <div className="p-2.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] space-y-1">
                           <div className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
                             nam (Books/eBooks) vs nmm (Datasets/Software)
                           </div>
@@ -1188,38 +1186,38 @@ export default function GuidePage({
                         </div>
                       </div>
 
-                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                        <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
-                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                      <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                             <tr>
-                              <th className="py-1.5 px-2.5 font-mono w-16">06+07</th>
-                              <th className="py-1.5 px-2.5">Material Type</th>
-                              <th className="py-1.5 px-2.5 font-mono">Modern UTF-8 + RDA Leader</th>
-                              <th className="py-1.5 px-2.5">Library Use Case</th>
-                              <th className="py-1.5 px-2.5 text-right w-16">Copy</th>
+                              <th className="py-2.5 px-3.5 font-mono w-16">06+07</th>
+                              <th className="py-2.5 px-3.5">Material Type</th>
+                              <th className="py-2.5 px-3.5 font-mono">Modern UTF-8 + RDA Leader</th>
+                              <th className="py-2.5 px-3.5">Library Use Case</th>
+                              <th className="py-2.5 px-3.5 text-right w-16">Copy</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
                             {LDR_MATERIAL_PRESETS.map((p) => (
                               <tr key={p.id} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                <td className="py-2.5 px-3.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
                                   {p.typeCode}
                                   {p.bibLevel}
                                 </td>
-                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                                <td className="py-2.5 px-3.5 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
                                   {p.label}
                                 </td>
-                                <td className="py-1.5 px-2.5 font-mono text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                <td className="py-2.5 px-3.5 font-mono text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
                                   {p.template}
                                 </td>
-                                <td className="py-1.5 px-2.5 text-zinc-600 dark:text-zinc-400">
+                                <td className="py-2.5 px-3.5 text-zinc-600 dark:text-zinc-400">
                                   {p.useCase}
                                 </td>
-                                <td className="py-1.5 px-2.5 text-right">
+                                <td className="py-2.5 px-3.5 text-right">
                                   <button
                                     type="button"
                                     onClick={() => handleCopy(`ldr-fmt-${p.id}`, `=LDR  ${p.template}`)}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
                                   >
                                     {copiedKey === `ldr-fmt-${p.id}` ? (
                                       <Check className="h-2.5 w-2.5 text-emerald-600" />
@@ -1239,9 +1237,9 @@ export default function GuidePage({
                 </div>
 
                 {/* Part C: All Supported File Types */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
                       All Supported File Types ({filteredFiles.length})
                     </h2>
                     <select
@@ -1252,7 +1250,7 @@ export default function GuidePage({
                           e.target.value as 'ALL' | 'MARC' | 'Spreadsheet' | 'Citation' | 'Archive',
                         )
                       }
-                      className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
+                      className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
                     >
                       <option value="ALL">All Categories ({GUIDE_FILE_TYPES.length})</option>
                       <option value="MARC">MARC Files (.mrc, .mrk, .xml)</option>
@@ -1262,9 +1260,9 @@ export default function GuidePage({
                     </select>
                   </div>
 
-                  <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                    <table className="w-full min-w-[600px] border-collapse text-left text-xs">
-                      <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                  <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                    <table className="w-full min-w-[600px] border-collapse text-left text-[13px]">
+                      <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                         <tr>
                           <th className="py-2 px-3 font-mono w-24">Extension</th>
                           <th className="py-2 px-3">File Type</th>
@@ -1284,13 +1282,13 @@ export default function GuidePage({
                               {f.ext}
                             </td>
                             <td className="py-2 px-3 font-medium text-zinc-900 dark:text-zinc-100">{f.name}</td>
-                            <td className="py-2 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">{f.nature}</td>
+                            <td className="py-2 px-3 font-mono text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">{f.nature}</td>
                             <td className="py-2 px-3">
-                              <span className="px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#182536] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">
+                              <span className="px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#182536] font-mono text-[11px] text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">
                                 {f.direction}
                               </span>
                             </td>
-                            <td className="py-2 px-3 text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <td className="py-2 px-3 text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                               {f.supportedIn.join(', ')}
                             </td>
                           </tr>
@@ -1304,13 +1302,13 @@ export default function GuidePage({
                     return (
                       <div
                         key={f.ext}
-                        className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20]"
+                        className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]"
                       >
                         <button
                           type="button"
                           onClick={() => toggleSet(setOpenFileExts, f.ext)}
                           aria-expanded={isOpen}
-                          className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                          className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                         >
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="px-1.5 py-0.5 rounded bg-[#0F4C81] dark:bg-blue-600 text-white font-mono text-[11px] font-semibold">
@@ -1319,7 +1317,7 @@ export default function GuidePage({
                             <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                               {f.name}
                             </span>
-                            <span className="font-mono text-[10px] text-zinc-500">
+                            <span className="font-mono text-[11px] text-zinc-500">
                               · {f.kind} · {f.direction}
                             </span>
                           </div>
@@ -1330,9 +1328,9 @@ export default function GuidePage({
                           )}
                         </button>
                         {isOpen && (
-                          <div className="px-3.5 py-3 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] text-xs space-y-2">
+                          <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] text-xs space-y-2">
                             <p className="text-zinc-700 dark:text-zinc-300">{f.description}</p>
-                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                            <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                               <strong>Encoding &amp; Limits:</strong> {f.encodingNote}
                             </p>
                             <div className="p-2 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/70 text-[11px] text-amber-900 dark:text-amber-200">
@@ -1350,12 +1348,12 @@ export default function GuidePage({
             {/* SECTION 6A: DEDICATED LEADER (=LDR) DETAILED GUIDE */}
             {activeSection === 'ldrGuide' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       MARC21 Leader (=LDR) — Complete 24-Character Guide
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Everything about the mandatory 24-character record header: byte offsets (00520 vs 00000), material types (nam vs nmm), UTF-8 pos 09, RDA pos 18, and all 15 library presets.
                     </p>
                   </div>
@@ -1381,7 +1379,7 @@ export default function GuidePage({
                 </div>
 
                 {/* Visual 24-Character Ruler Map */}
-                <div className="p-3.5 rounded border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2">
+                <div className="p-4 sm:p-5 rounded-md border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
                       Visual 24-Character Leader Map (0-Indexed Positions 00–23)
@@ -1389,7 +1387,7 @@ export default function GuidePage({
                     <button
                       type="button"
                       onClick={() => handleCopy('ldr-ruler', '=LDR  00000nam a2200000 i 4500')}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                     >
                       {copiedKey === 'ldr-ruler' ? (
                         <Check className="h-3 w-3 text-emerald-600" />
@@ -1402,48 +1400,48 @@ export default function GuidePage({
                   <div className="overflow-x-auto pb-1">
                     <div className="inline-flex items-stretch gap-1 font-mono text-[11px] min-w-[660px]">
                       {[
-                        { pos: '00–04', val: '00520', label: 'Rec Length', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
-                        { pos: '05', val: 'n', label: 'Status', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '00–04', val: '00520', label: 'Rec Length', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
+                        { pos: '05', val: 'n', label: 'Status', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
                         { pos: '06', val: 'a', label: 'Type', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
                         { pos: '07', val: 'm', label: 'Bib Lvl', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
-                        { pos: '08', val: '␣', label: 'Ctrl', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '08', val: '␣', label: 'Ctrl', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
                         { pos: '09', val: 'a', label: 'UTF-8', cls: 'bg-emerald-100/80 dark:bg-emerald-950/60 border-emerald-600 text-emerald-900 dark:text-emerald-200' },
-                        { pos: '10–11', val: '22', label: 'Fixed', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
-                        { pos: '12–16', val: '00181', label: 'Base Addr', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
-                        { pos: '17', val: '␣', label: 'Enc Lvl', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '10–11', val: '22', label: 'Fixed', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#CECECE] dark:border-[#323842] text-zinc-500' },
+                        { pos: '12–16', val: '00181', label: 'Base Addr', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
+                        { pos: '17', val: '␣', label: 'Enc Lvl', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
                         { pos: '18', val: 'i', label: 'RDA/ISBD', cls: 'bg-indigo-100/80 dark:bg-indigo-950/60 border-indigo-500 text-indigo-900 dark:text-indigo-200' },
-                        { pos: '19', val: '␣', label: 'Multi', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
-                        { pos: '20–23', val: '4500', label: 'Entry Map', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                        { pos: '19', val: '␣', label: 'Multi', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
+                        { pos: '20–23', val: '4500', label: 'Entry Map', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#CECECE] dark:border-[#323842] text-zinc-500' },
                       ].map((seg) => (
                         <div
                           key={seg.pos}
-                          className={`px-2 py-1.5 rounded border text-center flex flex-col items-center ${seg.cls}`}
+                          className={`px-2.5 py-2 rounded border text-center flex flex-col items-center ${seg.cls}`}
                         >
-                          <span className="text-[9px] text-zinc-500 dark:text-zinc-400">{seg.pos}</span>
+                          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{seg.pos}</span>
                           <span className="text-sm font-bold leading-tight mt-0.5">{seg.val}</span>
-                          <span className="font-sans text-[9.5px] mt-0.5 whitespace-nowrap">{seg.label}</span>
+                          <span className="font-sans text-[11px] mt-0.5 whitespace-nowrap">{seg.label}</span>
                         </div>
                       ))}
                     </div>
                   </div>
-                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                     Highlighted positions are the ones librarians check most: <strong>06+07</strong> (Material Type &amp; Level), <strong>09</strong> (<code className="font-mono">a</code> = UTF-8 required by Koha), and <strong>18</strong> (<code className="font-mono">i</code> = Modern RDA).
                   </p>
                 </div>
 
                 {/* Accordion 1: Real Side-by-Side Comparison (00520 vs 00000, nam vs nmm, MARC-8 vs UTF-8) */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'compare')}
                     aria-expanded={openLdrAccIds.has('compare') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         1. Real Leader Comparison: 00520 vs 00000 · nam vs nmm · Blank vs &lsquo;a&rsquo; · Blank vs &lsquo;i&rsquo;
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Why different MARC files show 00520nam, 00520nmm, 00000nam a…i, or 00000nmm a…i — and which one to pick.
                       </p>
                     </div>
@@ -1454,49 +1452,49 @@ export default function GuidePage({
                     )}
                   </button>
                   {(openLdrAccIds.has('compare') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
-                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                        <table className="w-full min-w-[660px] border-collapse text-left text-[11px]">
-                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
+                      <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                        <table className="w-full min-w-[660px] border-collapse text-left text-[13px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                             <tr>
-                              <th className="py-1.5 px-2.5 font-mono">Leader String (24 chars)</th>
-                              <th className="py-1.5 px-2.5">Key Flags</th>
-                              <th className="py-1.5 px-2.5">Real Meaning &amp; Recommendation</th>
+                              <th className="py-2.5 px-3.5 font-mono">Leader String (24 chars)</th>
+                              <th className="py-2.5 px-3.5">Key Flags</th>
+                              <th className="py-2.5 px-3.5">Real Meaning &amp; Recommendation</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
                             <tr>
-                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00520nam  2200181   4500</td>
-                              <td className="py-1.5 px-2.5 font-mono text-amber-700 dark:text-amber-300 whitespace-nowrap">Book · MARC-8 · Non-ISBD</td>
-                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                              <td className="py-2.5 px-3.5 font-mono whitespace-pre">00520nam  2200181   4500</td>
+                              <td className="py-2.5 px-3.5 font-mono text-amber-700 dark:text-amber-300 whitespace-nowrap">Book · MARC-8 · Non-ISBD</td>
+                              <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">
                                 Came from an older binary <code className="font-mono">.mrc</code> (520 bytes, base 181). Pos 09 is blank (legacy MARC-8) — upgrade pos 09 to <code className="font-mono">a</code> before Koha import!
                               </td>
                             </tr>
                             <tr>
-                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00520nmm  2200181   4500</td>
-                              <td className="py-1.5 px-2.5 font-mono text-amber-700 dark:text-amber-300 whitespace-nowrap">Computer File · MARC-8</td>
-                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                              <td className="py-2.5 px-3.5 font-mono whitespace-pre">00520nmm  2200181   4500</td>
+                              <td className="py-2.5 px-3.5 font-mono text-amber-700 dark:text-amber-300 whitespace-nowrap">Computer File · MARC-8</td>
+                              <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">
                                 Legacy <code className="font-mono">.mrc</code> tagged as Computer File (<code className="font-mono">m</code>). Use only for software/datasets — if it is a textual eBook (PDF/EPUB), change <code className="font-mono">nmm → nam</code> in Batch Tools!
                               </td>
                             </tr>
                             <tr className="bg-emerald-50/50 dark:bg-emerald-950/20">
-                              <td className="py-1.5 px-2.5 font-mono font-semibold text-emerald-900 dark:text-emerald-200 whitespace-pre">00000nam a2200000 i 4500</td>
-                              <td className="py-1.5 px-2.5 font-mono text-emerald-700 dark:text-emerald-300 whitespace-nowrap">Book/eBook · UTF-8 · RDA</td>
-                              <td className="py-1.5 px-2.5 text-zinc-800 dark:text-zinc-200">
+                              <td className="py-2.5 px-3.5 font-mono font-semibold text-emerald-900 dark:text-emerald-200 whitespace-pre">00000nam a2200000 i 4500</td>
+                              <td className="py-2.5 px-3.5 font-mono text-emerald-700 dark:text-emerald-300 whitespace-nowrap">Book/eBook · UTF-8 · RDA</td>
+                              <td className="py-2.5 px-3.5 text-zinc-800 dark:text-zinc-200">
                                 <strong>BEST STANDARD for 90% of library print books &amp; eBooks!</strong> <code className="font-mono">00000</code> placeholders auto-compute into exact byte lengths when exported to <code className="font-mono">.mrc</code>.
                               </td>
                             </tr>
                             <tr>
-                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00000nmm a2200000 i 4500</td>
-                              <td className="py-1.5 px-2.5 font-mono text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">Dataset/Software · UTF-8 · RDA</td>
-                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                              <td className="py-2.5 px-3.5 font-mono whitespace-pre">00000nmm a2200000 i 4500</td>
+                              <td className="py-2.5 px-3.5 font-mono text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">Dataset/Software · UTF-8 · RDA</td>
+                              <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">
                                 Modern UTF-8 + RDA leader for research datasets, software programs, GIS files, CD-ROMs, and interactive multimedia.
                               </td>
                             </tr>
                             <tr>
-                              <td className="py-1.5 px-2.5 font-mono whitespace-pre">00520cam a2200181 i 4500</td>
-                              <td className="py-1.5 px-2.5 font-mono text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">Revised Book · UTF-8 · RDA</td>
-                              <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                              <td className="py-2.5 px-3.5 font-mono whitespace-pre">00520cam a2200181 i 4500</td>
+                              <td className="py-2.5 px-3.5 font-mono text-[#0F4C81] dark:text-blue-300 whitespace-nowrap">Revised Book · UTF-8 · RDA</td>
+                              <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">
                                 Very common in WorldCat &amp; Library of Congress: <code className="font-mono">c</code> at pos 05 means Corrected/Revised record.
                               </td>
                             </tr>
@@ -1511,18 +1509,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 2: Complete 24-Char Position Reference */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'positions')}
                     aria-expanded={openLdrAccIds.has('positions') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         2. Every Character Position Explained (Positions 00 through 23)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Complete ISO 2709 / Library of Congress specification for all 24 Leader bytes.
                       </p>
                     </div>
@@ -1533,14 +1531,14 @@ export default function GuidePage({
                     )}
                   </button>
                   {(openLdrAccIds.has('positions') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
-                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                        <table className="w-full min-w-[580px] border-collapse text-left text-[11px]">
-                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
+                      <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                        <table className="w-full min-w-[580px] border-collapse text-left text-[13px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                             <tr>
-                              <th className="py-1.5 px-2.5 font-mono w-20">Pos</th>
-                              <th className="py-1.5 px-2.5 w-44">Element Name</th>
-                              <th className="py-1.5 px-2.5">Allowed Values &amp; Practical Meaning</th>
+                              <th className="py-2.5 px-3.5 font-mono w-20">Pos</th>
+                              <th className="py-2.5 px-3.5 w-44">Element Name</th>
+                              <th className="py-2.5 px-3.5">Allowed Values &amp; Practical Meaning</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
@@ -1560,9 +1558,9 @@ export default function GuidePage({
                               ['20–23', 'Entry Map', 'Always fixed as 4500 in MARC21 (4-digit field length, 5-digit starting offset, 0 implementation-defined).'],
                             ].map(([pos, name, desc]) => (
                               <tr key={pos}>
-                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">{pos}</td>
-                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100">{name}</td>
-                                <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">{desc}</td>
+                                <td className="py-2.5 px-3.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">{pos}</td>
+                                <td className="py-2.5 px-3.5 font-medium text-zinc-900 dark:text-zinc-100">{name}</td>
+                                <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">{desc}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1573,18 +1571,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 3: All 15 Official Material Presets */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'presets')}
                     aria-expanded={openLdrAccIds.has('presets') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         3. All {LDR_MATERIAL_PRESETS.length} Official MARC21 Material Presets (Pos 06 + 07 · UTF-8 + RDA)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Ready-to-copy Leaders for Books, eBooks, Journals, Theses, Datasets, Videos, Audiobooks, Maps &amp; Archives.
                       </p>
                     </div>
@@ -1595,39 +1593,39 @@ export default function GuidePage({
                     )}
                   </button>
                   {(openLdrAccIds.has('presets') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
-                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                        <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
-                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
+                      <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                             <tr>
-                              <th className="py-1.5 px-2.5 font-mono w-16">06+07</th>
-                              <th className="py-1.5 px-2.5">Material Type</th>
-                              <th className="py-1.5 px-2.5 font-mono">Modern UTF-8 + RDA Leader</th>
-                              <th className="py-1.5 px-2.5">Use Case</th>
-                              <th className="py-1.5 px-2.5 text-right w-16">Copy</th>
+                              <th className="py-2.5 px-3.5 font-mono w-16">06+07</th>
+                              <th className="py-2.5 px-3.5">Material Type</th>
+                              <th className="py-2.5 px-3.5 font-mono">Modern UTF-8 + RDA Leader</th>
+                              <th className="py-2.5 px-3.5">Use Case</th>
+                              <th className="py-2.5 px-3.5 text-right w-16">Copy</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
                             {LDR_MATERIAL_PRESETS.map((p) => (
                               <tr key={p.id} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
-                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                <td className="py-2.5 px-3.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
                                   {p.typeCode}
                                   {p.bibLevel}
                                 </td>
-                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                                <td className="py-2.5 px-3.5 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
                                   {p.label}
                                 </td>
-                                <td className="py-1.5 px-2.5 font-mono text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                <td className="py-2.5 px-3.5 font-mono text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
                                   {p.template}
                                 </td>
-                                <td className="py-1.5 px-2.5 text-zinc-600 dark:text-zinc-400">
+                                <td className="py-2.5 px-3.5 text-zinc-600 dark:text-zinc-400">
                                   {p.useCase}
                                 </td>
-                                <td className="py-1.5 px-2.5 text-right">
+                                <td className="py-2.5 px-3.5 text-right">
                                   <button
                                     type="button"
                                     onClick={() => handleCopy(`ldr-sec-${p.id}`, `=LDR  ${p.template}`)}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer"
                                   >
                                     {copiedKey === `ldr-sec-${p.id}` ? (
                                       <Check className="h-2.5 w-2.5 text-emerald-600" />
@@ -1647,18 +1645,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 4: Status, Type, Level, Encoding, Rules Code Tables */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'codes')}
                     aria-expanded={openLdrAccIds.has('codes') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         4. Code Tables: Pos 05 Status · Pos 06 Type · Pos 07 Level · Pos 09 · Pos 17 · Pos 18
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Complete dropdown code reference for custom cataloging and WorldCat/OCLC record inspection.
                       </p>
                     </div>
@@ -1669,7 +1667,7 @@ export default function GuidePage({
                     )}
                   </button>
                   {(openLdrAccIds.has('codes') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
                       {[
                         ['Pos 05 — Record Status', LDR_RECORD_STATUS_OPTIONS],
                         ['Pos 09 — Character Coding', LDR_ENCODING_OPTIONS],
@@ -1680,7 +1678,7 @@ export default function GuidePage({
                       ].map(([heading, list]) => (
                         <div
                           key={heading as string}
-                          className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden"
+                          className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-hidden"
                         >
                           <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
                             {heading as string}
@@ -1691,7 +1689,7 @@ export default function GuidePage({
                                 <div className="font-mono font-medium text-zinc-900 dark:text-zinc-100">
                                   {opt.label}
                                 </div>
-                                <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
                                   {opt.note}
                                 </div>
                               </li>
@@ -1704,18 +1702,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 5: How to Edit LDR in This App (Single vs Bulk vs Excel) */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'howto')}
                     aria-expanded={openLdrAccIds.has('howto') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         5. How to Edit =LDR in This App (1 Record, 500+ Records in Bulk, or From Excel)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Never edit 500 records one-by-one — use Batch Tools or Excel Material selector.
                       </p>
                     </div>
@@ -1726,7 +1724,7 @@ export default function GuidePage({
                     )}
                   </button>
                   {(openLdrAccIds.has('howto') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] space-y-2.5 text-xs text-zinc-700 dark:text-zinc-300">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] space-y-3 text-[13px] sm:text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
                       <ul className="list-disc pl-5 space-y-1.5">
                         <li>
                           <strong>Single record (Breaker):</strong> Click the pill button right beside <code className="font-mono">=LDR</code> (e.g. <code className="font-mono">am · UTF-8</code> or amber <code className="font-mono">am · MARC-8!</code>) to pick a 1-click preset or adjust any position. Need that same Leader across the entire file? Click <strong>Apply this LDR to All Records →</strong> right inside the Helper!
@@ -1765,12 +1763,12 @@ export default function GuidePage({
             {/* SECTION 6B: DEDICATED 008 FIXED FIELD GUIDE */}
             {activeSection === 'f008Guide' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       MARC21 =008 Fixed-Length Data Elements — Complete 40-Character Guide
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Master the exact 40-character control field that drives Koha OPAC search facets: Publication Year, Language, Online/eBook vs Print, Country, Thesis &amp; Fiction flags.
                     </p>
                   </div>
@@ -1796,7 +1794,7 @@ export default function GuidePage({
                 </div>
 
                 {/* Visual 40-Character 008 Ruler Map */}
-                <div className="p-3.5 rounded border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2">
+                <div className="p-4 sm:p-5 rounded-md border border-[#0F4C81]/30 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#131C28] flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
                       Visual 40-Character =008 Ruler (Books / eBooks Layout · Pos 00–39)
@@ -1806,7 +1804,7 @@ export default function GuidePage({
                       onClick={() =>
                         handleCopy('f008-ruler', '=008  261230s2025    ii      ob    001 0 eng d')
                       }
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                     >
                       {copiedKey === 'f008-ruler' ? (
                         <Check className="h-3 w-3 text-emerald-600" />
@@ -1819,47 +1817,47 @@ export default function GuidePage({
                   <div className="overflow-x-auto pb-1">
                     <div className="inline-flex items-stretch gap-1 font-mono text-[11px] min-w-[700px]">
                       {[
-                        { pos: '00–05', val: '261230', label: 'Entered', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
-                        { pos: '06', val: 's', label: 'Status', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '00–05', val: '261230', label: 'Entered', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
+                        { pos: '06', val: 's', label: 'Status', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
                         { pos: '07–10', val: '2025', label: 'Year (Koha)', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
-                        { pos: '11–14', val: '␣␣␣␣', label: 'Date 2', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '11–14', val: '␣␣␣␣', label: 'Date 2', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
                         { pos: '15–17', val: 'ii␣', label: 'Country', cls: 'bg-indigo-100/80 dark:bg-indigo-950/60 border-indigo-500 text-indigo-900 dark:text-indigo-200' },
-                        { pos: '18–22', val: '␣␣␣␣␣', label: 'Ill/Aud', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                        { pos: '18–22', val: '␣␣␣␣␣', label: 'Ill/Aud', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#CECECE] dark:border-[#323842] text-zinc-500' },
                         { pos: '23', val: 'o', label: 'Online/Print', cls: 'bg-emerald-100/80 dark:bg-emerald-950/60 border-emerald-600 text-emerald-900 dark:text-emerald-200' },
-                        { pos: '24–27', val: 'b␣␣␣', label: 'Contents', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
-                        { pos: '28–34', val: '␣001␣0␣', label: 'Conf/Idx/Fic', cls: 'bg-white dark:bg-[#1B1E23] border-[#D4D4D4] dark:border-[#323842]' },
+                        { pos: '24–27', val: 'b␣␣␣', label: 'Contents', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
+                        { pos: '28–34', val: '␣001␣0␣', label: 'Conf/Idx/Fic', cls: 'bg-white dark:bg-[#1B1E23] border-[#CECECE] dark:border-[#323842]' },
                         { pos: '35–37', val: 'eng', label: 'Lang (Koha)', cls: 'bg-blue-100/80 dark:bg-blue-950/60 border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-200' },
-                        { pos: '38–39', val: '␣d', label: 'Mod/Src', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#D4D4D4] dark:border-[#323842] text-zinc-500' },
+                        { pos: '38–39', val: '␣d', label: 'Mod/Src', cls: 'bg-zinc-100 dark:bg-[#181B20] border-[#CECECE] dark:border-[#323842] text-zinc-500' },
                       ].map((seg) => (
                         <div
                           key={seg.pos}
-                          className={`px-2 py-1.5 rounded border text-center flex flex-col items-center ${seg.cls}`}
+                          className={`px-2.5 py-2 rounded border text-center flex flex-col items-center ${seg.cls}`}
                         >
-                          <span className="text-[9px] text-zinc-500 dark:text-zinc-400">{seg.pos}</span>
+                          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{seg.pos}</span>
                           <span className="text-sm font-bold leading-tight mt-0.5">{seg.val}</span>
-                          <span className="font-sans text-[9.5px] mt-0.5 whitespace-nowrap">{seg.label}</span>
+                          <span className="font-sans text-[11px] mt-0.5 whitespace-nowrap">{seg.label}</span>
                         </div>
                       ))}
                     </div>
                   </div>
-                  <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                     Never add or remove spaces manually in <code className="font-mono">=008</code> — if total length shifts from <strong>40 characters</strong>, Koha reads the wrong column for Language &amp; Year! Always use Breaker&rsquo;s <strong>008 Helper</strong> or <strong>Batch Tools → Leader &amp; 008 Batch</strong>.
                   </p>
                 </div>
 
                 {/* Accordion 1: All 40 Positions Breakdown */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'positions')}
                     aria-expanded={open008AccIds.has('positions') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         1. Every =008 Position Explained (Positions 00–39 &amp; Koha OPAC Impact)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Exact byte offsets, meanings, and how Koha search facets read each block.
                       </p>
                     </div>
@@ -1870,32 +1868,32 @@ export default function GuidePage({
                     )}
                   </button>
                   {(open008AccIds.has('positions') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
-                      <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] overflow-x-auto">
-                        <table className="w-full min-w-[640px] border-collapse text-left text-[11px]">
-                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2A303A] text-zinc-600 dark:text-zinc-300">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
+                      <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
+                        <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                          <thead className="bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                             <tr>
-                              <th className="py-1.5 px-2.5 font-mono w-20">Pos</th>
-                              <th className="py-1.5 px-2.5 font-mono w-12">Len</th>
-                              <th className="py-1.5 px-2.5 w-44">Element</th>
-                              <th className="py-1.5 px-2.5">Meaning</th>
-                              <th className="py-1.5 px-2.5 w-52">Koha / ILS Impact</th>
+                              <th className="py-2.5 px-3.5 font-mono w-20">Pos</th>
+                              <th className="py-2.5 px-3.5 font-mono w-12">Len</th>
+                              <th className="py-2.5 px-3.5 w-44">Element</th>
+                              <th className="py-2.5 px-3.5">Meaning</th>
+                              <th className="py-2.5 px-3.5 w-52">Koha / ILS Impact</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
                             {MARC_008_POSITIONS_DOC.map((row) => (
                               <tr key={row.pos}>
-                                <td className="py-1.5 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                <td className="py-2.5 px-3.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
                                   {row.pos}
                                 </td>
-                                <td className="py-1.5 px-2.5 font-mono text-zinc-500">{row.length}</td>
-                                <td className="py-1.5 px-2.5 font-medium text-zinc-900 dark:text-zinc-100">
+                                <td className="py-2.5 px-3.5 font-mono text-zinc-500">{row.length}</td>
+                                <td className="py-2.5 px-3.5 font-medium text-zinc-900 dark:text-zinc-100">
                                   {row.name}
                                 </td>
-                                <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">
                                   {row.meaning}
                                 </td>
-                                <td className="py-1.5 px-2.5 text-[#0F4C81] dark:text-blue-300">
+                                <td className="py-2.5 px-3.5 text-[#0F4C81] dark:text-blue-300">
                                   {row.kohaImpact}
                                 </td>
                               </tr>
@@ -1908,18 +1906,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 2: Real-World Examples (Print, eBook, Hindi, Thesis, Serial) */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'examples')}
                     aria-expanded={open008AccIds.has('examples') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         2. Real-World =LDR + =008 Examples (Print, eBook, Hindi, PhD Thesis, Journal)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Copy-ready 40-character templates paired with their matching Leaders.
                       </p>
                     </div>
@@ -1930,13 +1928,13 @@ export default function GuidePage({
                     )}
                   </button>
                   {(open008AccIds.has('examples') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-2.5 text-xs">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[13px] sm:text-sm">
                       {MARC_008_EXAMPLES.map((ex) => {
                         const snippet = `=LDR  ${ex.ldr}\n=008  ${ex.value008}`;
                         return (
                           <div
                             key={ex.id}
-                            className="rounded border border-[#E0E0E0] dark:border-[#2A303A] overflow-hidden"
+                            className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-hidden"
                           >
                             <div className="px-3 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] flex items-center justify-between gap-2 text-[11px]">
                               <span className="font-semibold text-zinc-800 dark:text-zinc-200">
@@ -1945,7 +1943,7 @@ export default function GuidePage({
                               <button
                                 type="button"
                                 onClick={() => handleCopy(`ex008-${ex.id}`, snippet)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-600 dark:text-zinc-300 cursor-pointer"
                               >
                                 {copiedKey === `ex008-${ex.id}` ? (
                                   <Check className="h-3 w-3 text-emerald-600" />
@@ -1957,7 +1955,7 @@ export default function GuidePage({
                             </div>
                             <div className="p-2.5 bg-white dark:bg-[#141619] space-y-1.5 overflow-x-auto">
                               <MarcSyntaxBlock text={snippet} />
-                              <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                                 {ex.explanation}
                               </p>
                             </div>
@@ -1969,18 +1967,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 3: Pub Status (Pos 06) & Form of Item (Pos 23) */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'statusForm')}
                     aria-expanded={open008AccIds.has('statusForm') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         3. Publication Date Status (Pos 06) &amp; Print vs Online Form of Item (Pos 23)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         When to use s, c (ongoing journal 9999), m, r, t — and o (Online eBook) vs blank (Print).
                       </p>
                     </div>
@@ -1991,14 +1989,14 @@ export default function GuidePage({
                     )}
                   </button>
                   {(open008AccIds.has('statusForm') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
                       {[
                         ['Pos 06 — Type of Date / Publication Status', MARC_008_PUB_STATUS_OPTIONS],
                         ['Pos 23 — Form of Item (Print / Online / Media)', MARC_008_FORM_OPTIONS],
                       ].map(([heading, list]) => (
                         <div
                           key={heading as string}
-                          className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden"
+                          className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-hidden"
                         >
                           <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
                             {heading as string}
@@ -2010,7 +2008,7 @@ export default function GuidePage({
                                   {opt.label}
                                 </div>
                                 {opt.note && (
-                                  <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
                                     {opt.note}
                                   </div>
                                 )}
@@ -2024,18 +2022,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 4: Indian & Global Country (15-17) + Language (35-37) Codes */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'countryLang')}
                     aria-expanded={open008AccIds.has('countryLang') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         4. Indian &amp; Global MARC Country Codes (Pos 15–17) &amp; Language Codes (Pos 35–37)
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         3-character MARC codes: ii  (India), nyu, enk, gw , sz  and eng, hin, tel, tam, san, urd, ben, mar…
                       </p>
                     </div>
@@ -2046,8 +2044,8 @@ export default function GuidePage({
                     )}
                   </button>
                   {(open008AccIds.has('countryLang') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
-                      <div className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                      <div className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-hidden">
                         <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
                           Pos 15–17 · Country Codes (2-letter codes end with 1 trailing space!)
                         </div>
@@ -2058,7 +2056,7 @@ export default function GuidePage({
                                 {opt.label}
                               </div>
                               {opt.note && (
-                                <div className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
                                   {opt.note}
                                 </div>
                               )}
@@ -2067,7 +2065,7 @@ export default function GuidePage({
                         </ul>
                       </div>
 
-                      <div className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden">
+                      <div className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-hidden">
                         <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
                           Pos 35–37 · Language Codes (ISO 639-2 · Koha Language Facet)
                         </div>
@@ -2084,18 +2082,18 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 5: Books/Thesis Special Flags & How to Edit 008 in This App */}
-                <div className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
+                <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'flagsHowto')}
                     aria-expanded={open008AccIds.has('flagsHowto') || Boolean(q)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                    className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
-                      <div className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         5. Thesis / Conference / Fiction Flags (Pos 24, 29, 33, 39) &amp; Bulk Editing in This App
                       </div>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Auto-fill 008 per record or batch-update Country, Language &amp; Online status across thousands of records.
                       </p>
                     </div>
@@ -2106,7 +2104,7 @@ export default function GuidePage({
                     )}
                   </button>
                   {(open008AccIds.has('flagsHowto') || Boolean(q)) && (
-                    <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[11px]">
+                    <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[11px]">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         {[
                           ['Pos 24 — Nature of Contents (m = Thesis)', MARC_008_NATURE_OPTIONS],
@@ -2115,7 +2113,7 @@ export default function GuidePage({
                         ].map(([heading, list]) => (
                           <div
                             key={heading as string}
-                            className="rounded border border-[#E5E5E5] dark:border-[#2A303A] overflow-hidden"
+                            className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-hidden"
                           >
                             <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
                               {heading as string}
@@ -2135,7 +2133,7 @@ export default function GuidePage({
                         <div className="font-semibold text-[#0F4C81] dark:text-blue-300">
                           How to Edit =008 Without Breaking Alignment
                         </div>
-                        <ul className="list-disc pl-5 space-y-1 text-[11.5px]">
+                        <ul className="list-disc pl-5 space-y-1 text-[13px]">
                           <li>
                             <strong>Single record (Breaker):</strong> Click the live pill on the <code className="font-mono">=008</code> row (e.g. <code className="font-mono">2025 · eng · Online</code>) — or click <code className="font-mono">+ 008</code> on the <code className="font-mono">=LDR</code> bar if missing — to edit dropdowns or click <strong>Auto-Fill 008 from Record</strong>.
                           </li>
@@ -2156,11 +2154,11 @@ export default function GuidePage({
             {/* SECTION 7: DETAILED MARC21 TAGS ENCYCLOPEDIA */}
             {activeSection === 'tags' && (
               <>
-                <div className="pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
-                  <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                <div className="pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                  <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                     Detailed MARC21 Tags, Indicators &amp; Subfields ({filteredTags.length} of {GUIDE_MARC_TAGS.length})
                   </h1>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                     Click any tag to expand its indicators, subfields, and real .mrk example — or search by tag number (245, 008, 856, 952) or subfield ($p, $u).
                   </p>
                 </div>
@@ -2172,7 +2170,7 @@ export default function GuidePage({
                       aria-label="Filter MARC21 tags by group"
                       value={tagGroupFilter}
                       onChange={(e) => setTagGroupFilter(e.target.value as 'all' | MarcTagGroup)}
-                      className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs font-medium text-zinc-900 dark:text-zinc-100"
+                      className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs font-medium text-zinc-900 dark:text-zinc-100"
                     >
                       {MARC_TAG_GROUPS.map((g) => (
                         <option key={g.id} value={g.id}>
@@ -2189,7 +2187,7 @@ export default function GuidePage({
                         onChange={(e) => setTagSearch(e.target.value)}
                         placeholder="Filter tag #, $subfield, or keyword…"
                         aria-label="Filter MARC tags"
-                        className="w-full pl-8 pr-6 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                        className="w-full pl-8 pr-6 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                       />
                       {tagSearch && (
                         <button
@@ -2230,10 +2228,10 @@ export default function GuidePage({
                       key={g.id}
                       type="button"
                       onClick={() => setTagGroupFilter(g.id)}
-                      className={`px-2 py-1 rounded border font-mono text-[10.5px] whitespace-nowrap cursor-pointer ${
+                      className={`px-2 py-1 rounded border font-mono text-[11px] whitespace-nowrap cursor-pointer ${
                         tagGroupFilter === g.id
                           ? 'bg-[#0F4C81] dark:bg-blue-600 text-white border-[#0F4C81] dark:border-blue-600 font-semibold'
-                          : 'bg-white dark:bg-[#181B20] text-zinc-600 dark:text-zinc-400 border-[#D4D4D4] dark:border-[#323842] hover:border-[#0F4C81]'
+                          : 'bg-white dark:bg-[#181B20] text-zinc-600 dark:text-zinc-400 border-[#CECECE] dark:border-[#323842] hover:border-[#0F4C81]'
                       }`}
                     >
                       {g.range}
@@ -2242,7 +2240,7 @@ export default function GuidePage({
                 </div>
 
                 {/* Tag Accordion List (Collapsed by default) */}
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   {filteredTags.map((t) => {
                     const isOpen = openTagIds.has(t.tag) || Boolean(effectiveTagQuery);
                     const badgeCls =
@@ -2259,13 +2257,13 @@ export default function GuidePage({
                     return (
                       <div
                         key={t.tag}
-                        className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
+                        className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden"
                       >
                         <button
                           type="button"
                           onClick={() => toggleSet(setOpenTagIds, t.tag)}
                           aria-expanded={isOpen}
-                          className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                          className="w-full px-4 sm:px-5 py-3 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                         >
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <span className="px-2 py-0.5 rounded bg-[#1E242E] dark:bg-[#0F4C81] text-white font-mono text-xs font-semibold">
@@ -2275,11 +2273,11 @@ export default function GuidePage({
                               {t.name}
                             </span>
                             <span
-                              className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-medium ${badgeCls}`}
+                              className={`px-1.5 py-0.5 rounded font-mono text-[11px] font-medium ${badgeCls}`}
                             >
                               {t.importance}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded border border-[#DCDCDC] dark:border-[#323842] font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                            <span className="px-1.5 py-0.5 rounded border border-[#D8D8D8] dark:border-[#323842] font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                               {t.repeatable ? 'R (Repeatable)' : 'NR (Non-Repeatable)'}
                             </span>
                           </div>
@@ -2291,17 +2289,17 @@ export default function GuidePage({
                         </button>
 
                         {isOpen && (
-                          <div className="p-3.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-xs">
+                          <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
                             <p className="text-zinc-700 dark:text-zinc-300 leading-relaxed">{t.summary}</p>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                              <div className="p-2 rounded border border-[#EAEAEA] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]">
+                              <div className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]">
                                 <span className="font-mono font-semibold text-zinc-600 dark:text-zinc-400">
                                   Indicator 1:{' '}
                                 </span>
                                 <span className="text-zinc-800 dark:text-zinc-200">{t.ind1}</span>
                               </div>
-                              <div className="p-2 rounded border border-[#EAEAEA] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]">
+                              <div className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]">
                                 <span className="font-mono font-semibold text-zinc-600 dark:text-zinc-400">
                                   Indicator 2:{' '}
                                 </span>
@@ -2309,21 +2307,21 @@ export default function GuidePage({
                               </div>
                             </div>
 
-                            <div className="rounded border border-[#EAEAEA] dark:border-[#262B33] overflow-x-auto">
-                              <table className="w-full border-collapse text-left text-[11px]">
+                            <div className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-x-auto">
+                              <table className="w-full border-collapse text-left text-[13px]">
                                 <thead className="bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] text-zinc-600 dark:text-zinc-400">
                                   <tr>
-                                    <th className="py-1.5 px-2.5 font-mono w-24">Subfield / Pos</th>
-                                    <th className="py-1.5 px-2.5">Meaning &amp; Cataloging Usage</th>
+                                    <th className="py-2.5 px-3.5 font-mono w-24">Subfield / Pos</th>
+                                    <th className="py-2.5 px-3.5">Meaning &amp; Cataloging Usage</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[#F0F0F0] dark:divide-[#22272F]">
                                   {t.subfields.map((sf) => (
                                     <tr key={sf.code}>
-                                      <td className="py-1.5 px-2.5 font-mono font-semibold text-[#B91C1C] dark:text-[#F87171] whitespace-nowrap">
+                                      <td className="py-2.5 px-3.5 font-mono font-semibold text-[#B91C1C] dark:text-[#F87171] whitespace-nowrap">
                                         {sf.code.length === 1 ? `$${sf.code}` : sf.code}
                                       </td>
-                                      <td className="py-1.5 px-2.5 text-zinc-700 dark:text-zinc-300">
+                                      <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">
                                         {sf.meaning}
                                       </td>
                                     </tr>
@@ -2332,14 +2330,14 @@ export default function GuidePage({
                               </table>
                             </div>
 
-                            <div className="flex items-start justify-between gap-2 p-2.5 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-[#F8F9FA] dark:bg-[#181B20] overflow-x-auto">
+                            <div className="flex items-start justify-between gap-2 p-2.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F9FA] dark:bg-[#181B20] overflow-x-auto">
                               <div className="min-w-0 flex-1 overflow-x-auto">
                                 <MarcSyntaxBlock text={t.example} />
                               </div>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(`tag-${t.tag}`, t.example)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-600 dark:text-zinc-300 cursor-pointer shrink-0"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-600 dark:text-zinc-300 cursor-pointer shrink-0"
                               >
                                 {copiedKey === `tag-${t.tag}` ? (
                                   <Check className="h-3 w-3 text-emerald-600" />
@@ -2351,33 +2349,33 @@ export default function GuidePage({
                             </div>
 
                             {t.tag === 'LDR' && (
-                              <div className="rounded border border-[#EAEAEA] dark:border-[#262B33] overflow-x-auto">
-                                <div className="px-2.5 py-1.5 bg-[#F4F8FC] dark:bg-[#131C28] border-b border-[#EAEAEA] dark:border-[#262B33] text-[11px] font-semibold text-[#0F4C81] dark:text-blue-300">
+                              <div className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-x-auto">
+                                <div className="px-2.5 py-1.5 bg-[#F4F8FC] dark:bg-[#131C28] border-b border-[#E5E5E5] dark:border-[#262B33] text-[11px] font-semibold text-[#0F4C81] dark:text-blue-300">
                                   All {LDR_MATERIAL_PRESETS.length} Official MARC21 Leader Material Templates (UTF-8 + RDA)
                                 </div>
-                                <table className="w-full min-w-[540px] border-collapse text-left text-[11px]">
+                                <table className="w-full min-w-[540px] border-collapse text-left text-[13px]">
                                   <thead className="bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] text-zinc-600 dark:text-zinc-400">
                                     <tr>
-                                      <th className="py-1 px-2.5 font-mono w-14">06+07</th>
-                                      <th className="py-1 px-2.5">Material</th>
-                                      <th className="py-1 px-2.5 font-mono">Template</th>
-                                      <th className="py-1 px-2.5">Use Case</th>
+                                      <th className="py-2 px-3 font-mono w-14">06+07</th>
+                                      <th className="py-2 px-3">Material</th>
+                                      <th className="py-2 px-3 font-mono">Template</th>
+                                      <th className="py-2 px-3">Use Case</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-[#F0F0F0] dark:divide-[#22272F]">
                                     {LDR_MATERIAL_PRESETS.map((p) => (
                                       <tr key={p.id}>
-                                        <td className="py-1 px-2.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
+                                        <td className="py-2 px-3 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
                                           {p.typeCode}
                                           {p.bibLevel}
                                         </td>
-                                        <td className="py-1 px-2.5 font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
+                                        <td className="py-2 px-3 font-medium text-zinc-800 dark:text-zinc-200 whitespace-nowrap">
                                           {p.label}
                                         </td>
-                                        <td className="py-1 px-2.5 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                                        <td className="py-2 px-3 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
                                           {p.template}
                                         </td>
-                                        <td className="py-1 px-2.5 text-zinc-600 dark:text-zinc-400">
+                                        <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400">
                                           {p.useCase}
                                         </td>
                                       </tr>
@@ -2404,12 +2402,12 @@ export default function GuidePage({
             {/* SECTION 7: FAQs & TROUBLESHOOTING (Only FAQs — Open APIs removed!) */}
             {activeSection === 'faqs' && (
               <>
-                <div className="flex flex-wrap items-end justify-between gap-2 pb-3 border-b border-[#E5E5E5] dark:border-[#262B33]">
+                <div className="flex flex-wrap items-end justify-between gap-2 pb-4 border-b border-[#E5E5E5] dark:border-[#262B33]">
                   <div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                    <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                       Frequently Asked Questions &amp; Troubleshooting ({filteredFaqs.length})
                     </h1>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                       Practical answers covering Koha bulk upload, DSpace import, MARC21 conversions, barcodes, Excel formatting, and duplicates.
                     </p>
                   </div>
@@ -2422,7 +2420,7 @@ export default function GuidePage({
                           e.target.value as 'ALL' | 'Koha' | 'DSpace' | 'MARC21' | 'General',
                         )
                       }
-                      className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
+                      className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
                     >
                       <option value="ALL">All Topics ({GUIDE_FAQS.length})</option>
                       <option value="Koha">Koha ({GUIDE_FAQS.filter((f) => f.category === 'Koha').length})</option>
@@ -2448,22 +2446,22 @@ export default function GuidePage({
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   {filteredFaqs.map((faq) => {
                     const isOpen = openFaqIds.has(faq.id) || Boolean(q);
                     return (
                       <div
                         key={faq.id}
-                        className="rounded border border-[#DCDCDC] dark:border-[#2A303A] bg-[#FAFAFA] dark:bg-[#181B20]"
+                        className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20]"
                       >
                         <button
                           type="button"
                           onClick={() => toggleSet(setOpenFaqIds, faq.id)}
                           aria-expanded={isOpen}
-                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left text-xs font-semibold text-zinc-900 dark:text-zinc-100 cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
+                          className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left text-xs font-semibold text-zinc-900 dark:text-zinc-100 cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                         >
                           <span className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[10px] font-medium text-[#0F4C81] dark:text-blue-300 shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] font-mono text-[11px] font-medium text-[#0F4C81] dark:text-blue-300 shrink-0">
                               {faq.category}
                             </span>
                             <span>{faq.question}</span>
@@ -2475,7 +2473,7 @@ export default function GuidePage({
                           )}
                         </button>
                         {isOpen && (
-                          <div className="px-3.5 py-3 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                          <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] text-[13px] sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">
                             {faq.answer}
                           </div>
                         )}
@@ -2490,7 +2488,7 @@ export default function GuidePage({
       </div>
 
       {/* Consistent Status Bar Footer */}
-      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0">
         <span>
           Guide &amp; Reference · {GUIDE_MODULES.length} Modules · {GUIDE_FILE_TYPES.length} File Types ·{' '}
           {GUIDE_MARC_TAGS.length} MARC21 Tags · {GUIDE_FAQS.length} FAQs

@@ -1070,7 +1070,7 @@ export default function DelimitedToMarcConverter({
   };
 
   const cellInputCls =
-    'rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]';
+    'rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]';
 
   const editedRowCount = Object.keys(cellEdits).length;
   const activeExportCount = Math.max(0, recordCount - deletedIndices.size);
@@ -1138,10 +1138,10 @@ export default function DelimitedToMarcConverter({
           <div className="w-full max-w-3xl">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
               <div>
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                   Excel / CSV → MARC21 Field Mapper
                 </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                   Convert any regular booklist Excel or CSV (Title, Author, ISBN, URL) into Koha-ready MARC21 catalog records.
                 </p>
               </div>
@@ -1149,7 +1149,7 @@ export default function DelimitedToMarcConverter({
                 <button
                   type="button"
                   onClick={() => inspectFile(createSampleFile('vendorCsv'))}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
                   <span>Load Sample</span>
@@ -1208,12 +1208,12 @@ export default function DelimitedToMarcConverter({
                   </button>
                 </div>
               </div>
-              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
+              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
                 <code>{SAMPLE_SNIPPETS.vendorCsv}</code>
               </pre>
             </div>
 
-            <p className="mt-4 pt-3 border-t border-[#EFEFEF] dark:border-[#232830] font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+            <p className="mt-4 pt-3 border-t border-[#E5E5E5] dark:border-[#232830] font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
               Limits: Max {limits.maxFileSizeMb} MB / file · up to {limits.maxRecords.toLocaleString()} rows
             </p>
 
@@ -1229,7 +1229,7 @@ export default function DelimitedToMarcConverter({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center Mapping & Preview Pane */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="min-h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+            <div className="min-h-9 px-2 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
               <div
                 role="tablist"
                 aria-label="Field mapper views"
@@ -1312,7 +1312,7 @@ export default function DelimitedToMarcConverter({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                 >
                   Replace…
                 </button>
@@ -1336,7 +1336,7 @@ export default function DelimitedToMarcConverter({
               <div className="px-3 py-1 border-b border-[#0F4C81]/20 dark:border-blue-500/25 bg-[#F4F8FC] dark:bg-[#141D28] flex flex-wrap items-center gap-1.5 text-[11px] text-[#0F4C81] dark:text-blue-300 shrink-0">
                 <Layers className="h-3.5 w-3.5 shrink-0" />
                 <span className="font-semibold">Merged {mergedBreakdown.length} spreadsheets:</span>
-                <span className="font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 truncate">
+                <span className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300 truncate">
                   {mergedBreakdown.join(' + ')}
                 </span>
               </div>
@@ -1369,7 +1369,7 @@ export default function DelimitedToMarcConverter({
                         aria-label="Column mapping template"
                         value={selectedPresetId}
                         onChange={(e) => setSelectedPresetId(e.target.value)}
-                        className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-800 dark:text-zinc-200 max-w-[230px]"
+                        className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-800 dark:text-zinc-200 max-w-[230px]"
                       >
                         <optgroup label="Built-in Library Templates">
                           {BUILTIN_DELIMITED_PRESETS.map((p) => (
@@ -1423,13 +1423,13 @@ export default function DelimitedToMarcConverter({
                           if (e.key === 'Enter' && newPresetName.trim()) handleSavePreset();
                         }}
                         placeholder="Save current map as…"
-                        className="w-40 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="w-40 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                       />
                       <button
                         type="button"
                         disabled={!newPresetName.trim()}
                         onClick={handleSavePreset}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-40 text-[11px] text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-40 text-[11px] text-zinc-800 dark:text-zinc-200 cursor-pointer"
                       >
                         <Save className="h-3 w-3" />
                         <span>Save</span>
@@ -1438,7 +1438,7 @@ export default function DelimitedToMarcConverter({
                         <button
                           type="button"
                           onClick={handleExportPresetsJson}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                         >
                           <Download className="h-3 w-3" />
                           <span>JSON</span>
@@ -1448,7 +1448,7 @@ export default function DelimitedToMarcConverter({
                         <button
                           type="button"
                           onClick={() => importPresetInputRef.current?.click()}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                         >
                           <Upload className="h-3 w-3" />
                           <span>Import</span>
@@ -1472,7 +1472,7 @@ export default function DelimitedToMarcConverter({
 
                   <div className="flex-1 min-h-0 overflow-auto">
                   <table className="w-full border-collapse text-left text-xs">
-                    <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+                    <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                       <tr>
                         <th className="py-1.5 pl-2 pr-1 w-7" aria-label="Reorder">
                           <HoverTip
@@ -1610,7 +1610,7 @@ export default function DelimitedToMarcConverter({
                                 {m.sourceColumn}
                               </div>
                               {m.samples && m.samples.length > 0 && (
-                                <div className="font-mono text-[10px] text-zinc-500 truncate">
+                                <div className="font-mono text-[11px] text-zinc-500 truncate">
                                   e.g. {m.samples[0]}
                                 </div>
                               )}
@@ -1630,7 +1630,7 @@ export default function DelimitedToMarcConverter({
                                     side="top"
                                     text={`Repeated item / field occurrence #${grpNum} for =${cleanTag}. Columns marked #${grpNum} are grouped into their own separate =${cleanTag} field.`}
                                   >
-                                    <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[10px] font-semibold cursor-help">
+                                    <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[11px] font-semibold cursor-help">
                                       #{grpNum}
                                     </span>
                                   </HoverTip>
@@ -1781,7 +1781,7 @@ export default function DelimitedToMarcConverter({
                               setTimeout(() => setCopiedPreview(false), 1600);
                             }
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
                         >
                           {copiedPreview ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                           <span>{copiedPreview ? 'Copied' : 'Copy page'}</span>
@@ -1791,7 +1791,7 @@ export default function DelimitedToMarcConverter({
                           onClick={() =>
                             refreshMarcPreview(previewOffset, previewLimit, previewQuery, undefined, yearFrom, yearTo)
                           }
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
                         >
                           <RefreshCw className="h-3 w-3" />
                           <span>Refresh</span>
@@ -1830,7 +1830,7 @@ export default function DelimitedToMarcConverter({
                         </button>
                       </div>
                       {showWarningsBanner && (
-                        <ul className="mt-1.5 max-h-28 overflow-auto space-y-0.5 font-mono text-[10.5px] list-disc pl-4">
+                        <ul className="mt-1.5 max-h-28 overflow-auto space-y-0.5 font-mono text-[11px] list-disc pl-4">
                           {previewWarnings.slice(0, 30).map((w, i) => (
                             <li key={i}>{w}</li>
                           ))}
@@ -1859,10 +1859,10 @@ export default function DelimitedToMarcConverter({
                                   ? 'border-[#0F4C81] dark:border-blue-500 bg-[#F7FAFE] dark:bg-[#161F2C]'
                                   : isRowEdited
                                     ? 'border-blue-300 dark:border-blue-700 bg-white dark:bg-[#141619]'
-                                    : 'border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619]'
+                                    : 'border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619]'
                             }`}
                           >
-                            <div className="px-2.5 py-1.5 border-b border-[#EAEAEA] dark:border-[#242932] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
+                            <div className="px-2.5 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
                               <div className="flex items-center gap-2 min-w-0">
                                 <input
                                   type="checkbox"
@@ -1885,17 +1885,17 @@ export default function DelimitedToMarcConverter({
                                   {rec.title}
                                 </span>
                                 {rec.identifier && (
-                                  <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                                  <span className="font-mono text-[11px] text-zinc-500 shrink-0">
                                     {rec.identifier}
                                   </span>
                                 )}
                                 {isRowEdited && !isDeleted && (
-                                  <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 font-mono text-[9.5px] text-blue-700 dark:text-blue-300 shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 font-mono text-[11px] text-blue-700 dark:text-blue-300 shrink-0">
                                     edited
                                   </span>
                                 )}
                                 {isDeleted && (
-                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[9.5px] text-rose-700 dark:text-rose-300 shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[11px] text-rose-700 dark:text-rose-300 shrink-0">
                                     Deleted
                                   </span>
                                 )}
@@ -1907,7 +1907,7 @@ export default function DelimitedToMarcConverter({
                                     onClick={() =>
                                       isEditingThis ? setEditingRowIndex(null) : handleStartEditRow(rec.index)
                                     }
-                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                                       isEditingThis
                                         ? 'bg-[#0F4C81] text-white'
                                         : 'text-zinc-600 dark:text-zinc-300 hover:text-[#0F4C81] hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B]'
@@ -1920,7 +1920,7 @@ export default function DelimitedToMarcConverter({
                                 <button
                                   type="button"
                                   onClick={() => toggleDeleteRow(rec.index)}
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                                     isDeleted
                                       ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                                       : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
@@ -1946,7 +1946,7 @@ export default function DelimitedToMarcConverter({
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   {Object.keys(rowInfo.values).map((colName) => (
                                     <label key={colName} className="flex flex-col gap-0.5">
-                                      <span className="font-mono text-[10px] text-zinc-600 dark:text-zinc-400 truncate">
+                                      <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400 truncate">
                                         {colName}
                                       </span>
                                       <input
@@ -1955,7 +1955,7 @@ export default function DelimitedToMarcConverter({
                                         onChange={(e) =>
                                           setEditDraft((prev) => ({ ...prev, [colName]: e.target.value }))
                                         }
-                                        className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                                        className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                                       />
                                     </label>
                                   ))}
@@ -1977,7 +1977,7 @@ export default function DelimitedToMarcConverter({
                                     <button
                                       type="button"
                                       onClick={() => setEditingRowIndex(null)}
-                                      className="px-2.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 text-[11px] cursor-pointer"
+                                      className="px-2.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 text-[11px] cursor-pointer"
                                     >
                                       Cancel
                                     </button>
@@ -2016,8 +2016,8 @@ export default function DelimitedToMarcConverter({
           </section>
 
           {/* Right Docked MARC Output Settings */}
-          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
-            <div className="h-9 px-3.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
+          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
+            <div className="h-9 px-3.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
               MARC21 Output Settings
             </div>
 
@@ -2026,7 +2026,7 @@ export default function DelimitedToMarcConverter({
                 <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 mb-1.5">
                   Target MARC Format
                 </div>
-                <div className="grid grid-cols-3 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
+                <div className="grid grid-cols-3 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
                   {(
                     [
                       ['mrc', '.mrc', 'Binary ISO 2709 MARC21 — upload this directly into Koha, Alma, or Symphony staging.'],
@@ -2076,7 +2076,7 @@ export default function DelimitedToMarcConverter({
                       aria-label="MARC Leader material type"
                       value={leaderMaterial}
                       onChange={(e) => setLeaderMaterial(e.target.value)}
-                      className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                      className="flex-1 min-w-0 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200"
                     >
                       {LDR_MATERIAL_PRESETS.map((p) => (
                         <option key={p.id} value={`${p.typeCode}${p.bibLevel}`}>
@@ -2097,14 +2097,14 @@ export default function DelimitedToMarcConverter({
                   </label>
                 </HoverTip>
                 {generate008 && (
-                  <div className="pl-5 grid grid-cols-2 gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400">
+                  <div className="pl-5 grid grid-cols-2 gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400">
                     <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px]">008 Language</span>
+                      <span className="text-[11px]">008 Language</span>
                       <select
                         aria-label="Default 008 language"
                         value={defaultLanguage}
                         onChange={(e) => setDefaultLanguage(e.target.value)}
-                        className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200"
                       >
                         {MARC_LANGUAGE_OPTIONS.map((o) => (
                           <option key={o.code} value={o.code}>
@@ -2114,12 +2114,12 @@ export default function DelimitedToMarcConverter({
                       </select>
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px]">008 Country</span>
+                      <span className="text-[11px]">008 Country</span>
                       <select
                         aria-label="Default 008 country"
                         value={defaultCountry}
                         onChange={(e) => setDefaultCountry(e.target.value)}
-                        className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-800 dark:text-zinc-200"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200"
                       >
                         <option value="auto">Auto (264$a)</option>
                         {MARC_COUNTRY_OPTIONS.map((o) => (
@@ -2179,7 +2179,7 @@ export default function DelimitedToMarcConverter({
                       aria-label="ISBN enrichment limit on export"
                       value={enrichLimit}
                       onChange={(e) => setEnrichLimit(Number(e.target.value))}
-                      className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
+                      className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
                     >
                       {[25, 50, 100, 200].map((n) => (
                         <option key={n} value={n}>
@@ -2207,13 +2207,13 @@ export default function DelimitedToMarcConverter({
                     value={kohaItemType942c}
                     onChange={(e) => setKohaItemType942c(e.target.value)}
                     placeholder="BK, EBK, etc. (blank to skip)"
-                    className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                    className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
                   />
                 </div>
               </HoverTip>
 
               {/* Default Koha 952 Holdings Builder (#12) */}
-              <div className="p-2.5 rounded border border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619] flex flex-col gap-2">
+              <div className="p-2.5 rounded border border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-2">
                 <HoverTip
                   side="left"
                   block
@@ -2236,7 +2236,7 @@ export default function DelimitedToMarcConverter({
                 {defaultKoha952.enabled && (
                   <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
                     <label className="col-span-2 flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">Action Mode</span>
+                      <span className="text-[11px] text-zinc-500">Action Mode</span>
                       <select
                         value={defaultKoha952.actionMode || 'add'}
                         onChange={(e) =>
@@ -2245,7 +2245,7 @@ export default function DelimitedToMarcConverter({
                             actionMode: e.target.value as Koha952ActionMode,
                           }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
                       >
                         <option value="add">Add new 952 item(s)</option>
                         <option value="fillMissing">Fill missing subfields in existing 952</option>
@@ -2255,7 +2255,7 @@ export default function DelimitedToMarcConverter({
                     {(defaultKoha952.actionMode || 'add') === 'add' && (
                       <>
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] text-zinc-500">Copies / row</span>
+                          <span className="text-[11px] text-zinc-500">Copies / row</span>
                           <input
                             type="number"
                             min={1}
@@ -2267,10 +2267,10 @@ export default function DelimitedToMarcConverter({
                                 copiesPerRecord: Math.min(20, Math.max(1, parseInt(e.target.value || '1', 10) || 1)),
                               }))
                             }
-                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
-                        <label className="flex items-end pb-1 gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                        <label className="flex items-end pb-1 gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={Boolean(defaultKoha952.autoCopyNumber)}
@@ -2284,7 +2284,7 @@ export default function DelimitedToMarcConverter({
                       </>
                     )}
                     <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$a Home Branch</span>
+                      <span className="text-[11px] text-zinc-500">$a Home Branch</span>
                       <input
                         type="text"
                         value={defaultKoha952.homeBranch}
@@ -2295,11 +2295,11 @@ export default function DelimitedToMarcConverter({
                             holdingBranch: prev.holdingBranch === prev.homeBranch ? e.target.value : prev.holdingBranch,
                           }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                       />
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$b Holding</span>
+                      <span className="text-[11px] text-zinc-500">$b Holding</span>
                       <input
                         type="text"
                         value={defaultKoha952.holdingBranch}
@@ -2307,33 +2307,33 @@ export default function DelimitedToMarcConverter({
                           setDefaultKoha952((prev) => ({ ...prev, holdingBranch: e.target.value }))
                         }
                         placeholder={(defaultKoha952.actionMode || 'add') === 'add' ? 'Same as $a' : '(keep)'}
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                       />
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$c Location</span>
+                      <span className="text-[11px] text-zinc-500">$c Location</span>
                       <input
                         type="text"
                         value={defaultKoha952.location}
                         onChange={(e) =>
                           setDefaultKoha952((prev) => ({ ...prev, location: e.target.value }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                       />
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$y Item Type</span>
+                      <span className="text-[11px] text-zinc-500">$y Item Type</span>
                       <input
                         type="text"
                         value={defaultKoha952.itemType}
                         onChange={(e) =>
                           setDefaultKoha952((prev) => ({ ...prev, itemType: e.target.value }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                       />
                     </label>
                     <label className="col-span-2 flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$o Call Number Source</span>
+                      <span className="text-[11px] text-zinc-500">$o Call Number Source</span>
                       <select
                         value={defaultKoha952.callNumberSource}
                         onChange={(e) =>
@@ -2342,7 +2342,7 @@ export default function DelimitedToMarcConverter({
                             callNumberSource: e.target.value as DefaultKoha952Config['callNumberSource'],
                           }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
                       >
                         <option value="auto">Auto (050 → 082)</option>
                         <option value="050">LC Call # (050)</option>
@@ -2351,7 +2351,7 @@ export default function DelimitedToMarcConverter({
                       </select>
                     </label>
                     <label className="col-span-2 flex flex-col gap-0.5">
-                      <span className="text-[10px] text-zinc-500">$p Barcode Mode</span>
+                      <span className="text-[11px] text-zinc-500">$p Barcode Mode</span>
                       <select
                         value={defaultKoha952.barcodeMode || 'none'}
                         onChange={(e) =>
@@ -2360,7 +2360,7 @@ export default function DelimitedToMarcConverter({
                             barcodeMode: e.target.value as DefaultKoha952Config['barcodeMode'],
                           }))
                         }
-                        className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
+                        className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
                       >
                         <option value="none">No barcode ($p skipped)</option>
                         <option value="sequential">Sequential per item (1, 2, 3…)</option>
@@ -2371,7 +2371,7 @@ export default function DelimitedToMarcConverter({
                       defaultKoha952.barcodeMode === 'perRecordCopy') && (
                       <>
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] text-zinc-500">Prefix (blank = numeric)</span>
+                          <span className="text-[11px] text-zinc-500">Prefix (blank = numeric)</span>
                           <input
                             type="text"
                             value={defaultKoha952.barcodePrefix}
@@ -2379,11 +2379,11 @@ export default function DelimitedToMarcConverter({
                               setDefaultKoha952((prev) => ({ ...prev, barcodePrefix: e.target.value }))
                             }
                             placeholder="ACC- or blank"
-                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] text-zinc-500">Suffix (opt)</span>
+                          <span className="text-[11px] text-zinc-500">Suffix (opt)</span>
                           <input
                             type="text"
                             value={defaultKoha952.barcodeSuffix || ''}
@@ -2391,11 +2391,11 @@ export default function DelimitedToMarcConverter({
                               setDefaultKoha952((prev) => ({ ...prev, barcodeSuffix: e.target.value }))
                             }
                             placeholder="Optional"
-                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] text-zinc-500">Start #</span>
+                          <span className="text-[11px] text-zinc-500">Start #</span>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -2407,11 +2407,11 @@ export default function DelimitedToMarcConverter({
                                 barcodeStart: cleaned === '' ? '0' : cleaned,
                               }));
                             }}
-                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] text-zinc-500">Step</span>
+                          <span className="text-[11px] text-zinc-500">Step</span>
                           <input
                             type="number"
                             min={1}
@@ -2423,11 +2423,11 @@ export default function DelimitedToMarcConverter({
                                 barcodeStep: String(Math.max(1, parseInt(e.target.value || '1', 10) || 1)),
                               }))
                             }
-                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] text-zinc-500">Zero-Pad</span>
+                          <span className="text-[11px] text-zinc-500">Zero-Pad</span>
                           <select
                             value={defaultKoha952.barcodePadDigits ?? 0}
                             onChange={(e) =>
@@ -2436,7 +2436,7 @@ export default function DelimitedToMarcConverter({
                                 barcodePadDigits: Number(e.target.value),
                               }))
                             }
-                            className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {BARCODE_PAD_OPTIONS.map((o) => (
                               <option key={o.value} value={o.value}>
@@ -2447,7 +2447,7 @@ export default function DelimitedToMarcConverter({
                         </label>
                         {defaultKoha952.barcodeMode === 'perRecordCopy' && (
                           <label className="flex flex-col gap-0.5">
-                            <span className="text-[10px] text-zinc-500">Copy Suffix</span>
+                            <span className="text-[11px] text-zinc-500">Copy Suffix</span>
                             <input
                               type="text"
                               value={defaultKoha952.barcodeCopySeparator ?? '-C'}
@@ -2458,11 +2458,11 @@ export default function DelimitedToMarcConverter({
                                 }))
                               }
                               placeholder="-C"
-                              className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                              className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                             />
                           </label>
                         )}
-                        <div className="col-span-2 px-1.5 py-1 rounded bg-[#F4F8FC] dark:bg-[#131C28] font-mono text-[10px] text-[#0F4C81] dark:text-blue-300">
+                        <div className="col-span-2 px-1.5 py-1 rounded bg-[#F4F8FC] dark:bg-[#131C28] font-mono text-[11px] text-[#0F4C81] dark:text-blue-300">
                           $p preview:{' '}
                           {(() => {
                             const parsedS = parseInt(defaultKoha952.barcodeStart || '0', 10);
@@ -2483,14 +2483,14 @@ export default function DelimitedToMarcConverter({
                     )}
 
                     {/* Extra 952 Subfields ($z, $8, $d, $e, custom $) */}
-                    <div className="col-span-2 pt-1 border-t border-[#EAEAEA] dark:border-[#262B33] flex flex-col gap-1">
-                      <span className="text-[10px] text-zinc-500">Extra 952 Subfields ($z, $8, $d, custom $)</span>
+                    <div className="col-span-2 pt-1 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-col gap-1">
+                      <span className="text-[11px] text-zinc-500">Extra 952 Subfields ($z, $8, $d, custom $)</span>
                       <div className="flex items-center gap-1">
                         <select
                           aria-label="Extra 952 subfield code"
                           value={extra952Code}
                           onChange={(e) => setExtra952Code(e.target.value)}
-                          className="w-24 px-1 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100"
+                          className="w-24 px-1 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         >
                           {KOHA_952_EXTRA_PRESETS.map((p) => (
                             <option key={p.code} value={p.code}>
@@ -2507,7 +2507,7 @@ export default function DelimitedToMarcConverter({
                             onChange={(e) => setCustom952Code(e.target.value.replace(/^\$/, '').slice(0, 1))}
                             placeholder="x"
                             aria-label="Custom subfield code"
-                            className="w-8 px-1 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-center text-[10.5px] text-zinc-900 dark:text-zinc-100"
+                            className="w-8 px-1 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-center text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         )}
                         <input
@@ -2515,13 +2515,13 @@ export default function DelimitedToMarcConverter({
                           value={extra952Val}
                           onChange={(e) => setExtra952Val(e.target.value)}
                           placeholder="Value…"
-                          className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100"
+                          className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         />
                         {extra952Code === 'd' && (
                           <button
                             type="button"
                             onClick={() => setExtra952Val(getTodayIsoDate())}
-                            className="px-1 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[9.5px] font-mono text-[#0F4C81] dark:text-blue-300 cursor-pointer"
+                            className="px-1 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] text-[11px] font-mono text-[#0F4C81] dark:text-blue-300 cursor-pointer"
                           >
                             Today
                           </button>
@@ -2547,7 +2547,7 @@ export default function DelimitedToMarcConverter({
                             setExtra952Val('');
                             if (extra952Code === '__custom__') setCustom952Code('');
                           }}
-                          className="px-1.5 py-0.5 rounded bg-[#0F4C81] dark:bg-blue-600 disabled:opacity-40 text-white font-mono text-[10.5px] cursor-pointer"
+                          className="px-1.5 py-0.5 rounded bg-[#0F4C81] dark:bg-blue-600 disabled:opacity-40 text-white font-mono text-[11px] cursor-pointer"
                         >
                           +
                         </button>
@@ -2557,7 +2557,7 @@ export default function DelimitedToMarcConverter({
                           {(defaultKoha952.extraSubfields || []).map((sf) => (
                             <span
                               key={sf.code}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#192536] font-mono text-[10px] text-[#0F4C81] dark:text-blue-200"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EEF4FA] dark:bg-[#192536] font-mono text-[11px] text-[#0F4C81] dark:text-blue-200"
                             >
                               <strong>${sf.code}</strong>
                               {sf.value}
@@ -2579,7 +2579,7 @@ export default function DelimitedToMarcConverter({
                       )}
                     </div>
 
-                    <label className="col-span-2 flex items-center gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                    <label className="col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={Boolean(defaultKoha952.autoPriceFrom020c)}
@@ -2590,7 +2590,7 @@ export default function DelimitedToMarcConverter({
                       />
                       <span>Auto-pull $g Price from 020$c</span>
                     </label>
-                    <label className="col-span-2 flex items-center gap-1.5 text-[10.5px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                    <label className="col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={Boolean(defaultKoha952.autoUrlFrom856u)}
@@ -2765,12 +2765,12 @@ export default function DelimitedToMarcConverter({
                       <Scissors className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
                       <span>Split for Koha Staging (.zip)</span>
                     </span>
-                    <span className="font-mono text-[10px] text-zinc-400">
+                    <span className="font-mono text-[11px] text-zinc-400">
                       {showSplitPanel ? 'Hide' : 'Show'}
                     </span>
                   </button>
                   {showSplitPanel && (
-                    <div className="p-2 rounded border border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619] flex flex-col gap-2 text-[11px]">
+                    <div className="p-2 rounded border border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-2 text-[11px]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-zinc-600 dark:text-zinc-400">Records / file:</span>
                         <input
@@ -2779,7 +2779,7 @@ export default function DelimitedToMarcConverter({
                           max={limits.maxRecords}
                           value={splitChunkSize}
                           onChange={(e) => setSplitChunkSize(Math.max(1, Number(e.target.value) || 1000))}
-                          className="w-20 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-right text-zinc-900 dark:text-zinc-100"
+                          className="w-20 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-right text-zinc-900 dark:text-zinc-100"
                         />
                       </div>
                       <div className="flex items-center gap-1">
@@ -2788,10 +2788,10 @@ export default function DelimitedToMarcConverter({
                             key={n}
                             type="button"
                             onClick={() => setSplitChunkSize(n)}
-                            className={`flex-1 py-0.5 rounded border font-mono text-[10px] cursor-pointer ${
+                            className={`flex-1 py-0.5 rounded border font-mono text-[11px] cursor-pointer ${
                               splitChunkSize === n
                                 ? 'border-[#0F4C81] bg-[#EEF4FA] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                                : 'border-[#D4D4D4] dark:border-[#323842] text-zinc-600 dark:text-zinc-400'
+                                : 'border-[#CECECE] dark:border-[#323842] text-zinc-600 dark:text-zinc-400'
                             }`}
                           >
                             {n.toLocaleString()}
@@ -2802,7 +2802,7 @@ export default function DelimitedToMarcConverter({
                         type="button"
                         disabled={isSplitting || mappedCount === 0}
                         onClick={handleSplitExport}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#F7F7F7] dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-45 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] cursor-pointer"
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#F7F7F7] dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-45 text-zinc-800 dark:text-zinc-200 font-medium text-[11px] cursor-pointer"
                       >
                         {isSplitting ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -2838,7 +2838,7 @@ export default function DelimitedToMarcConverter({
         </div>
       )}
 
-      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
         <div className="flex items-center gap-3 truncate">
           <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No spreadsheet open'}</span>
           {recordCount > 0 && (

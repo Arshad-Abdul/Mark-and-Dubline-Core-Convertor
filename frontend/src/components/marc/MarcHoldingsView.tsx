@@ -162,7 +162,7 @@ export default function MarcHoldingsView({
               type="button"
               disabled={isExporting || totalRows === 0}
               onClick={() => onExport('csv')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-40 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-40 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer"
             >
               <Download className="h-3 w-3" />
               <span>Export CSV</span>
@@ -187,7 +187,7 @@ export default function MarcHoldingsView({
             type="button"
             onClick={onRefresh}
             aria-label="Refresh holdings register"
-            className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+            className="p-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-600 dark:text-zinc-300 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -205,7 +205,7 @@ export default function MarcHoldingsView({
                 ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-300 dark:border-rose-800 hover:border-rose-500'
                 : p.tone === 'amber'
                   ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-800 hover:border-amber-500'
-                  : 'bg-white dark:bg-[#1B1E23] text-zinc-700 dark:text-zinc-300 border-[#D4D4D4] dark:border-[#323842] hover:border-[#0F4C81]';
+                  : 'bg-white dark:bg-[#1B1E23] text-zinc-700 dark:text-zinc-300 border-[#CECECE] dark:border-[#323842] hover:border-[#0F4C81]';
             return (
               <button
                 key={p.id}
@@ -233,7 +233,7 @@ export default function MarcHoldingsView({
                 onChangeQuery(e.target.value);
               }}
               placeholder="Search barcode, title, call #, branch…"
-              className="w-full sm:w-56 pl-6 pr-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-full sm:w-56 pl-6 pr-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
           </div>
           {totalRows > limit && (
@@ -245,7 +245,7 @@ export default function MarcHoldingsView({
                 type="button"
                 disabled={offset <= 0}
                 onClick={() => onPageChange(Math.max(0, offset - limit))}
-                className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] disabled:opacity-35 cursor-pointer"
+                className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] disabled:opacity-35 cursor-pointer"
               >
                 Prev
               </button>
@@ -253,7 +253,7 @@ export default function MarcHoldingsView({
                 type="button"
                 disabled={offset + limit >= totalRows}
                 onClick={() => onPageChange(offset + limit)}
-                className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] disabled:opacity-35 cursor-pointer"
+                className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] disabled:opacity-35 cursor-pointer"
               >
                 Next
               </button>
@@ -305,7 +305,7 @@ export default function MarcHoldingsView({
           </div>
         ) : (
           <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
-            <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+            <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
               <tr>
                 <th className="py-1.5 px-2.5 font-mono w-16">Bib #</th>
                 <th className="py-1.5 px-2 font-mono w-16">Item</th>
@@ -337,7 +337,7 @@ export default function MarcHoldingsView({
                 ].filter(Boolean);
                 const noteBits = [r.publicNote, r.source ? `[${r.source}]` : '', r.extraSubfields].filter(Boolean);
                 const cellInp =
-                  'w-full px-1 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] font-mono text-[10.5px] text-zinc-900 dark:text-zinc-100';
+                  'w-full px-1 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100';
                 return (
                   <tr
                     key={rowKey}
@@ -350,12 +350,12 @@ export default function MarcHoldingsView({
                     </td>
                     <td className="py-1.5 px-2 font-mono">
                       {r.itemsInBib === 0 ? (
-                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px]">
+                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px]">
                           none
                         </span>
                       ) : (
                         <span
-                          className={`px-1 py-0.5 rounded text-[10px] ${
+                          className={`px-1 py-0.5 rounded text-[11px] ${
                             r.itemsInBib > 1
                               ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0F4C81] dark:text-blue-300 font-semibold'
                               : 'text-zinc-500'
@@ -370,7 +370,7 @@ export default function MarcHoldingsView({
                         {r.title}
                       </div>
                       {r.isbn && (
-                        <div className="font-mono text-[10px] text-zinc-400 truncate">{r.isbn}</div>
+                        <div className="font-mono text-[11px] text-zinc-400 truncate">{r.isbn}</div>
                       )}
                     </td>
                     <td className="py-1.5 px-2 font-mono text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
@@ -447,12 +447,12 @@ export default function MarcHoldingsView({
                           {r.barcode}
                         </span>
                       ) : (
-                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px]">
+                        <span className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px]">
                           missing
                         </span>
                       )}
                     </td>
-                    <td className="py-1.5 px-2 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 max-w-[150px] truncate" title={metaBits.join(' · ')}>
+                    <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 max-w-[150px] truncate" title={metaBits.join(' · ')}>
                       {metaBits.join(' · ') || '—'}
                     </td>
                     <td className="py-1.5 px-2 text-zinc-600 dark:text-zinc-400 max-w-[180px] truncate" title={noteBits.join(' · ')}>
@@ -493,7 +493,7 @@ export default function MarcHoldingsView({
                             type="button"
                             onClick={() => setEditingKey(null)}
                             title="Cancel"
-                            className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                            className="p-1 rounded border border-[#CECECE] dark:border-[#323842] text-zinc-600 dark:text-zinc-300 cursor-pointer"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -515,7 +515,7 @@ export default function MarcHoldingsView({
                                 });
                               }}
                               title="Inline-edit this 952 item"
-                              className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                              className="p-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                             >
                               <Pencil className="h-2.5 w-2.5" />
                             </button>
@@ -543,7 +543,7 @@ export default function MarcHoldingsView({
                             type="button"
                             onClick={() => onInspectBib(r.bibIndex)}
                             title="Open full bib record in Breaker"
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[10px] cursor-pointer"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[11px] cursor-pointer"
                           >
                             <ExternalLink className="h-2.5 w-2.5" />
                             <span>Bib</span>

@@ -68,7 +68,10 @@ type ToolSection =
 type SubfieldOpMode = 'add' | 'modify' | 'delete' | 'indicators';
 
 const INPUT_CLS =
-  'w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+
+const SELECT_CLS =
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
 
 function formatTargetSuffix(filters: FieldTargetFilters): string {
   const parts: string[] = [];
@@ -127,14 +130,14 @@ function OccurrenceSelector({
     >
       <div className="w-full flex items-end gap-1.5">
         <div className="flex-1">
-          <label htmlFor={`${idPrefix}-occ`} className="block text-[10px] text-zinc-500 mb-0.5">
+          <label htmlFor={`${idPrefix}-occ`} className="block text-[11px] text-zinc-500 mb-0.5">
             Which occurrence?
           </label>
           <select
             id={`${idPrefix}-occ`}
             value={occurrence}
             onChange={(e) => onOccurrenceChange(e.target.value as FieldOccurrenceMode)}
-            className={INPUT_CLS}
+            className={SELECT_CLS}
           >
             <option value="all">All occurrences</option>
             <option value="first">1st only (#1)</option>
@@ -145,7 +148,7 @@ function OccurrenceSelector({
         </div>
         {occurrence === 'nth' && (
           <div className="w-16 shrink-0">
-            <label htmlFor={`${idPrefix}-occ-n`} className="block text-[10px] text-zinc-500 mb-0.5">
+            <label htmlFor={`${idPrefix}-occ-n`} className="block text-[11px] text-zinc-500 mb-0.5">
               #N
             </label>
             <input
@@ -615,10 +618,10 @@ export default function MarcBatchToolsPanel({
                     isDragged ? 'opacity-45' : ''
                   } ${
                     dropBefore
-                      ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400 border-[#DCDCDC] dark:border-[#2E343E]'
+                      ? 'border-t-2 border-t-[#0F4C81] dark:border-t-blue-400 border-[#D8D8D8] dark:border-[#323842]'
                       : dropAfter
-                        ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400 border-[#DCDCDC] dark:border-[#2E343E]'
-                        : 'border-[#DCDCDC] dark:border-[#2E343E]'
+                        ? 'border-b-2 border-b-[#0F4C81] dark:border-b-blue-400 border-[#D8D8D8] dark:border-[#323842]'
+                        : 'border-[#D8D8D8] dark:border-[#323842]'
                   }`}
                 >
                   {canDrag && (
@@ -707,7 +710,7 @@ export default function MarcBatchToolsPanel({
               (stats.modifiedRecords > 0 ||
                 stats.duplicatesRemoved > 0 ||
                 (stats.recordsDeleted ?? 0) > 0) && (
-                <div className="mt-2 pt-2 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-400 tabular-nums">
+                <div className="mt-2 pt-2 border-t border-[#E5E5E5] dark:border-[#262B33] flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 tabular-nums">
                   {stats.modifiedRecords > 0 && <span>{stats.modifiedRecords} rec modified</span>}
                   {stats.fieldsAdded > 0 && (
                     <span className="text-emerald-700 dark:text-emerald-400">+{stats.fieldsAdded} added</span>
@@ -755,7 +758,7 @@ export default function MarcBatchToolsPanel({
         {openSection === 'subfields' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             {/* Mode tabs */}
-            <div className="grid grid-cols-4 rounded border border-[#D4D4D4] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
+            <div className="grid grid-cols-4 rounded border border-[#CECECE] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
               {(
                 [
                   ['add', 'Add $', 'Insert a new subfield (e.g. $e author.) into matching fields.'],
@@ -783,7 +786,7 @@ export default function MarcBatchToolsPanel({
             {/* Target Tag + Subfield Code */}
             <div className="grid grid-cols-2 gap-1.5">
               <div>
-                <label htmlFor="sf-tag" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="sf-tag" className="block text-[11px] text-zinc-500 mb-0.5">
                   Tag{sfMode === 'modify' ? ' (* = all)' : ''}
                 </label>
                 <input
@@ -799,7 +802,7 @@ export default function MarcBatchToolsPanel({
 
               {sfMode !== 'indicators' && (
                 <div>
-                  <label htmlFor="sf-code" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="sf-code" className="block text-[11px] text-zinc-500 mb-0.5">
                     Subfield ${sfMode === 'modify' ? ' (opt)' : ''}
                   </label>
                   <input
@@ -828,7 +831,7 @@ export default function MarcBatchToolsPanel({
             {sfMode === 'add' && (
               <>
                 <div>
-                  <label htmlFor="sf-add-val" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="sf-add-val" className="block text-[11px] text-zinc-500 mb-0.5">
                     Value to insert
                   </label>
                   <input
@@ -842,7 +845,7 @@ export default function MarcBatchToolsPanel({
                 </div>
                 <div className="flex items-end gap-1.5">
                   <div className="flex-1">
-                    <label htmlFor="sf-pos" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="sf-pos" className="block text-[11px] text-zinc-500 mb-0.5">
                       Position in field
                     </label>
                     <select
@@ -851,7 +854,7 @@ export default function MarcBatchToolsPanel({
                       onChange={(e) =>
                         setSfPosition(e.target.value as 'end' | 'start' | 'before' | 'after')
                       }
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       <option value="end">At end of field</option>
                       <option value="start">At start of field</option>
@@ -861,7 +864,7 @@ export default function MarcBatchToolsPanel({
                   </div>
                   {(sfPosition === 'before' || sfPosition === 'after') && (
                     <div className="w-16 shrink-0">
-                      <label htmlFor="sf-anchor" className="block text-[10px] text-zinc-500 mb-0.5">
+                      <label htmlFor="sf-anchor" className="block text-[11px] text-zinc-500 mb-0.5">
                         Anchor $
                       </label>
                       <input
@@ -891,7 +894,7 @@ export default function MarcBatchToolsPanel({
             {sfMode === 'modify' && (
               <>
                 <div>
-                  <label htmlFor="mod-action" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="mod-action" className="block text-[11px] text-zinc-500 mb-0.5">
                     Action
                   </label>
                   <select
@@ -900,7 +903,7 @@ export default function MarcBatchToolsPanel({
                     onChange={(e) =>
                       setModAction(e.target.value as 'replace' | 'set' | 'prepend' | 'append')
                     }
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="replace">Find &amp; Replace</option>
                     <option value="set">Overwrite entire value</option>
@@ -912,7 +915,7 @@ export default function MarcBatchToolsPanel({
                 {modAction === 'replace' ? (
                   <>
                     <div>
-                      <label htmlFor="mod-find" className="block text-[10px] text-zinc-500 mb-0.5">
+                      <label htmlFor="mod-find" className="block text-[11px] text-zinc-500 mb-0.5">
                         Find
                       </label>
                       <input
@@ -925,7 +928,7 @@ export default function MarcBatchToolsPanel({
                       />
                     </div>
                     <div>
-                      <label htmlFor="mod-rep" className="block text-[10px] text-zinc-500 mb-0.5">
+                      <label htmlFor="mod-rep" className="block text-[11px] text-zinc-500 mb-0.5">
                         Replace with
                       </label>
                       <input
@@ -960,7 +963,7 @@ export default function MarcBatchToolsPanel({
                   </>
                 ) : (
                   <div>
-                    <label htmlFor="mod-val" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="mod-val" className="block text-[11px] text-zinc-500 mb-0.5">
                       {modAction === 'set'
                         ? 'New value'
                         : modAction === 'prepend'
@@ -983,7 +986,7 @@ export default function MarcBatchToolsPanel({
             {sfMode === 'delete' && (
               <>
                 <div>
-                  <label htmlFor="del-sf-match" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="del-sf-match" className="block text-[11px] text-zinc-500 mb-0.5">
                     Only if subfield value matches (optional)
                   </label>
                   <input
@@ -1023,7 +1026,7 @@ export default function MarcBatchToolsPanel({
             {sfMode === 'indicators' && (
               <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <label htmlFor="edit-ind1" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="edit-ind1" className="block text-[11px] text-zinc-500 mb-0.5">
                     New Ind 1 (blank=keep)
                   </label>
                   <input
@@ -1037,7 +1040,7 @@ export default function MarcBatchToolsPanel({
                   />
                 </div>
                 <div>
-                  <label htmlFor="edit-ind2" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="edit-ind2" className="block text-[11px] text-zinc-500 mb-0.5">
                     New Ind 2 (blank=keep)
                   </label>
                   <input
@@ -1054,7 +1057,7 @@ export default function MarcBatchToolsPanel({
             )}
 
             {/* Collapsible Condition Filter (Ind1 / Ind2 / Where Subfield/Content) */}
-            <div className="border-t border-[#EBEBEB] dark:border-[#242932] pt-1.5">
+            <div className="border-t border-[#EBEBEB] dark:border-[#262B33] pt-1.5">
               <HoverTip
                 side="left"
                 block
@@ -1082,10 +1085,10 @@ export default function MarcBatchToolsPanel({
               </HoverTip>
 
               {showCondFilter && (
-                <div className="mt-2 p-2 rounded border border-[#E0E0E0] dark:border-[#2C313A] bg-[#F8F8F8] dark:bg-[#141619] flex flex-col gap-1.5">
+                <div className="mt-2 p-2 rounded border border-[#D8D8D8] dark:border-[#2C313A] bg-[#F8F8F8] dark:bg-[#141619] flex flex-col gap-1.5">
                   <div className="grid grid-cols-2 gap-1.5">
                     <div>
-                      <label htmlFor="cond-ind1" className="block text-[10px] text-zinc-500 mb-0.5">
+                      <label htmlFor="cond-ind1" className="block text-[11px] text-zinc-500 mb-0.5">
                         Match Ind 1
                       </label>
                       <input
@@ -1099,7 +1102,7 @@ export default function MarcBatchToolsPanel({
                       />
                     </div>
                     <div>
-                      <label htmlFor="cond-ind2" className="block text-[10px] text-zinc-500 mb-0.5">
+                      <label htmlFor="cond-ind2" className="block text-[11px] text-zinc-500 mb-0.5">
                         Match Ind 2
                       </label>
                       <input
@@ -1115,14 +1118,14 @@ export default function MarcBatchToolsPanel({
                   </div>
 
                   <div>
-                    <label htmlFor="cond-where" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="cond-where" className="block text-[11px] text-zinc-500 mb-0.5">
                       Where field…
                     </label>
                     <select
                       id="cond-where"
                       value={condWhereOp}
                       onChange={(e) => setCondWhereOp(e.target.value as WhereOperator)}
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       <option value="">No content condition</option>
                       <option value="contains">Contains text</option>
@@ -1136,7 +1139,7 @@ export default function MarcBatchToolsPanel({
                   {condWhereOp && (
                     <div className="flex items-end gap-1.5">
                       <div className="w-16 shrink-0">
-                        <label htmlFor="cond-sub" className="block text-[10px] text-zinc-500 mb-0.5">
+                        <label htmlFor="cond-sub" className="block text-[11px] text-zinc-500 mb-0.5">
                           In $
                         </label>
                         <input
@@ -1158,7 +1161,7 @@ export default function MarcBatchToolsPanel({
                         condWhereOp === 'notContains' ||
                         condWhereOp === 'regex') && (
                         <div className="flex-1 min-w-0">
-                          <label htmlFor="cond-val" className="block text-[10px] text-zinc-500 mb-0.5">
+                          <label htmlFor="cond-val" className="block text-[11px] text-zinc-500 mb-0.5">
                             Match text
                           </label>
                           <input
@@ -1199,7 +1202,7 @@ export default function MarcBatchToolsPanel({
                         setCondWhereVal('');
                         setCondWhereCase(false);
                       }}
-                      className="self-end text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer"
+                      className="self-end text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer"
                     >
                       Reset filter
                     </button>
@@ -1261,7 +1264,7 @@ export default function MarcBatchToolsPanel({
         </HoverTip>
         {openSection === 'addDelete' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
-            <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
+            <div className="grid grid-cols-2 rounded border border-[#CECECE] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
               <HoverTip side="left" block text="Remove a MARC tag (like 938 or 029) from records, optionally filtering by occurrence, indicators, or text.">
                 <button
                   type="button"
@@ -1292,7 +1295,7 @@ export default function MarcBatchToolsPanel({
 
             <div className="grid grid-cols-3 gap-1.5">
               <div>
-                <label htmlFor="op-field-tag" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="op-field-tag" className="block text-[11px] text-zinc-500 mb-0.5">
                   Tag
                 </label>
                 <input
@@ -1308,7 +1311,7 @@ export default function MarcBatchToolsPanel({
               {fieldAction === 'add' ? (
                 <>
                   <div>
-                    <label htmlFor="op-ind1" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="op-ind1" className="block text-[11px] text-zinc-500 mb-0.5">
                       Ind 1
                     </label>
                     <input
@@ -1321,7 +1324,7 @@ export default function MarcBatchToolsPanel({
                     />
                   </div>
                   <div>
-                    <label htmlFor="op-ind2" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="op-ind2" className="block text-[11px] text-zinc-500 mb-0.5">
                       Ind 2
                     </label>
                     <input
@@ -1337,7 +1340,7 @@ export default function MarcBatchToolsPanel({
               ) : (
                 <>
                   <div>
-                    <label htmlFor="del-ind1" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="del-ind1" className="block text-[11px] text-zinc-500 mb-0.5">
                       Ind 1 (opt)
                     </label>
                     <input
@@ -1351,7 +1354,7 @@ export default function MarcBatchToolsPanel({
                     />
                   </div>
                   <div>
-                    <label htmlFor="del-ind2" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="del-ind2" className="block text-[11px] text-zinc-500 mb-0.5">
                       Ind 2 (opt)
                     </label>
                     <input
@@ -1371,7 +1374,7 @@ export default function MarcBatchToolsPanel({
             {fieldAction === 'add' ? (
               <>
                 <div>
-                  <label htmlFor="op-field-content" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="op-field-content" className="block text-[11px] text-zinc-500 mb-0.5">
                     Field Data (subfields, e.g. $aDoe, Jane$eauthor.)
                   </label>
                   <input
@@ -1403,7 +1406,7 @@ export default function MarcBatchToolsPanel({
                   onNumberChange={setDeleteOccNum}
                 />
                 <div>
-                  <label htmlFor="op-del-match" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="op-del-match" className="block text-[11px] text-zinc-500 mb-0.5">
                     Only if content contains (optional)
                   </label>
                   <input
@@ -1484,7 +1487,7 @@ export default function MarcBatchToolsPanel({
         {openSection === 'proxy' && (
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             <div>
-              <label htmlFor="proxy-prefix" className="block text-[10px] text-zinc-500 mb-0.5">
+              <label htmlFor="proxy-prefix" className="block text-[11px] text-zinc-500 mb-0.5">
                 EZproxy / OpenAthens Prefix
               </label>
               <input
@@ -1496,14 +1499,14 @@ export default function MarcBatchToolsPanel({
               />
             </div>
             <div>
-              <label htmlFor="proxy-ind2" className="block text-[10px] text-zinc-500 mb-0.5">
+              <label htmlFor="proxy-ind2" className="block text-[11px] text-zinc-500 mb-0.5">
                 Target 856 relationship (Ind 2)
               </label>
               <select
                 id="proxy-ind2"
                 value={proxyInd2Filter}
                 onChange={(e) => setProxyInd2Filter(e.target.value)}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 <option value="">All 856 fields</option>
                 <option value="0">Ind2 = 0 (Full-text resource only)</option>
@@ -1512,7 +1515,7 @@ export default function MarcBatchToolsPanel({
               </select>
             </div>
             <div>
-              <label htmlFor="proxy-note" className="block text-[10px] text-zinc-500 mb-0.5">
+              <label htmlFor="proxy-note" className="block text-[11px] text-zinc-500 mb-0.5">
                 Public Note 856$z (optional)
               </label>
               <input
@@ -1562,7 +1565,7 @@ export default function MarcBatchToolsPanel({
           <div className="px-3 pb-3 pt-1 flex flex-col gap-2">
             <div className="grid grid-cols-2 gap-1.5">
               <div>
-                <label htmlFor="swap-src" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="swap-src" className="block text-[11px] text-zinc-500 mb-0.5">
                   From Tag
                 </label>
                 <input
@@ -1575,7 +1578,7 @@ export default function MarcBatchToolsPanel({
                 />
               </div>
               <div>
-                <label htmlFor="swap-src-sub" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="swap-src-sub" className="block text-[11px] text-zinc-500 mb-0.5">
                   Subfield (opt)
                 </label>
                 <input
@@ -1589,7 +1592,7 @@ export default function MarcBatchToolsPanel({
                 />
               </div>
               <div>
-                <label htmlFor="swap-tgt" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="swap-tgt" className="block text-[11px] text-zinc-500 mb-0.5">
                   To Tag
                 </label>
                 <input
@@ -1602,7 +1605,7 @@ export default function MarcBatchToolsPanel({
                 />
               </div>
               <div>
-                <label htmlFor="swap-tgt-sub" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="swap-tgt-sub" className="block text-[11px] text-zinc-500 mb-0.5">
                   Subfield (opt)
                 </label>
                 <input

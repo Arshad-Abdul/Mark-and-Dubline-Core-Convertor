@@ -75,7 +75,7 @@ export default function MarcDiffView({ diffs, stats, onJumpToRecord }: MarcDiffV
                   Open in Breaker
                 </button>
               </div>
-              <div className="font-mono text-[12px] leading-[1.55]">
+              <div className="font-mono text-xs leading-[1.55]">
                 {visibleLines.map((line, i) => (
                   <div
                     key={i}

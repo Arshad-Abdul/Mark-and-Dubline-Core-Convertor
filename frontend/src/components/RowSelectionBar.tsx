@@ -28,7 +28,7 @@ export default function RowSelectionBar({
   const activeCount = Math.max(0, totalCount - deletedCount);
 
   return (
-    <div className="px-3 py-1.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#FDF4F4] dark:bg-[#24171A] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+    <div className="px-3 py-1.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#FDF4F4] dark:bg-[#24171A] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
       <div className="flex flex-wrap items-center gap-2">
         {selectedCount > 0 && (
           <>

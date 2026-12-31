@@ -1033,10 +1033,10 @@ export default function ScopusConverter({
           <div className="w-full max-w-3xl">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
               <div>
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                   Scopus → DSpace Dublin Core
                 </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                   Convert one or multiple Scopus exports (.csv, .xlsx, .xls, .tsv) with cross-file dedup, inline editing, QA checks, and CSV/Excel output.
                 </p>
               </div>
@@ -1044,7 +1044,7 @@ export default function ScopusConverter({
                 <button
                   type="button"
                   onClick={() => handleSelectFile(createSampleFile('scopus'))}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
                   <span>Load Sample</span>
@@ -1067,7 +1067,7 @@ export default function ScopusConverter({
 
             <div className="mt-4 overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-500 dark:text-zinc-400">
+                <thead className="border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-500 dark:text-zinc-400">
                   <tr>
                     <th className="py-2 pr-3 font-mono text-[11px] font-semibold">DSpace Field</th>
                     <th className="py-2 px-3 font-semibold">Scopus Source Column</th>
@@ -1116,12 +1116,12 @@ export default function ScopusConverter({
                   </button>
                 </div>
               </div>
-              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
+              <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
                 <code>{SAMPLE_SNIPPETS.scopus}</code>
               </pre>
             </div>
 
-            <p className="mt-4 pt-3 border-t border-[#EFEFEF] dark:border-[#232830] font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+            <p className="mt-4 pt-3 border-t border-[#E5E5E5] dark:border-[#232830] font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
               Limits: Max {limits.maxFileSizeMb} MB / file · up to {limits.maxBatchFiles} files merged · up to{' '}
               {limits.maxRecords.toLocaleString()} records · Default CSV encoding: UTF-8 without BOM
             </p>
@@ -1138,7 +1138,7 @@ export default function ScopusConverter({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center full-height data pane */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="min-h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+            <div className="min-h-9 px-2 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
               <div
                 role="tablist"
                 aria-label="Scopus views"
@@ -1206,7 +1206,7 @@ export default function ScopusConverter({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                 >
                   Replace…
                 </button>
@@ -1399,7 +1399,7 @@ export default function ScopusConverter({
               {activeView === 'crosswalk' && (
                 <div className="h-full overflow-auto">
                   <table className="w-full border-collapse text-left text-xs">
-                    <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+                    <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                       <tr>
                         <th className="py-1.5 px-4 font-mono">DSpace Field</th>
                         <th className="py-1.5 px-3">Scopus Column</th>
@@ -1430,8 +1430,8 @@ export default function ScopusConverter({
           </section>
 
           {/* Right docked DSpace Export Inspector */}
-          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
-            <div className="h-9 px-3.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
+          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
+            <div className="h-9 px-3.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
               DSpace Export Settings
             </div>
 
@@ -1441,7 +1441,7 @@ export default function ScopusConverter({
                 <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">
                   Output Format
                 </span>
-                <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
+                <div className="grid grid-cols-2 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
                   <HoverTip side="left" block heading="DSpace CSV (.csv)" text="Standard DSpace 5–8 batch metadata-import CSV with || multi-value delimiters.">
                     <button
                       type="button"
@@ -1504,7 +1504,7 @@ export default function ScopusConverter({
                     value={collectionHandle}
                     onChange={(e) => handleHandleChange(e.target.value)}
                     placeholder="e.g. 123456789/42 (optional)"
-                    className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400 bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
+                    className="w-full rounded border border-[#CECECE] dark:border-[#323842] focus:border-[#0F4C81] dark:focus:border-blue-400 bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                   />
                 </div>
               </HoverTip>
@@ -1522,7 +1522,7 @@ export default function ScopusConverter({
                   <div
                     role="radiogroup"
                     aria-label="Maximum authors per record"
-                    className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5"
+                    className="grid grid-cols-5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5"
                   >
                     {[5, 10, 20, 50, 0].map((n) => (
                       <button
@@ -1574,7 +1574,7 @@ export default function ScopusConverter({
                     />
                     <span>Auto-remove / merge duplicates</span>
                   </label>
-                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                     <select
                       aria-label="Scopus duplicate match criterion"
                       value={dedupMatchBy}
@@ -1740,13 +1740,13 @@ export default function ScopusConverter({
                     <button
                       type="button"
                       onClick={handleCopyCli}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 cursor-pointer"
                     >
                       {copiedCli ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                       <span>{copiedCli ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
-                  <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2B3038] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200 overflow-x-auto">
+                  <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200 overflow-x-auto">
                     <code>{cliCommand}</code>
                   </pre>
                 </div>
@@ -1757,7 +1757,7 @@ export default function ScopusConverter({
       )}
 
       {/* Bottom Status Bar */}
-      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
         <div className="flex items-center gap-3 truncate">
           <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No file open'}</span>
           {preview && (

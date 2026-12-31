@@ -73,7 +73,7 @@ export default function MarcQuickFixesSection({
                   label: 'Move extra 100 → 700 (keep 1st)',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Fix multiple 100 → 700
@@ -101,7 +101,7 @@ export default function MarcQuickFixesSection({
                   label: 'Fix 245 non-filing indicators',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Fix 245 non-filing indicators
@@ -129,7 +129,7 @@ export default function MarcQuickFixesSection({
                   label: 'Generate RDA 336/337/338',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Generate RDA 336 / 337 / 338
@@ -157,7 +157,7 @@ export default function MarcQuickFixesSection({
                   label: 'Normalize Leader (UTF-8 / 24 chars)',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Normalize Leader &amp; UTF-8
@@ -185,7 +185,7 @@ export default function MarcQuickFixesSection({
                   label: 'Normalize ISBN-10 → ISBN-13 (020$a)',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Normalize ISBN-10 → ISBN-13
@@ -213,7 +213,7 @@ export default function MarcQuickFixesSection({
                   label: 'Generate 008 fixed field (if missing/short)',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Generate / Repair 008 Fixed Field
@@ -241,7 +241,7 @@ export default function MarcQuickFixesSection({
                   label: 'Sort Fields by Tag (001→999)',
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
+              className="w-full text-left px-2.5 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer disabled:cursor-default"
             >
               <div className="font-medium text-zinc-900 dark:text-zinc-100">
                 Sort Fields by Tag (001→999)
@@ -258,15 +258,15 @@ export default function MarcQuickFixesSection({
             heading="Smart Deduplicate & Merge 952 Holdings"
             text="Matches duplicate MARC records by Smart (ISBN-10/13 + DOI + Title), ISBN (020), Control # (001), DOI (024), Title (245), or Barcode (952$p) and applies your chosen strategy — including merging multiple copies' 952 holdings into 1 Koha biblio."
           >
-            <div className="w-full pt-2 mt-1 border-t border-[#EBEBEB] dark:border-[#242932] flex flex-col gap-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            <div className="w-full pt-2 mt-1 border-t border-[#EBEBEB] dark:border-[#262B33] flex flex-col gap-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 Deduplicate / Merge Holdings
               </div>
               <select
                 aria-label="Deduplicate key"
                 value={dedupBy}
                 onChange={(e) => setDedupBy(e.target.value as MarcDedupMatchBy)}
-                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-[11px] font-mono text-zinc-800 dark:text-zinc-200"
+                className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-[11px] font-mono text-zinc-800 dark:text-zinc-200"
               >
                 {MARC_MATCH_BY_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -278,7 +278,7 @@ export default function MarcQuickFixesSection({
                 aria-label="Deduplicate strategy"
                 value={dedupStrategy}
                 onChange={(e) => setDedupStrategy(e.target.value as MarcDedupStrategy)}
-                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-[11px] text-zinc-800 dark:text-zinc-200"
+                className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-[11px] text-zinc-800 dark:text-zinc-200"
               >
                 {MARC_DEDUP_STRATEGY_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>

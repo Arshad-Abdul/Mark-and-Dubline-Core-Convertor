@@ -220,7 +220,7 @@ export default function MarcAllRecordsView({
             value={limit}
             disabled={bulkEditMode}
             onChange={(e) => onPageChange(0, Number(e.target.value))}
-            className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-700 dark:text-zinc-300 disabled:opacity-45"
+            className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-700 dark:text-zinc-300 disabled:opacity-45"
           >
             <option value={50}>50 / page</option>
             <option value={100}>100 / page</option>
@@ -237,7 +237,7 @@ export default function MarcAllRecordsView({
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Global search ALL records…"
               aria-label="Search across all MARC records"
-              className="w-48 pl-6 pr-6 py-0.5 text-[11px] font-mono rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] disabled:opacity-45"
+              className="w-48 pl-6 pr-6 py-0.5 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] disabled:opacity-45"
             />
             {searchInput && !bulkEditMode && (
               <button
@@ -270,11 +270,11 @@ export default function MarcAllRecordsView({
                 onChange={(e) => setJumpValue(e.target.value)}
                 placeholder="Jump #"
                 aria-label="Jump to record number"
-                className="w-16 px-1.5 py-0.5 text-[11px] font-mono rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                className="w-16 px-1.5 py-0.5 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
               />
               <button
                 type="submit"
-                className="px-1.5 py-0.5 text-[11px] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                className="px-1.5 py-0.5 text-[11px] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
               >
                 Go
               </button>
@@ -359,7 +359,7 @@ export default function MarcAllRecordsView({
                   type="button"
                   disabled={items.length === 0}
                   onClick={handleCopyAllShown}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] disabled:opacity-40 cursor-pointer"
                 >
                   {copiedAll ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                   <span>{copiedAll ? 'Copied' : `Copy ${items.length}`}</span>
@@ -374,7 +374,7 @@ export default function MarcAllRecordsView({
                   setBulkEditMode(false);
                   setBulkError(null);
                 }}
-                className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -412,7 +412,7 @@ export default function MarcAllRecordsView({
             onChange={(e) => setBulkDraft(e.target.value)}
             spellCheck={false}
             aria-label="Bulk edit MARC records on current page"
-            className="flex-1 w-full p-4 font-mono text-[12px] leading-[1.6] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
+            className="flex-1 w-full p-4 font-mono text-xs leading-[1.6] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
           />
         </div>
       ) : (
@@ -453,7 +453,7 @@ export default function MarcAllRecordsView({
               const qLower = globalQuery.trim().toLowerCase();
               return (
                 <article key={item.index} className="bg-white dark:bg-[#141619]">
-                  <div className="px-3 py-1 bg-[#F4F5F7] dark:bg-[#1B1E24] border-b border-[#E8E8E8] dark:border-[#242933] flex items-center justify-between gap-2 text-[11px]">
+                  <div className="px-3 py-1 bg-[#F4F5F7] dark:bg-[#1B1E24] border-b border-[#E5E5E5] dark:border-[#242933] flex items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-mono font-semibold text-[#0F4C81] dark:text-blue-300 tabular-nums shrink-0">
                         #{item.index + 1}
@@ -461,11 +461,11 @@ export default function MarcAllRecordsView({
                       <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
                         {item.title}
                       </span>
-                      <span className="font-mono text-[10px] text-zinc-400 shrink-0 tabular-nums">
+                      <span className="font-mono text-[11px] text-zinc-400 shrink-0 tabular-nums">
                         ({lines.length} lines)
                       </span>
                       {isEdited && (
-                        <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400 font-semibold shrink-0">
+                        <span className="font-mono text-[11px] text-amber-700 dark:text-amber-400 font-semibold shrink-0">
                           edited
                         </span>
                       )}
@@ -475,7 +475,7 @@ export default function MarcAllRecordsView({
                       <button
                         type="button"
                         onClick={() => handleCopyOne(item)}
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[10px] text-zinc-600 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
                       >
                         {copiedIdx === item.index ? (
                           <Check className="h-2.5 w-2.5 text-emerald-600" />
@@ -487,7 +487,7 @@ export default function MarcAllRecordsView({
                       <button
                         type="button"
                         onClick={() => onEditRecord(item.index)}
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 text-[10px] font-medium text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white cursor-pointer"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 text-[11px] font-medium text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white cursor-pointer"
                       >
                         <Pencil className="h-2.5 w-2.5" />
                         <span>Edit</span>
@@ -498,7 +498,7 @@ export default function MarcAllRecordsView({
                           onClick={() => onDeleteRecord(editKey, item.title)}
                           title={`Delete record #${item.index + 1}`}
                           aria-label={`Delete record #${item.index + 1}`}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[10px] font-medium text-zinc-600 dark:text-zinc-300 hover:border-rose-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:border-rose-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                         >
                           <Trash2 className="h-2.5 w-2.5" />
                           <span>Delete</span>
@@ -507,7 +507,7 @@ export default function MarcAllRecordsView({
                     </div>
                   </div>
 
-                  <div className="px-3 py-2 font-mono text-[12px] leading-[1.55] overflow-x-auto">
+                  <div className="px-3 py-2 font-mono text-xs leading-[1.55] overflow-x-auto">
                     {lines.map((line, lineIdx) => {
                       const isMatch = Boolean(qLower && line.toLowerCase().includes(qLower));
                       return (
@@ -538,7 +538,7 @@ export default function MarcAllRecordsView({
                   type="button"
                   disabled={offset <= 0 || isLoading}
                   onClick={() => onPageChange(Math.max(0, offset - limit), limit)}
-                  className="px-2.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer"
+                  className="px-2.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer"
                 >
                   Previous
                 </button>
@@ -546,7 +546,7 @@ export default function MarcAllRecordsView({
                   type="button"
                   disabled={offset + limit >= effectiveTotal || isLoading}
                   onClick={() => onPageChange(offset + limit, limit)}
-                  className="px-2.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer"
+                  className="px-2.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer"
                 >
                   Next Page
                 </button>

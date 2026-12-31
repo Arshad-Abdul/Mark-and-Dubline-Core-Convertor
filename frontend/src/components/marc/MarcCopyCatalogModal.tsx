@@ -118,8 +118,8 @@ export default function MarcCopyCatalogModal({
       aria-label="Fetch MARC21 Records by ISBN or Title"
       className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-xl rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#181B20] shadow-xl flex flex-col max-h-[85vh]">
-        <div className="px-4 py-2.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1E2127] flex items-center justify-between gap-2">
+      <div className="w-full max-w-xl rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#181B20] shadow-xl flex flex-col max-h-[85vh]">
+        <div className="px-4 py-2.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1E2127] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BookPlus className="h-4 w-4 text-[#0F4C81] dark:text-blue-400" />
             <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
@@ -147,7 +147,7 @@ export default function MarcCopyCatalogModal({
             <strong>Library of Congress SRU → Harvard LibraryCloud → OpenLibrary → Google Books → DOAB</strong>.
           </p>
 
-          <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
+          <div className="grid grid-cols-2 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
             <HoverTip
               side="bottom"
               block
@@ -212,7 +212,7 @@ export default function MarcCopyCatalogModal({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={'9780190050108\n9780262033848\n9780131103627'}
-                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
               />
             </div>
           ) : (
@@ -230,18 +230,18 @@ export default function MarcCopyCatalogModal({
                     if (e.key === 'Enter') handleFetch();
                   }}
                   placeholder="e.g. Introduction to Algorithms"
-                  className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                 />
               </div>
               <div className="w-20">
-                <label htmlFor="copycat-max" className="block text-[10px] text-zinc-500 mb-1">
+                <label htmlFor="copycat-max" className="block text-[11px] text-zinc-500 mb-1">
                   Max results
                 </label>
                 <select
                   id="copycat-max"
                   value={maxRecords}
                   onChange={(e) => setMaxRecords(Number(e.target.value))}
-                  className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
                 >
                   {[3, 5, 10].map((n) => (
                     <option key={n} value={n}>
@@ -289,7 +289,7 @@ export default function MarcCopyCatalogModal({
                   Found {result.foundCount} MARC21 record{result.foundCount === 1 ? '' : 's'}
                 </span>
                 {result.notFound.length > 0 && (
-                  <span className="font-mono text-[10px] text-amber-800 dark:text-amber-300">
+                  <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
                     Not found: {result.notFound.join(', ')}
                   </span>
                 )}
@@ -302,7 +302,7 @@ export default function MarcCopyCatalogModal({
                       <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
                         {it.title}
                       </div>
-                      <div className="font-mono text-[10px] text-zinc-500 flex items-center gap-2 flex-wrap">
+                      <div className="font-mono text-[11px] text-zinc-500 flex items-center gap-2 flex-wrap">
                         {it.isbn && <span>ISBN {it.isbn}</span>}
                         {it.lcCall && <span>LC: {it.lcCall}</span>}
                         {it.dewey && <span>DDC: {it.dewey}</span>}
@@ -313,7 +313,7 @@ export default function MarcCopyCatalogModal({
                         )}
                       </div>
                     </div>
-                    <span className="font-mono text-[10px] text-[#0F4C81] dark:text-blue-300 shrink-0">
+                    <span className="font-mono text-[11px] text-[#0F4C81] dark:text-blue-300 shrink-0">
                       {it.source}
                     </span>
                   </li>

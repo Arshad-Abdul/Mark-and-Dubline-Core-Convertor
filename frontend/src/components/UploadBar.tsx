@@ -87,7 +87,7 @@ export default function UploadBar({
           ${isDragging
             ? 'border-[#1B365D] dark:border-blue-400 bg-[#1B365D]/5 dark:bg-blue-950/30'
             : hasFiles
-              ? 'border-[#DCD9D0] dark:border-[#2C313B] bg-white dark:bg-[#181B21] hover:border-[#B9B4A7] dark:hover:border-[#3E4554]'
+              ? 'border-[#DCD9D0] dark:border-[#262B33] bg-white dark:bg-[#181B21] hover:border-[#B9B4A7] dark:hover:border-[#3E4554]'
               : 'border-dashed border-[#C7C3B7] dark:border-[#343A46] bg-[#FBFAF7] dark:bg-[#15181E] hover:border-[#1B365D] dark:hover:border-blue-400 hover:bg-white dark:hover:bg-[#181B21]'}`}
       >
         <input
@@ -109,7 +109,7 @@ export default function UploadBar({
             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md border
               ${hasFiles
                 ? 'border-[#1B365D]/20 dark:border-blue-500/30 bg-[#1B365D]/5 dark:bg-blue-950/40 text-[#1B365D] dark:text-blue-300'
-                : 'border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#1D2129] text-zinc-500 dark:text-zinc-400 group-hover:text-[#1B365D] dark:group-hover:text-blue-300'}`}
+                : 'border-[#E4E2DA] dark:border-[#262B33] bg-white dark:bg-[#1D2129] text-zinc-500 dark:text-zinc-400 group-hover:text-[#1B365D] dark:group-hover:text-blue-300'}`}
           >
             {hasFiles ? <FileText className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
           </div>
@@ -176,7 +176,7 @@ export default function UploadBar({
           {files.map((f, index) => (
             <li
               key={`${f.name}-${f.size}-${index}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21] px-2.5 py-1 text-xs"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E2DA] dark:border-[#262B33] bg-white dark:bg-[#181B21] px-2.5 py-1 text-xs"
             >
               <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate max-w-[200px]">
                 {f.name}

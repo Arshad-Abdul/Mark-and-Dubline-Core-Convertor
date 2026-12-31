@@ -56,7 +56,7 @@ export default function CsvEncodingPicker({
         id={`${idPrefix}-csv-encoding`}
         value={value}
         onChange={(e) => onChange(e.target.value as CsvEncoding)}
-        className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
+        className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
       >
         {CSV_ENCODING_OPTIONS.map((opt) => (
           <option key={opt.id} value={opt.id}>
@@ -66,7 +66,7 @@ export default function CsvEncodingPicker({
         ))}
       </select>
 
-      <div className="px-2.5 py-1.5 rounded border border-[#E5E5E5] dark:border-[#2B3038] bg-white dark:bg-[#141619] text-[11px] leading-snug">
+      <div className="px-2.5 py-1.5 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] text-[11px] leading-snug">
         <div className="text-zinc-800 dark:text-zinc-200">
           <span className="font-semibold">Best for:</span> {selected.bestFor}
         </div>
@@ -74,7 +74,7 @@ export default function CsvEncodingPicker({
       </div>
 
       {showGuide && (
-        <div className="rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] divide-y divide-[#EFEFEF] dark:divide-[#22272F] text-[11px]">
+        <div className="rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] divide-y divide-[#EFEFEF] dark:divide-[#22272F] text-[11px]">
           {CSV_ENCODING_OPTIONS.map((opt) => (
             <button
               key={opt.id}
@@ -91,13 +91,13 @@ export default function CsvEncodingPicker({
                   {opt.label}
                 </span>
                 {opt.id === recommendedId && (
-                  <span className="text-[10px] font-medium text-[#0F4C81] dark:text-blue-300">
+                  <span className="text-[11px] font-medium text-[#0F4C81] dark:text-blue-300">
                     Recommended
                   </span>
                 )}
               </div>
               <div className="text-zinc-600 dark:text-zinc-300">{opt.bestFor}</div>
-              <div className="text-zinc-500 dark:text-zinc-400 text-[10px] mt-0.5">
+              <div className="text-zinc-500 dark:text-zinc-400 text-[11px] mt-0.5">
                 {opt.description}
               </div>
             </button>

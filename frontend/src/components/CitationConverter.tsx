@@ -1446,10 +1446,10 @@ export default function CitationConverter({
           <div className="w-full max-w-3xl">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E5E5] dark:border-[#262B33]">
               <div>
-                <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
                   BibTeX / RIS → DSpace &amp; MARC21
                 </h2>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                   Convert reference files (.bib, .ris) from Zotero, Mendeley, Google Scholar, or IEEE into DSpace CSV or MARC21.
                 </p>
               </div>
@@ -1457,7 +1457,7 @@ export default function CitationConverter({
                 <button
                   type="button"
                   onClick={() => handleSelectFile(createSampleFile('bibtex'))}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
                 >
                   <BookMarked className="h-3.5 w-3.5 text-[#0F4C81] dark:text-blue-400" />
                   <span>Load .bib Sample</span>
@@ -1465,7 +1465,7 @@ export default function CitationConverter({
                 <button
                   type="button"
                   onClick={() => handleSelectFile(createSampleFile('ris'))}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] text-zinc-800 dark:text-zinc-200 text-xs font-medium cursor-pointer"
                 >
                   <span>Load .ris Sample</span>
                 </button>
@@ -1487,7 +1487,7 @@ export default function CitationConverter({
                   <Globe className="h-3.5 w-3.5" />
                   <span>Or Fetch Live Without a File (Free Open APIs)</span>
                 </span>
-                <div className="inline-flex flex-wrap rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] p-0.5 text-[11px]">
+                <div className="inline-flex flex-wrap rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] p-0.5 text-[11px]">
                   {(
                     [
                       ['ids', 'DOIs / URLs / PMIDs / arXiv', 'Paste up to 50 DOIs, publisher landing URLs (e.g. academic.oup.com/book/...), PubMed PMIDs, or arXiv IDs.'],
@@ -1530,14 +1530,14 @@ export default function CitationConverter({
                   value={liveImportInput}
                   onChange={(e) => setLiveImportInput(e.target.value)}
                   placeholder="Paste DOIs, URLs, PMIDs, or arXiv IDs (e.g. 10.1038/s41586-020-2649-2, https://academic.oup.com/book/14287, arXiv:1706.03762, PMID:32807955)"
-                  className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                 />
               ) : (
                 <div className="flex flex-col gap-2">
                   {liveImportMode === 'author' ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
-                        <label htmlFor="live-author-name" className="block text-[10px] text-zinc-500 mb-0.5">
+                        <label htmlFor="live-author-name" className="block text-[11px] text-zinc-500 mb-0.5">
                           Faculty Name
                         </label>
                         <input
@@ -1549,11 +1549,11 @@ export default function CitationConverter({
                             if (e.key === 'Enter') handleSearchFacultyCandidates();
                           }}
                           placeholder="e.g. Amit Kumar or Toyin Falola"
-                          className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                          className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                         />
                       </div>
                       <div>
-                        <label htmlFor="live-author-inst" className="block text-[10px] text-zinc-500 mb-0.5">
+                        <label htmlFor="live-author-inst" className="block text-[11px] text-zinc-500 mb-0.5">
                           University / Institute (recommended for common names)
                         </label>
                         <input
@@ -1565,7 +1565,7 @@ export default function CitationConverter({
                             if (e.key === 'Enter') handleSearchFacultyCandidates();
                           }}
                           placeholder="e.g. IIT Hyderabad (optional)"
-                          className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                          className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                         />
                       </div>
                     </div>
@@ -1582,7 +1582,9 @@ export default function CitationConverter({
                           ? 'Enter ORCID iD (e.g. 0000-0002-1825-0097)'
                           : 'Enter university / institute name (e.g. Indian Institute of Technology Hyderabad)'
                       }
-                      className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                      className={`w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] ${
+                        liveImportMode === 'orcid' ? 'font-mono' : ''
+                      }`}
                     />
                   )}
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-400">
@@ -1596,7 +1598,7 @@ export default function CitationConverter({
                           aria-label="Number of works to fetch"
                           value={liveImportLimit}
                           onChange={(e) => setLiveImportLimit(Number(e.target.value))}
-                          className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         >
                           {(liveImportMode === 'institution'
                             ? [25, 50, 100, 200, 500, 1000]
@@ -1625,7 +1627,7 @@ export default function CitationConverter({
                           value={liveYearFrom}
                           onChange={(e) => setLiveYearFrom(e.target.value.replace(/[^\d]/g, ''))}
                           placeholder="From (2024)"
-                          className="w-24 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          className="w-24 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         />
                         <span>–</span>
                         <input
@@ -1635,7 +1637,7 @@ export default function CitationConverter({
                           value={liveYearTo}
                           onChange={(e) => setLiveYearTo(e.target.value.replace(/[^\d]/g, ''))}
                           placeholder="To (2026)"
-                          className="w-24 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          className="w-24 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                         />
                       </label>
                     </HoverTip>
@@ -1644,7 +1646,7 @@ export default function CitationConverter({
               )}
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
                   {liveImportMode === 'author'
                     ? 'Step 1: Find matching researchers → Step 2: Confirm institution & click Fetch Papers (prevents same-name mix-ups)'
                     : 'Sources: ORCID · OpenAlex · CrossRef · DataCite · Europe PMC · arXiv · Unpaywall → export to DSpace CSV or MARC21'}
@@ -1674,7 +1676,7 @@ export default function CitationConverter({
                           setError(null);
                           setSuccess(null);
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 hover:text-rose-600 text-[11px] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 hover:text-rose-600 text-[11px] cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                         <span>Clear</span>
@@ -1734,7 +1736,7 @@ export default function CitationConverter({
                     </span>
                     {authorSearchMeta.institutionMatched && (
                       <span
-                        className={`font-mono text-[10px] ${
+                        className={`font-mono text-[11px] ${
                           authorSearchMeta.institutionFilterApplied
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : 'text-amber-700 dark:text-amber-300'
@@ -1747,7 +1749,7 @@ export default function CitationConverter({
                     )}
                   </div>
 
-                  <ul className="divide-y divide-[#E5E5E5] dark:divide-[#262B33] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] max-h-60 overflow-y-auto">
+                  <ul className="divide-y divide-[#E5E5E5] dark:divide-[#262B33] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] max-h-60 overflow-y-auto">
                     {authorCandidates.map((cand) => {
                       const isThisFetching = fetchingAuthorId === cand.id;
                       return (
@@ -1761,11 +1763,11 @@ export default function CitationConverter({
                                 {cand.name}
                               </span>
                               {cand.orcid && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 font-mono text-[9.5px] text-emerald-800 dark:text-emerald-300">
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
                                   ORCID {cand.orcid}
                                 </span>
                               )}
-                              <span className="font-mono text-[10px] text-zinc-500">
+                              <span className="font-mono text-[11px] text-zinc-500">
                                 {cand.source === 'ORCID'
                                   ? `${cand.worksCount.toLocaleString()} public ORCID work${cand.worksCount === 1 ? '' : 's'}`
                                   : `${cand.worksCount.toLocaleString()} works · ${cand.citedByCount.toLocaleString()} citations`}
@@ -1811,7 +1813,7 @@ export default function CitationConverter({
                     <span>Download</span>
                   </button>
                 </div>
-                <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
+                <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
                   <code>{SAMPLE_SNIPPETS.bibtex}</code>
                 </pre>
               </div>
@@ -1830,13 +1832,13 @@ export default function CitationConverter({
                     <span>Download</span>
                   </button>
                 </div>
-                <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2A303A] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
+                <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto">
                   <code>{SAMPLE_SNIPPETS.ris}</code>
                 </pre>
               </div>
             </div>
 
-            <p className="mt-4 pt-3 border-t border-[#EFEFEF] dark:border-[#232830] font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+            <p className="mt-4 pt-3 border-t border-[#E5E5E5] dark:border-[#232830] font-mono text-[11px] text-zinc-400 dark:text-zinc-500">
               Limits: Max {limits.maxFileSizeMb} MB / file · up to {limits.maxRecords.toLocaleString()} records · Decodes LaTeX accents automatically
             </p>
 
@@ -1851,7 +1853,7 @@ export default function CitationConverter({
       ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="min-h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+            <div className="min-h-9 px-2 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
               <div
                 role="tablist"
                 aria-label="Citation views"
@@ -1919,7 +1921,7 @@ export default function CitationConverter({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                 >
                   Replace…
                 </button>
@@ -1958,7 +1960,7 @@ export default function CitationConverter({
                   )}{' '}
                   works for <strong>{liveFetchMeta.label}</strong>
                   {(liveFetchMeta.yearFrom || liveFetchMeta.yearTo) && (
-                    <span className="font-mono ml-1 text-[10px]">
+                    <span className="font-mono ml-1 text-[11px]">
                       ({liveFetchMeta.yearFrom || '…'}–{liveFetchMeta.yearTo || '…'})
                     </span>
                   )}
@@ -2118,7 +2120,7 @@ export default function CitationConverter({
                             setTimeout(() => setCopiedMrk(false), 1600);
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] disabled:opacity-40 cursor-pointer"
                       >
                         {copiedMrk ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                         <span>{copiedMrk ? 'Copied' : 'Copy page'}</span>
@@ -2149,10 +2151,10 @@ export default function CitationConverter({
                                 ? 'border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/20 opacity-65'
                                 : isSelected
                                   ? 'border-[#0F4C81] dark:border-blue-500 bg-[#F7FAFE] dark:bg-[#161F2C]'
-                                  : 'border-[#E0E0E0] dark:border-[#2A303A] bg-white dark:bg-[#141619]'
+                                  : 'border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619]'
                             }`}
                           >
-                            <div className="px-2.5 py-1.5 border-b border-[#EAEAEA] dark:border-[#242932] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
+                            <div className="px-2.5 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F7F7F7] dark:bg-[#1B1E23] flex items-center justify-between gap-2 text-[11px]">
                               <div className="flex items-center gap-2 min-w-0">
                                 <input
                                   type="checkbox"
@@ -2175,12 +2177,12 @@ export default function CitationConverter({
                                   {rec.title}
                                 </span>
                                 {isEnriched && !isDeleted && (
-                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 font-mono text-[9.5px] text-emerald-700 dark:text-emerald-300 shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 font-mono text-[11px] text-emerald-700 dark:text-emerald-300 shrink-0">
                                     Enriched
                                   </span>
                                 )}
                                 {isDeleted && (
-                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[9.5px] text-rose-700 dark:text-rose-300 shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[11px] text-rose-700 dark:text-rose-300 shrink-0">
                                     Deleted
                                   </span>
                                 )}
@@ -2188,7 +2190,7 @@ export default function CitationConverter({
                               <button
                                 type="button"
                                 onClick={() => toggleDeleteRow(rec.index)}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer shrink-0 ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer shrink-0 ${
                                   isDeleted
                                     ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                                     : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
@@ -2324,8 +2326,8 @@ export default function CitationConverter({
             </div>
           </section>
 
-          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
-            <div className="h-9 px-3.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
+          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col overflow-y-auto">
+            <div className="h-9 px-3.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center text-xs font-semibold text-zinc-800 dark:text-zinc-200 shrink-0">
               Export Settings
             </div>
 
@@ -2376,7 +2378,7 @@ export default function CitationConverter({
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded border text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                           target === val
                             ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200 font-semibold'
-                            : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200'
+                            : 'border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200'
                         }`}
                       >
                         <span>{label}</span>
@@ -2418,7 +2420,7 @@ export default function CitationConverter({
                     />
                     <span>Auto-remove / merge duplicates</span>
                   </label>
-                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                     <select
                       aria-label="Citation duplicate match criterion"
                       value={dedupMatchBy}
@@ -2469,7 +2471,7 @@ export default function CitationConverter({
                         value={collectionHandle}
                         onChange={(e) => handleHandleChange(e.target.value)}
                         placeholder="e.g. 123456789/42 (optional)"
-                        className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] focus:border-[#0F4C81] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
+                        className="w-full rounded border border-[#CECECE] dark:border-[#323842] focus:border-[#0F4C81] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
                       />
                     </div>
                   </HoverTip>
@@ -2482,7 +2484,7 @@ export default function CitationConverter({
                   >
                     <div className="w-full">
                       <span className="block font-medium text-zinc-800 dark:text-zinc-200 mb-1">Max Authors</span>
-                      <div className="grid grid-cols-5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
+                      <div className="grid grid-cols-5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
                         {[5, 10, 20, 50, 0].map((n) => (
                           <button
                             key={n}
@@ -2688,13 +2690,13 @@ export default function CitationConverter({
                     <button
                       type="button"
                       onClick={handleCopyCli}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300 cursor-pointer"
                     >
                       {copiedCli ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
                       <span>{copiedCli ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
-                  <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#2B3038] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200 overflow-x-auto">
+                  <pre className="p-2 rounded border border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200 overflow-x-auto">
                     <code>{cliCommand}</code>
                   </pre>
                 </div>
@@ -2704,7 +2706,7 @@ export default function CitationConverter({
         </div>
       )}
 
-      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 tabular-nums">
         <div className="flex items-center gap-3 truncate">
           <span className="truncate">{file ? `${file.name} (${formatFileSize(file.size)})` : 'No file open'}</span>
           {preview && (

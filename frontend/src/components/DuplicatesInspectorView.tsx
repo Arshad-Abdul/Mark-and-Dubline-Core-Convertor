@@ -187,7 +187,7 @@ export default function DuplicatesInspectorView({
   return (
     <div className="h-full flex flex-col bg-white dark:bg-[#141619]">
       {/* Top Smart Controls Bar */}
-      <div className="px-3 py-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F6F7F9] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+      <div className="px-3 py-2 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F6F7F9] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <HoverTip
             side="bottom"
@@ -200,7 +200,7 @@ export default function DuplicatesInspectorView({
                 value={matchBy}
                 disabled={isLoading}
                 onChange={(e) => onChangeMatchBy(e.target.value)}
-                className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
               >
                 {matchByOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -222,7 +222,7 @@ export default function DuplicatesInspectorView({
                 value={strategy}
                 disabled={isLoading}
                 onChange={(e) => onChangeStrategy(e.target.value)}
-                className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
               >
                 {strategyOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -295,7 +295,7 @@ export default function DuplicatesInspectorView({
               <button
                 type="button"
                 onClick={handleExportReport}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] font-medium cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] font-medium cursor-pointer"
               >
                 <Download className="h-3 w-3" />
                 <span>Report (.csv)</span>
@@ -343,7 +343,7 @@ export default function DuplicatesInspectorView({
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Filter groups by title, DOI, ISBN…"
-              className="pl-6 pr-2 py-0.5 w-52 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="pl-6 pr-2 py-0.5 w-52 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
           </div>
         </div>
@@ -387,12 +387,12 @@ export default function DuplicatesInspectorView({
               return (
                 <div
                   key={grp.groupId}
-                  className="rounded border border-[#DCDCDC] dark:border-[#2C323C] bg-white dark:bg-[#141619] overflow-hidden"
+                  className="rounded border border-[#D8D8D8] dark:border-[#2C323C] bg-white dark:bg-[#141619] overflow-hidden"
                 >
                   <div className="px-3 py-1.5 bg-[#F6F7F9] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] flex flex-wrap items-center justify-between gap-2 text-[11px]">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="font-mono font-semibold text-zinc-500">#{gIdx + 1}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 font-mono text-[10px] font-semibold text-amber-900 dark:text-amber-300">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 font-mono text-[11px] font-semibold text-amber-900 dark:text-amber-300">
                         {grp.reason}
                       </span>
                       <span
@@ -401,7 +401,7 @@ export default function DuplicatesInspectorView({
                       >
                         {grp.key}
                       </span>
-                      <span className="font-mono text-[10px] text-zinc-500">
+                      <span className="font-mono text-[11px] text-zinc-500">
                         ({grp.items.length} copies)
                       </span>
                     </div>
@@ -419,7 +419,7 @@ export default function DuplicatesInspectorView({
                               onDeleteIndices(grpDropIndices);
                             }
                           }}
-                          className="px-2 py-0.5 rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] text-[10.5px] font-medium cursor-pointer"
+                          className="px-2 py-0.5 rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-white dark:bg-[#141619] text-[#0F4C81] dark:text-blue-300 hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] text-[11px] font-medium cursor-pointer"
                         >
                           Keep Richest Only
                         </button>
@@ -427,7 +427,7 @@ export default function DuplicatesInspectorView({
                           <button
                             type="button"
                             onClick={() => onRestoreIndices(grpIndices)}
-                            className="px-2 py-0.5 rounded border border-emerald-600/50 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 text-[10.5px] font-medium cursor-pointer"
+                            className="px-2 py-0.5 rounded border border-emerald-600/50 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 text-[11px] font-medium cursor-pointer"
                           >
                             Keep All
                           </button>
@@ -457,12 +457,12 @@ export default function DuplicatesInspectorView({
                                 Row #{it.rowIndex + 1}
                               </span>
                               {it.recommended && !isDeleted && (
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 font-mono text-[9.5px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                                   Recommended Keep
                                 </span>
                               )}
                               {isDeleted && (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[9.5px] font-semibold text-rose-700 dark:text-rose-300">
+                                <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                                   Marked Deleted
                                 </span>
                               )}
@@ -477,7 +477,7 @@ export default function DuplicatesInspectorView({
                               </span>
                             </div>
 
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono text-zinc-500 dark:text-zinc-400">
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
                               <span>
                                 {it.filledFields}
                                 {it.totalFields !== it.filledFields ? `/${it.totalFields}` : ''} fields
@@ -520,7 +520,7 @@ export default function DuplicatesInspectorView({
                                 type="button"
                                 onClick={() => onInspectRecord(it.rowIndex)}
                                 title="Inspect this record"
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] text-[10.5px] cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] text-[11px] cursor-pointer"
                               >
                                 <ExternalLink className="h-2.5 w-2.5" />
                                 <span>View</span>
@@ -534,7 +534,7 @@ export default function DuplicatesInspectorView({
                                     ? onRestoreIndices([keyIdx])
                                     : onDeleteIndices([keyIdx])
                                 }
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                                   isDeleted
                                     ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                                     : 'border border-rose-200 dark:border-rose-900/70 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'

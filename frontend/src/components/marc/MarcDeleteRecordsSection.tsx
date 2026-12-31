@@ -5,7 +5,7 @@ import { generateId } from '../../utils';
 import HoverTip from '../HoverTip';
 
 const INPUT_CLS =
-  'w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
 
 type DeleteRecordCondition = 'missingTag' | 'hasTag' | 'contains' | 'notContains';
 
@@ -93,7 +93,7 @@ export default function MarcDeleteRecordsSection({
             text="Choose the rule for deciding which complete records to drop from the exported file."
           >
             <div className="w-full">
-              <label htmlFor="delrec-cond" className="block text-[10px] text-zinc-500 mb-0.5">
+              <label htmlFor="delrec-cond" className="block text-[11px] text-zinc-500 mb-0.5">
                 Remove whole records when…
               </label>
               <select
@@ -121,7 +121,7 @@ export default function MarcDeleteRecordsSection({
               }
             >
               <div className="w-full">
-                <label htmlFor="delrec-tag" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="delrec-tag" className="block text-[11px] text-zinc-500 mb-0.5">
                   Tag{needsText ? ' (* = anywhere)' : ''}
                 </label>
                 <input
@@ -141,7 +141,7 @@ export default function MarcDeleteRecordsSection({
               text="Optional single-character subfield letter (e.g. u for 856$u URL, a for 020$a ISBN). Leave blank to check the whole tag."
             >
               <div className="w-full">
-                <label htmlFor="delrec-sub" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="delrec-sub" className="block text-[11px] text-zinc-500 mb-0.5">
                   Subfield $ (opt)
                 </label>
                 <input
@@ -160,7 +160,7 @@ export default function MarcDeleteRecordsSection({
           {needsText && (
             <>
               <div>
-                <label htmlFor="delrec-text" className="block text-[10px] text-zinc-500 mb-0.5">
+                <label htmlFor="delrec-text" className="block text-[11px] text-zinc-500 mb-0.5">
                   Match text
                 </label>
                 <input

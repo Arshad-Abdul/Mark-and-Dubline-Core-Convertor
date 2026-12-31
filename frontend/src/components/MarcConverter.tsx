@@ -2035,26 +2035,26 @@ export default function MarcConverter({
         /* ACTIVE 3-PANE WORKBENCH (BOTH SINGLE & BULK MULTI-FILE SUPPORT FULL INSPECT/EDIT!) */
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* LEFT PANE: Batch File Selector (when 2+ files) + Record Navigator for active file */}
-          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[#DCDCDC] dark:border-[#262B33] bg-[#F5F5F5] dark:bg-[#181B20] flex flex-col lg:max-h-none">
+          <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[#D8D8D8] dark:border-[#262B33] bg-[#F5F5F5] dark:bg-[#181B20] flex flex-col lg:max-h-none">
             {/* Mobile/Tablet collapse bar for Left Record Navigator */}
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
               aria-expanded={mobileNavOpen}
-              className="lg:hidden px-3 py-1.5 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#EDEDED] dark:bg-[#1E2127] flex items-center justify-between text-xs font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer"
+              className="lg:hidden px-3 py-1.5 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#EDEDED] dark:bg-[#1E2127] flex items-center justify-between text-xs font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer"
             >
               <span>
                 Records Navigator ({preview?.recordCount?.toLocaleString() ?? 0} bibs
                 {holdingsSummary ? ` · ${holdingsSummary.totalItems.toLocaleString()} items` : ''})
               </span>
-              <span className="font-mono text-[10.5px] text-[#0F4C81] dark:text-blue-300">
+              <span className="font-mono text-[11px] text-[#0F4C81] dark:text-blue-300">
                 {mobileNavOpen ? 'Hide ▲' : 'Show ▼'}
               </span>
             </button>
             <div className={`${mobileNavOpen ? 'flex max-h-64 lg:max-h-none' : 'hidden lg:flex'} flex-1 min-h-0 flex-col`}>
             {files.length > 1 && (
-              <div className="border-b border-[#DCDCDC] dark:border-[#262B33] flex flex-col max-h-40 shrink-0 bg-[#EFEFEF] dark:bg-[#15181D]">
-                <div className="px-2.5 py-1.5 border-b border-[#DCDCDC] dark:border-[#262B33] flex items-center justify-between text-[11px]">
+              <div className="border-b border-[#D8D8D8] dark:border-[#262B33] flex flex-col max-h-40 shrink-0 bg-[#EFEFEF] dark:bg-[#15181D]">
+                <div className="px-2.5 py-1.5 border-b border-[#D8D8D8] dark:border-[#262B33] flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-zinc-800 dark:text-zinc-200">
                     Bulk Queue ({files.length} files — click to inspect)
                   </span>
@@ -2161,7 +2161,7 @@ export default function MarcConverter({
                           <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate text-[11px]">
                             {f.name}
                           </div>
-                          <div className="font-mono text-[10px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
+                          <div className="font-mono text-[11px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
                             <span>{formatFileSize(f.size)}</span>
                             {editCount > 0 && (
                               <span className="text-amber-700 dark:text-amber-400 font-semibold">
@@ -2225,7 +2225,7 @@ export default function MarcConverter({
                   }}
                   placeholder="Filter title, ISBN, 001, #..."
                   aria-label="Filter records"
-                  className="w-full pl-7 pr-2 py-1 text-xs rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]"
+                  className="w-full pl-7 pr-2 py-1 text-xs rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]"
                 />
               </div>
               <div className="flex items-center justify-between text-[11px]">
@@ -2236,7 +2236,7 @@ export default function MarcConverter({
                       onClick={() => setNavFilter('all')}
                       className={`px-2 py-0.5 rounded cursor-pointer ${
                         navFilter === 'all'
-                          ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100 font-medium border border-[#D4D4D4] dark:border-[#323842]'
+                          ? 'bg-white dark:bg-[#252A33] text-zinc-900 dark:text-zinc-100 font-medium border border-[#CECECE] dark:border-[#323842]'
                           : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
                       }`}
                     >
@@ -2289,7 +2289,7 @@ export default function MarcConverter({
                           setTagFilterMode(e.target.value as 'none' | 'missing' | 'has');
                           setVisibleListCount(120);
                         }}
-                        className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300"
+                        className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300"
                       >
                         <option value="none">Tag filter…</option>
                         <option value="missing">Missing tag</option>
@@ -2307,7 +2307,7 @@ export default function MarcConverter({
                           setVisibleListCount(120);
                         }}
                         placeholder="020"
-                        className="w-12 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100"
+                        className="w-12 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-900 dark:text-zinc-100"
                       />
                     )}
                     {tagFilterMode === 'none' && (
@@ -2326,7 +2326,7 @@ export default function MarcConverter({
                                 setTagFilterCode(t);
                                 setVisibleListCount(120);
                               }}
-                              className="px-1.5 py-0.5 rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
+                              className="px-1.5 py-0.5 rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
                             >
                               -{t}
                             </button>
@@ -2342,7 +2342,7 @@ export default function MarcConverter({
                           setTagFilterCode('');
                           setHoldingsNavFilter('none');
                         }}
-                        className="ml-auto text-[10px] text-zinc-500 hover:text-rose-600 cursor-pointer shrink-0"
+                        className="ml-auto text-[11px] text-zinc-500 hover:text-rose-600 cursor-pointer shrink-0"
                       >
                         Clear
                       </button>
@@ -2363,10 +2363,10 @@ export default function MarcConverter({
                         <button
                           type="button"
                           onClick={() => handleQuickFilterHoldings(key)}
-                          className={`px-1.5 py-0.5 rounded border font-mono text-[10px] cursor-pointer whitespace-nowrap ${
+                          className={`px-1.5 py-0.5 rounded border font-mono text-[11px] cursor-pointer whitespace-nowrap ${
                             holdingsNavFilter === key
                               ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-semibold'
-                              : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81]'
+                              : 'border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81]'
                           }`}
                         >
                           {label}
@@ -2379,7 +2379,7 @@ export default function MarcConverter({
 
               {/* Multi-select delete bar OR Restore All bar */}
               {navFilter === 'deleted' ? (
-                <div className="flex items-center justify-between gap-1 pt-0.5 text-[10px]">
+                <div className="flex items-center justify-between gap-1 pt-0.5 text-[11px]">
                   <span className="font-mono text-rose-700 dark:text-rose-400">
                     {deletedSummaries.length} deleted record(s)
                   </span>
@@ -2396,7 +2396,7 @@ export default function MarcConverter({
                 </div>
               ) : (
                 filteredSummaries.length > 0 && (
-                  <div className="flex items-center justify-between gap-1 pt-0.5 text-[10px]">
+                  <div className="flex items-center justify-between gap-1 pt-0.5 text-[11px]">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -2434,7 +2434,7 @@ export default function MarcConverter({
                   holdingsNavFilter !== 'none' ||
                   (tagFilterMode !== 'none' && tagFilterCode.trim().length === 3) ||
                   searchQuery.trim()) && (
-                  <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                     Showing {filteredSummaries.length.toLocaleString()} of{' '}
                     {(preview?.recordCount ?? 0).toLocaleString()} records
                   </div>
@@ -2452,7 +2452,7 @@ export default function MarcConverter({
                         className="px-2.5 py-2 bg-rose-50/40 dark:bg-rose-950/15 border-l-2 border-l-rose-400 dark:border-l-rose-700 flex items-start justify-between gap-2"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="font-mono text-[10px] text-rose-700 dark:text-rose-400 tabular-nums">
+                          <div className="font-mono text-[11px] text-rose-700 dark:text-rose-400 tabular-nums">
                             Orig #{origIdx + 1}
                             {item.year ? ` · ${item.year}` : ''}
                           </div>
@@ -2460,7 +2460,7 @@ export default function MarcConverter({
                             {item.title}
                           </div>
                           {(item.isbn || item.controlNumber) && (
-                            <div className="font-mono text-[10px] text-zinc-400 truncate mt-0.5">
+                            <div className="font-mono text-[11px] text-zinc-400 truncate mt-0.5">
                               {item.isbn || item.controlNumber}
                             </div>
                           )}
@@ -2469,7 +2469,7 @@ export default function MarcConverter({
                           type="button"
                           onClick={() => handleRestoreDeleted([origIdx])}
                           title="Restore this record"
-                          className="shrink-0 mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-600/50 dark:border-emerald-700 bg-white dark:bg-[#141619] text-[10px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                          className="shrink-0 mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-600/50 dark:border-emerald-700 bg-white dark:bg-[#141619] text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
                         >
                           <RotateCcw className="h-2.5 w-2.5" />
                           Restore
@@ -2514,7 +2514,7 @@ export default function MarcConverter({
                           className="min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                            <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                               #{item.index + 1}
                               {item.year ? ` · ${item.year}` : ''}
                               {isEdited ? ' · edited' : ''}
@@ -2523,7 +2523,7 @@ export default function MarcConverter({
                               {(item.itemCount ?? 0) > 1 && (
                                 <span
                                   title={`${item.itemCount} Koha 952 item copies`}
-                                  className="px-1 rounded bg-blue-50 dark:bg-blue-950/60 font-mono text-[9.5px] text-[#0F4C81] dark:text-blue-300 font-semibold"
+                                  className="px-1 rounded bg-blue-50 dark:bg-blue-950/60 font-mono text-[11px] text-[#0F4C81] dark:text-blue-300 font-semibold"
                                 >
                                   {item.itemCount}×952
                                 </span>
@@ -2531,7 +2531,7 @@ export default function MarcConverter({
                               {item.itemCount === 0 && (
                                 <span
                                   title="No 952 holdings item"
-                                  className="px-1 rounded bg-amber-50 dark:bg-amber-950/50 font-mono text-[9px] text-amber-800 dark:text-amber-300"
+                                  className="px-1 rounded bg-amber-50 dark:bg-amber-950/50 font-mono text-[11px] text-amber-800 dark:text-amber-300"
                                 >
                                   no 952
                                 </span>
@@ -2539,7 +2539,7 @@ export default function MarcConverter({
                               {(item.missingBarcodeCount ?? 0) > 0 && (
                                 <span
                                   title={`${item.missingBarcodeCount} item(s) missing $p barcode`}
-                                  className="px-1 rounded bg-amber-50 dark:bg-amber-950/50 font-mono text-[9px] text-amber-800 dark:text-amber-300"
+                                  className="px-1 rounded bg-amber-50 dark:bg-amber-950/50 font-mono text-[11px] text-amber-800 dark:text-amber-300"
                                 >
                                   -$p
                                 </span>
@@ -2547,7 +2547,7 @@ export default function MarcConverter({
                               {item.hasDuplicateBarcode && (
                                 <span
                                   title="Duplicate 952$p barcode collision"
-                                  className="px-1 rounded bg-rose-100 dark:bg-rose-950/70 font-mono text-[9px] text-rose-800 dark:text-rose-200 font-semibold"
+                                  className="px-1 rounded bg-rose-100 dark:bg-rose-950/70 font-mono text-[11px] text-rose-800 dark:text-rose-200 font-semibold"
                                 >
                                   dup $p
                                 </span>
@@ -2555,7 +2555,7 @@ export default function MarcConverter({
                               {item.warningCount > 0 && (
                                 <span
                                   title={`${item.warningCount} warning(s)`}
-                                  className="inline-flex items-center gap-0.5 font-mono text-[10px] text-amber-700 dark:text-amber-400"
+                                  className="inline-flex items-center gap-0.5 font-mono text-[11px] text-amber-700 dark:text-amber-400"
                                 >
                                   <AlertTriangle className="h-2.5 w-2.5" />
                                   {item.warningCount}
@@ -2567,7 +2567,7 @@ export default function MarcConverter({
                             {item.title}
                           </div>
                           {(item.isbn || item.controlNumber) && (
-                            <div className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                            <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                               {item.isbn || item.controlNumber}
                             </div>
                           )}
@@ -2610,7 +2610,7 @@ export default function MarcConverter({
 
           {/* CENTER PANE: View Toolbar + 9 Views */}
           <section className="flex-1 min-w-0 min-h-[460px] lg:min-h-0 flex flex-col bg-white dark:bg-[#141619]">
-            <div className="min-h-9 px-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
+            <div className="min-h-9 px-2 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 shrink-0">
               <div
                 role="tablist"
                 aria-label="MARC workspace views"
@@ -2717,7 +2717,7 @@ export default function MarcConverter({
                   <button
                     type="button"
                     onClick={handleCreateBlankRecord}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
                   >
                     <FilePlus2 className="h-3 w-3" />
                     <span>+ New</span>
@@ -2741,7 +2741,7 @@ export default function MarcConverter({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#FAFAFA] dark:hover:bg-[#282D36] cursor-pointer"
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#FAFAFA] dark:hover:bg-[#282D36] cursor-pointer"
                 >
                   Open / Add…
                 </button>
@@ -2767,7 +2767,7 @@ export default function MarcConverter({
                   Inspecting file <strong className="font-mono">{safeFileIndex + 1}/{files.length}</strong>:{' '}
                   <strong className="font-mono text-[#0F4C81] dark:text-blue-300">{activeFile.name}</strong>
                 </span>
-                <span className="text-[10px] text-zinc-500">
+                <span className="text-[11px] text-zinc-500">
                   Batch rules apply to all {files.length} files · manual edits save per file
                 </span>
               </div>
@@ -2782,7 +2782,7 @@ export default function MarcConverter({
                     ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
                     : success
                       ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
-                      : 'border-[#D4D4D4] dark:border-[#323842] bg-[#F4F6F9] dark:bg-[#1D2129] text-zinc-700 dark:text-zinc-300'
+                      : 'border-[#CECECE] dark:border-[#323842] bg-[#F4F6F9] dark:bg-[#1D2129] text-zinc-700 dark:text-zinc-300'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -2871,7 +2871,7 @@ export default function MarcConverter({
                             <button
                               type="button"
                               onClick={() => setRightPane('tools')}
-                              className="px-3 py-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-[#F5F5F5] dark:hover:bg-[#1E222A] cursor-pointer"
+                              className="px-3 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-[#F5F5F5] dark:hover:bg-[#1E222A] cursor-pointer"
                             >
                               Open Batch Tools
                             </button>
@@ -3131,8 +3131,8 @@ export default function MarcConverter({
           </section>
 
           {/* RIGHT DOCKED PANEL: Batch Tools & Export */}
-          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#DCDCDC] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col">
-            <div className="h-9 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] grid grid-cols-2 shrink-0">
+          <aside className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] flex flex-col">
+            <div className="h-9 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] grid grid-cols-2 shrink-0">
               <HoverTip
                 side="bottom"
                 className="h-full flex"
@@ -3238,7 +3238,7 @@ export default function MarcConverter({
                               className={`w-full flex items-center justify-between px-2.5 py-2 rounded border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400 ${
                                 isSelected
                                   ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200'
-                                  : 'border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200 hover:border-zinc-400'
+                                  : 'border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-800 dark:text-zinc-200 hover:border-zinc-400'
                               } ${isDisabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
                             >
                               <div>
@@ -3352,11 +3352,11 @@ export default function MarcConverter({
                     )}
 
                   {files.length > 1 && (
-                    <div className="p-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] flex flex-col gap-2">
+                    <div className="p-2.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] flex flex-col gap-2">
                       <span className="font-semibold text-[11px] text-zinc-800 dark:text-zinc-200">
                         Multi-File Output Mode
                       </span>
-                      <div className="grid grid-cols-2 rounded border border-[#D4D4D4] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
+                      <div className="grid grid-cols-2 rounded border border-[#CECECE] dark:border-[#323842] p-0.5 bg-[#EFEFEF] dark:bg-[#141619]">
                         <HoverTip
                           side="left"
                           block
@@ -3395,7 +3395,7 @@ export default function MarcConverter({
                       {batchMode === 'join' && (
                         <div className="flex flex-col gap-1.5">
                           <div>
-                            <label htmlFor="join-dedup" className="block text-[10px] text-zinc-500 mb-0.5">
+                            <label htmlFor="join-dedup" className="block text-[11px] text-zinc-500 mb-0.5">
                               Cross-file deduplication
                             </label>
                             <select
@@ -3404,7 +3404,7 @@ export default function MarcConverter({
                               onChange={(e) =>
                                 setJoinDedupBy(e.target.value as 'none' | MarcDedupMatchBy)
                               }
-                              className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
                             >
                               <option value="none">Keep all records</option>
                               {MARC_MATCH_BY_OPTIONS.map((opt) => (
@@ -3418,7 +3418,7 @@ export default function MarcConverter({
                             <div>
                               <label
                                 htmlFor="join-dedup-strategy"
-                                className="block text-[10px] text-zinc-500 mb-0.5"
+                                className="block text-[11px] text-zinc-500 mb-0.5"
                               >
                                 Merge / keep strategy
                               </label>
@@ -3428,7 +3428,7 @@ export default function MarcConverter({
                                 onChange={(e) =>
                                   setJoinDedupStrategy(e.target.value as MarcDedupStrategy)
                                 }
-                                className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
+                                className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100"
                               >
                                 {MARC_DEDUP_STRATEGY_OPTIONS.map((opt) => (
                                   <option key={opt.value} value={opt.value}>
@@ -3444,7 +3444,7 @@ export default function MarcConverter({
                   )}
 
                   {hasActiveEdits && (
-                    <div className="p-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-600 dark:text-zinc-400 space-y-0.5">
+                    <div className="p-2.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-600 dark:text-zinc-400 space-y-0.5">
                       <div className="font-semibold text-zinc-800 dark:text-zinc-200">Active modifications:</div>
                       {enabledOpsCount > 0 && <div>· {enabledOpsCount} batch rule(s)</div>}
                       {totalManualEditsCount > 0 && (
@@ -3505,7 +3505,7 @@ export default function MarcConverter({
                       </div>
                       <div className="flex items-end gap-1.5">
                         <div className="flex-1">
-                          <label htmlFor="split-chunk" className="block text-[10px] text-zinc-500 mb-0.5">
+                          <label htmlFor="split-chunk" className="block text-[11px] text-zinc-500 mb-0.5">
                             Records per chunk
                           </label>
                           <input
@@ -3515,7 +3515,7 @@ export default function MarcConverter({
                             max={limits.maxRecords}
                             value={splitChunkSize}
                             onChange={(e) => setSplitChunkSize(e.target.value)}
-                            className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                            className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
                           />
                         </div>
                         <div className="flex items-center gap-1 pb-0.5">
@@ -3524,7 +3524,7 @@ export default function MarcConverter({
                               key={preset}
                               type="button"
                               onClick={() => setSplitChunkSize(preset)}
-                              className="px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[10px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] cursor-pointer"
+                              className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] cursor-pointer"
                             >
                               {preset}
                             </button>
@@ -3580,7 +3580,7 @@ export default function MarcConverter({
                   )}
 
                   {infoNotice && !success && !error && (
-                    <div role="status" className="p-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#F4F6F9] dark:bg-[#1D2129] text-zinc-700 dark:text-zinc-300 flex items-start gap-1.5">
+                    <div role="status" className="p-2.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#F4F6F9] dark:bg-[#1D2129] text-zinc-700 dark:text-zinc-300 flex items-start gap-1.5">
                       <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-zinc-500 dark:text-zinc-400" />
                       <span>{infoNotice}</span>
                     </div>
@@ -3590,7 +3590,7 @@ export default function MarcConverter({
             </div>
 
             {rightPane === 'tools' && (
-              <div className="p-2.5 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center gap-2 shrink-0">
+              <div className="p-2.5 border-t border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center gap-2 shrink-0">
                 <select
                   aria-label="Quick export format"
                   value={effectiveOutputFormat}
@@ -3600,7 +3600,7 @@ export default function MarcConverter({
                     setError(null);
                     setInfoNotice(null);
                   }}
-                  className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs font-mono text-zinc-800 dark:text-zinc-200"
+                  className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs font-mono text-zinc-800 dark:text-zinc-200"
                 >
                   {FORMATS.map((fmt) => (
                     <option key={fmt.id} value={fmt.id} disabled={fmt.id === disabledOutputFormat}>
@@ -3645,7 +3645,7 @@ export default function MarcConverter({
       />
 
       {/* IDE-STYLE BOTTOM STATUS BAR */}
-      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#DCDCDC] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 overflow-x-auto no-scrollbar tabular-nums">
+      <footer className="min-h-7 py-1 pb-safe px-3 border-t border-[#D8D8D8] dark:border-[#262B33] bg-[#F3F3F3] dark:bg-[#1B1E23] flex items-center justify-between gap-4 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 shrink-0 overflow-x-auto no-scrollbar tabular-nums">
         <div className="flex items-center gap-3 whitespace-nowrap">
           <span>
             {files.length === 0

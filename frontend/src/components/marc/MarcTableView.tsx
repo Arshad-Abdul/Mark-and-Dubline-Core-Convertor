@@ -16,15 +16,15 @@ export default function MarcTableView({
   return (
     <div className="h-full overflow-auto">
       <table className="w-full border-collapse text-left text-xs">
-        <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038]">
+        <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33]">
           <tr>
-            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#DCDCDC] dark:border-[#2B3038] w-10 text-center">
+            <th className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#D8D8D8] dark:border-[#262B33] w-10 text-center">
               #
             </th>
             {preview.header.map((col, idx) => (
               <th
                 key={idx}
-                className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#DCDCDC] dark:border-[#2B3038] whitespace-nowrap"
+                className="py-1.5 px-2.5 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#D8D8D8] dark:border-[#262B33] whitespace-nowrap"
               >
                 {col}
               </th>
@@ -55,7 +55,7 @@ export default function MarcTableView({
                   : 'hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]'
               }`}
             >
-              <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#EFEFEF] dark:border-[#22272F] text-center tabular-nums">
+              <td className="py-1.5 px-2 font-mono text-[11px] text-zinc-400 border-r border-[#E5E5E5] dark:border-[#262B33] text-center tabular-nums">
                 {rIdx + 1}
               </td>
               {row.map((cell, cIdx) => (

@@ -401,8 +401,8 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
           onClearAll={handleClear}
         />
 
-        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21] overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-[#E4E2DA] dark:border-[#2C313B] bg-[#FBFAF7] dark:bg-[#15181E] flex flex-wrap items-center justify-between gap-2">
+        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#262B33] bg-white dark:bg-[#181B21] overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[#E4E2DA] dark:border-[#262B33] bg-[#FBFAF7] dark:bg-[#15181E] flex flex-wrap items-center justify-between gap-2">
             <div role="tablist" aria-label="Book catalog inspector tabs" className="flex items-center gap-1">
               <button
                 type="button"
@@ -459,15 +459,15 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
             preview && preview.rows.length > 0 ? (
               <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 bg-[#F3F1EB] dark:bg-[#1E222B] border-b border-[#E4E2DA] dark:border-[#2C313B]">
+                  <thead className="sticky top-0 z-10 bg-[#F3F1EB] dark:bg-[#1E222B] border-b border-[#E4E2DA] dark:border-[#262B33]">
                     <tr>
-                      <th className="py-2.5 px-3 font-mono text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 border-r border-[#E4E2DA] dark:border-[#2C313B] w-10 text-center">
+                      <th className="py-2.5 px-3 font-mono text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 border-r border-[#E4E2DA] dark:border-[#262B33] w-10 text-center">
                         #
                       </th>
                       {preview.header.map((col, idx) => (
                         <th
                           key={idx}
-                          className="py-2.5 px-3 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#E4E2DA] dark:border-[#2C313B] whitespace-nowrap"
+                          className="py-2.5 px-3 font-mono text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 border-r border-[#E4E2DA] dark:border-[#262B33] whitespace-nowrap"
                         >
                           {col}
                         </th>
@@ -505,7 +505,7 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-[#F3F1EB] dark:bg-[#1E222B] border-b border-[#E4E2DA] dark:border-[#2C313B] text-zinc-600 dark:text-zinc-300">
+                  <thead className="bg-[#F3F1EB] dark:bg-[#1E222B] border-b border-[#E4E2DA] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
                     <tr>
                       <th className="py-2.5 px-3.5 font-mono text-[11px] font-semibold">Column</th>
                       <th className="py-2.5 px-3 font-semibold">Field</th>
@@ -554,11 +554,11 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
                           className={`px-2.5 py-1.5 rounded-md border text-xs font-mono truncate flex items-center justify-between gap-1.5
                             ${mappedTo
                               ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80 text-emerald-900 dark:text-emerald-200 font-medium'
-                              : 'bg-[#FBFAF7] dark:bg-[#14171C] border-[#E4E2DA] dark:border-[#2C313B] text-zinc-600 dark:text-zinc-400'}`}
+                              : 'bg-[#FBFAF7] dark:bg-[#14171C] border-[#E4E2DA] dark:border-[#262B33] text-zinc-600 dark:text-zinc-400'}`}
                         >
                           <span className="truncate">{preview?.columnLabels?.[col] || col}</span>
                           {mappedTo && (
-                            <span className="text-[10px] text-emerald-800 dark:text-emerald-300 shrink-0">
+                            <span className="text-[11px] text-emerald-800 dark:text-emerald-300 shrink-0">
                               → {mappedTo}
                             </span>
                           )}
@@ -579,7 +579,7 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
 
       {/* Right column: field mapping & export */}
       <aside className="lg:col-span-4 flex flex-col gap-4">
-        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#2C313B] bg-white dark:bg-[#181B21] divide-y divide-[#ECEAE2] dark:divide-[#242832]">
+        <div className="rounded-lg border border-[#E4E2DA] dark:border-[#262B33] bg-white dark:bg-[#181B21] divide-y divide-[#ECEAE2] dark:divide-[#242832]">
           <div className="px-4 py-3 bg-[#FBFAF7] dark:bg-[#15181E] flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
               Column Mapping &amp; Manual Values
@@ -665,11 +665,11 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isAutoMatched && mode === 'column' && (
-                        <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400">
+                        <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
                           auto
                         </span>
                       )}
-                      <div className="flex rounded border border-[#D4D0C5] dark:border-[#343A46] bg-[#EFECE4] dark:bg-[#1D212A] p-0.5 text-[10px]">
+                      <div className="flex rounded border border-[#D4D0C5] dark:border-[#343A46] bg-[#EFECE4] dark:bg-[#1D212A] p-0.5 text-[11px]">
                         <button
                           type="button"
                           onClick={() => toggleFieldMode(key, 'column')}

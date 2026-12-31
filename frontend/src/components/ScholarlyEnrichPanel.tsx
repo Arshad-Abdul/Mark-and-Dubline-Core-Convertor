@@ -285,7 +285,7 @@ export default function ScholarlyEnrichPanel({
             : `Enrich #1–#${batchEndNum}`;
 
   return (
-    <div className="p-2.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] flex flex-col gap-2">
+    <div className="p-2.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] flex flex-col gap-2">
       <div className="flex items-center justify-between gap-1">
         <HoverTip
           side="left"
@@ -310,7 +310,7 @@ export default function ScholarlyEnrichPanel({
             onChange={(e) =>
               setBatchChoice(e.target.value as '25' | '50' | '100' | '500' | 'all')
             }
-            className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#F8F8F8] dark:bg-[#1B1E23] font-mono text-[10px] text-zinc-800 dark:text-zinc-200"
+            className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#F8F8F8] dark:bg-[#1B1E23] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
           >
             <option value="25">25 rows</option>
             <option value="50">50 rows</option>
@@ -418,7 +418,7 @@ export default function ScholarlyEnrichPanel({
               <button
                 type="button"
                 onClick={handleReset}
-                className="p-1.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer shrink-0"
+                className="p-1.5 rounded border border-[#CECECE] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer shrink-0"
                 aria-label="Reset enrichment cursor"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -431,7 +431,7 @@ export default function ScholarlyEnrichPanel({
       {/* Live Chunked Progress Bar */}
       {isEnriching && progress && (
         <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between font-mono text-[10px] text-[#0F4C81] dark:text-blue-300 tabular-nums">
+          <div className="flex items-center justify-between font-mono text-[11px] text-[#0F4C81] dark:text-blue-300 tabular-nums">
             <span>
               Chunk {progress.done}/{progress.target} ({Math.round((progress.done / Math.max(1, progress.target)) * 100)}%)
             </span>
@@ -458,10 +458,10 @@ export default function ScholarlyEnrichPanel({
       )}
 
       {(hasChecked || enrichedRowCount > 0 || retractions.length > 0) && (
-        <div className="pt-1.5 border-t border-[#EBEBEB] dark:border-[#242932] flex flex-col gap-1.5 text-[11px]">
+        <div className="pt-1.5 border-t border-[#EBEBEB] dark:border-[#262B33] flex flex-col gap-1.5 text-[11px]">
           {enrichedRowCount > 0 ? (
             <>
-              <div className="flex items-start gap-1 text-emerald-800 dark:text-emerald-300 font-mono text-[10px]">
+              <div className="flex items-start gap-1 text-emerald-800 dark:text-emerald-300 font-mono text-[11px]">
                 <CheckCircle2 className="h-3 w-3 shrink-0 mt-0.5" />
                 <span>
                   Enriched {enrichedRowCount.toLocaleString()} of {totals.checked.toLocaleString()} checked: +{totals.abstractsAdded} abs · +{totals.doisFound} DOIs · {totals.oaLinksFound} OA PDFs · {totals.doajVerified} DOAJ
@@ -470,12 +470,12 @@ export default function ScholarlyEnrichPanel({
                     : ''}
                 </span>
               </div>
-              <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                 Enriched fields are synced into the preview — click <strong>Export</strong> below to download.
               </p>
             </>
           ) : totals.checked > 0 ? (
-            <div className="flex items-start gap-1 text-zinc-600 dark:text-zinc-400 text-[10.5px]">
+            <div className="flex items-start gap-1 text-zinc-600 dark:text-zinc-400 text-[11px]">
               <Info className="h-3 w-3 shrink-0 mt-0.5 text-zinc-400" />
               <span>
                 Checked {totals.checked.toLocaleString()} active row{totals.checked === 1 ? '' : 's'}
@@ -486,7 +486,7 @@ export default function ScholarlyEnrichPanel({
               </span>
             </div>
           ) : totals.skippedDeleted > 0 ? (
-            <div className="flex items-start gap-1 text-zinc-600 dark:text-zinc-400 text-[10.5px]">
+            <div className="flex items-start gap-1 text-zinc-600 dark:text-zinc-400 text-[11px]">
               <Info className="h-3 w-3 shrink-0 mt-0.5 text-zinc-400" />
               <span>
                 Skipped {totals.skippedDeleted.toLocaleString()} deleted row{totals.skippedDeleted === 1 ? '' : 's'} — restore rows to enrich.
@@ -495,7 +495,7 @@ export default function ScholarlyEnrichPanel({
           ) : null}
 
           {retractions.length > 0 && (
-            <div className="p-2 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-[10px] space-y-1">
+            <div className="p-2 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-[11px] space-y-1">
               <div className="font-semibold inline-flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span>{retractions.length} Retracted paper(s) detected!</span>
@@ -509,7 +509,7 @@ export default function ScholarlyEnrichPanel({
                 <button
                   type="button"
                   onClick={() => onDeleteRetracted(retractions.map((r) => r.rowIndex))}
-                  className="mt-1 w-full inline-flex items-center justify-center gap-1 py-1 px-2 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium text-[10.5px] cursor-pointer"
+                  className="mt-1 w-full inline-flex items-center justify-center gap-1 py-1 px-2 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium text-[11px] cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" />
                   <span>

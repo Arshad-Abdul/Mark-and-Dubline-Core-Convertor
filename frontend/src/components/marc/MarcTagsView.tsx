@@ -35,7 +35,7 @@ export default function MarcTagsView({
       </div>
       <div className="flex-1 overflow-auto">
         <table className="w-full border-collapse text-left text-xs">
-          <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+          <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
             <tr>
               <th className="py-1.5 px-4 w-10">Inc</th>
               <th className="py-1.5 px-3 font-mono w-20">Tag</th>

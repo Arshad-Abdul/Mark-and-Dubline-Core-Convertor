@@ -125,7 +125,7 @@ export default function DublinCoreQaView({
   return (
     <div className="h-full flex flex-col bg-white dark:bg-[#141619]">
       {/* Summary & Action Toolbar */}
-      <div className="px-3 py-2 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#F6F7F9] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+      <div className="px-3 py-2 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#F6F7F9] dark:bg-[#1B1E23] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
         <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
           <span className="text-zinc-700 dark:text-zinc-300">
             DSpace QA:{' '}
@@ -169,7 +169,7 @@ export default function DublinCoreQaView({
             <button
               type="button"
               onClick={handleDownloadCsv}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] font-medium cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] font-medium cursor-pointer"
             >
               <Download className="h-3 w-3" />
               <span>QA Report (.csv)</span>
@@ -223,7 +223,7 @@ export default function DublinCoreQaView({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Filter QA issues…"
-            className="pl-6 pr-2 py-0.5 w-44 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+            className="pl-6 pr-2 py-0.5 w-44 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
           />
         </div>
       </div>
@@ -249,7 +249,7 @@ export default function DublinCoreQaView({
           </div>
         ) : (
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+            <thead className="sticky top-0 z-10 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
               <tr>
                 <th className="py-1.5 px-3 font-mono w-20">Row</th>
                 <th className="py-1.5 px-2 w-24">Severity</th>
@@ -275,7 +275,7 @@ export default function DublinCoreQaView({
                     </td>
                     <td className="py-1.5 px-2">
                       <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold ${
                           it.severity === 'error'
                             ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
                             : it.severity === 'warning'
@@ -307,7 +307,7 @@ export default function DublinCoreQaView({
                         <button
                           type="button"
                           onClick={() => onInspectRow(it.rowIndex)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] text-[10.5px] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] text-[11px] cursor-pointer"
                         >
                           <ExternalLink className="h-2.5 w-2.5" />
                           <span>View</span>
@@ -319,7 +319,7 @@ export default function DublinCoreQaView({
                               ? onRestoreIndices([it.rowIndex])
                               : onDeleteIndices([it.rowIndex])
                           }
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                             isDeleted
                               ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                               : 'border border-rose-200 dark:border-rose-900/70 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'

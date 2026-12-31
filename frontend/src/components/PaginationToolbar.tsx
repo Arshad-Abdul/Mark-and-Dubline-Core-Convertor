@@ -135,7 +135,7 @@ export default function PaginationToolbar({
             }}
             placeholder={placeholder}
             aria-label={placeholder}
-            className="w-full pl-6 pr-6 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+            className="w-full pl-6 pr-6 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
           />
           {draftQuery && (
             <button
@@ -153,7 +153,7 @@ export default function PaginationToolbar({
         </div>
 
         {onYearRangeChange && (
-          <div className="inline-flex items-center gap-1 text-[10.5px] font-mono text-zinc-500">
+          <div className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-500">
             <input
               type="text"
               inputMode="numeric"
@@ -167,7 +167,7 @@ export default function PaginationToolbar({
               }}
               placeholder="From yr"
               aria-label="Filter from year"
-              className="w-16 px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-16 px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
             <span>–</span>
             <input
@@ -183,7 +183,7 @@ export default function PaginationToolbar({
               }}
               placeholder="To yr"
               aria-label="Filter to year"
-              className="w-16 px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-16 px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
             />
             {(draftYearFrom || draftYearTo || yearFrom || yearTo) && (
               <button
@@ -242,7 +242,7 @@ export default function PaginationToolbar({
           value={limit}
           disabled={isLoading}
           onChange={(e) => onPageChange(0, Number(e.target.value))}
-          className="px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300"
+          className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[11px] text-zinc-700 dark:text-zinc-300"
         >
           {pageSizes.map((sz) => (
             <option key={sz} value={sz}>
@@ -258,7 +258,7 @@ export default function PaginationToolbar({
               disabled={!hasPrev || isLoading}
               onClick={() => onPageChange(Math.max(0, offset - limit))}
               aria-label="Previous page"
-              className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-35 cursor-pointer"
+              className="p-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-35 cursor-pointer"
             >
               <ChevronLeft className="h-3 w-3" />
             </button>
@@ -267,7 +267,7 @@ export default function PaginationToolbar({
               disabled={!hasNext || isLoading}
               onClick={() => onPageChange(offset + limit)}
               aria-label="Next page"
-              className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-35 cursor-pointer"
+              className="p-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] hover:border-[#0F4C81] disabled:opacity-35 cursor-pointer"
             >
               <ChevronRight className="h-3 w-3" />
             </button>
@@ -281,7 +281,7 @@ export default function PaginationToolbar({
               }}
               placeholder="Go #"
               aria-label="Jump to row number"
-              className="w-14 px-1.5 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-[#0F4C81]"
+              className="w-14 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-[#0F4C81]"
             />
           </div>
         )}

@@ -155,7 +155,7 @@ export default function MarcValidationView({
               onChange={(e) =>
                 setBatchSize(e.target.value as '10' | '25' | '50' | '100' | 'all')
               }
-              className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
+              className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
             >
               <option value="10">10 recs</option>
               <option value="25">25 recs</option>
@@ -191,7 +191,7 @@ export default function MarcValidationView({
               type="button"
               disabled={isEnriching || preview.recordCount === 0}
               onClick={() => onEnrichBatch(fullRange.indices, { includeCoverLink })}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
             >
               {isEnriching ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -211,7 +211,7 @@ export default function MarcValidationView({
               type="button"
               disabled={isEnriching || preview.recordCount === 0}
               onClick={() => onEnrichBatch(doabRange.indices, { doabOnly: true })}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-emerald-600 disabled:opacity-45 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-emerald-600 disabled:opacity-45 cursor-pointer"
             >
               <span>
                 {doabAllChecked
@@ -232,7 +232,7 @@ export default function MarcValidationView({
               type="button"
               disabled={isEnriching || preview.recordCount === 0}
               onClick={() => onEnrichBatch(viafRange.indices, { standardizeAuthors: true })}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-200 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
             >
               <span>
                 {viafAllChecked
@@ -249,7 +249,7 @@ export default function MarcValidationView({
               <button
                 type="button"
                 onClick={onResetEnrichCursor}
-                className="inline-flex items-center gap-0.5 px-1.5 py-1 text-[11px] rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                className="inline-flex items-center gap-0.5 px-1.5 py-1 text-[11px] rounded border border-[#CECECE] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>#1</span>
@@ -329,7 +329,7 @@ export default function MarcValidationView({
           </div>
         ) : (
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+            <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
               <tr>
                 <th className="py-1.5 px-4 font-mono w-20">Record</th>
                 <th className="py-1.5 px-3 font-mono w-16">Tag</th>

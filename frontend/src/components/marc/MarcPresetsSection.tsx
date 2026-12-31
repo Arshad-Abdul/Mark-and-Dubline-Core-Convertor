@@ -28,7 +28,7 @@ import { downloadBlob, generateId } from '../../utils';
 import HoverTip from '../HoverTip';
 
 const INPUT_CLS =
-  'w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
 
 interface MarcPresetsSectionProps {
   isOpen: boolean;
@@ -284,7 +284,7 @@ export default function MarcPresetsSection({
           />
 
           {/* Library Defaults Bar (replaces hardcoded MAIN / EBK across all presets!) */}
-          <div className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#F8FAFC] dark:bg-[#161B22]">
+          <div className="rounded border border-[#CECECE] dark:border-[#323842] bg-[#F8FAFC] dark:bg-[#161B22]">
             <HoverTip
               side="left"
               block
@@ -300,7 +300,7 @@ export default function MarcPresetsSection({
                   <Settings2 className="h-3 w-3 shrink-0" />
                   <span>Library Defaults</span>
                 </span>
-                <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
                   {libraryDefaults.homeBranch} · {libraryDefaults.location} · {libraryDefaults.printItemType}/
                   {libraryDefaults.ebookItemType}
                 </span>
@@ -311,7 +311,7 @@ export default function MarcPresetsSection({
               <div className="px-2 pb-2 pt-1.5 border-t border-[#E5E8EE] dark:border-[#262C36] flex flex-col gap-1.5">
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label htmlFor="lib-def-branch" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="lib-def-branch" className="block text-[11px] text-zinc-500 mb-0.5">
                       Home Branch (952$a/$b)
                     </label>
                     <input
@@ -324,7 +324,7 @@ export default function MarcPresetsSection({
                     />
                   </div>
                   <div>
-                    <label htmlFor="lib-def-loc" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="lib-def-loc" className="block text-[11px] text-zinc-500 mb-0.5">
                       Location (952$c)
                     </label>
                     <input
@@ -340,7 +340,7 @@ export default function MarcPresetsSection({
 
                 <div className="grid grid-cols-3 gap-1.5">
                   <div>
-                    <label htmlFor="lib-def-print" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="lib-def-print" className="block text-[11px] text-zinc-500 mb-0.5">
                       Print Type
                     </label>
                     <input
@@ -353,7 +353,7 @@ export default function MarcPresetsSection({
                     />
                   </div>
                   <div>
-                    <label htmlFor="lib-def-ebook" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="lib-def-ebook" className="block text-[11px] text-zinc-500 mb-0.5">
                       eBook Type
                     </label>
                     <input
@@ -366,7 +366,7 @@ export default function MarcPresetsSection({
                     />
                   </div>
                   <div>
-                    <label htmlFor="lib-def-oa" className="block text-[10px] text-zinc-500 mb-0.5">
+                    <label htmlFor="lib-def-oa" className="block text-[11px] text-zinc-500 mb-0.5">
                       OA Type
                     </label>
                     <input
@@ -381,7 +381,7 @@ export default function MarcPresetsSection({
                 </div>
 
                 <div>
-                  <label htmlFor="lib-def-proxy" className="block text-[10px] text-zinc-500 mb-0.5">
+                  <label htmlFor="lib-def-proxy" className="block text-[11px] text-zinc-500 mb-0.5">
                     EZproxy Prefix (optional — auto-added to Vendor eBook preset)
                   </label>
                   <input
@@ -398,7 +398,7 @@ export default function MarcPresetsSection({
                   <button
                     type="button"
                     onClick={handleResetDefaults}
-                    className="inline-flex items-center gap-1 text-[10px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 cursor-pointer"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
                     <span>Reset defaults</span>
@@ -426,7 +426,7 @@ export default function MarcPresetsSection({
                   className={`rounded border bg-white dark:bg-[#141619] ${
                     isEditingThis
                       ? 'border-[#0F4C81] dark:border-blue-500 ring-1 ring-[#0F4C81]/30'
-                      : 'border-[#D4D4D4] dark:border-[#323842]'
+                      : 'border-[#CECECE] dark:border-[#323842]'
                   }`}
                 >
                   <HoverTip
@@ -456,13 +456,13 @@ export default function MarcPresetsSection({
                             <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate flex items-center gap-1">
                               <span className="truncate">{preset.name}</span>
                               {!preset.builtIn && (
-                                <span className="px-1 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-mono text-[9px] shrink-0">
+                                <span className="px-1 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-mono text-[11px] shrink-0">
                                   Custom
                                 </span>
                               )}
                             </div>
                             {preset.description && (
-                              <div className="text-[10px] text-zinc-500 truncate">
+                              <div className="text-[11px] text-zinc-500 truncate">
                                 {preset.description}
                               </div>
                             )}
@@ -472,7 +472,7 @@ export default function MarcPresetsSection({
 
                       {/* Action Row: Run (replace) | + Add (append) | Edit/Copy | Duplicate/Delete */}
                       <div className="flex items-center justify-between gap-1 pl-4">
-                        <span className="font-mono text-[10px] text-zinc-400 inline-flex items-center gap-0.5">
+                        <span className="font-mono text-[11px] text-zinc-400 inline-flex items-center gap-0.5">
                           <ListChecks className="h-2.5 w-2.5" />
                           {preset.operations.length} steps
                         </span>
@@ -487,7 +487,7 @@ export default function MarcPresetsSection({
                                 'replace',
                               )
                             }
-                            className="px-1.5 py-0.5 text-[10px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white cursor-pointer"
+                            className="px-1.5 py-0.5 text-[11px] font-medium rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white cursor-pointer"
                           >
                             Run
                           </button>
@@ -500,7 +500,7 @@ export default function MarcPresetsSection({
                                 'append',
                               )
                             }
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer"
                           >
                             <Plus className="h-2.5 w-2.5" />
                             <span>Add</span>
@@ -558,7 +558,7 @@ export default function MarcPresetsSection({
 
                   {/* Expandable Step-by-Step Rules Preview */}
                   {isExpanded && (
-                    <ol className="px-3 py-1.5 border-t border-[#EFEFEF] dark:border-[#242932] bg-[#FAFAFA] dark:bg-[#171B22] space-y-0.5 text-[10.5px] font-mono text-zinc-600 dark:text-zinc-300">
+                    <ol className="px-3 py-1.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#171B22] space-y-0.5 text-[11px] font-mono text-zinc-600 dark:text-zinc-300">
                       {preset.operations.map((op, i) => (
                         <li key={op.id || i} className="truncate">
                           <span className="text-zinc-400 mr-1.5">{i + 1}.</span>
@@ -573,9 +573,9 @@ export default function MarcPresetsSection({
           </div>
 
           {/* Save New / Update Existing Custom Preset Form */}
-          <div className="pt-2 border-t border-[#EBEBEB] dark:border-[#242932] flex flex-col gap-1.5">
+          <div className="pt-2 border-t border-[#EBEBEB] dark:border-[#262B33] flex flex-col gap-1.5">
             {editingPresetId && (
-              <div className="px-2 py-1 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[10.5px] text-[#0F4C81] dark:text-blue-300 flex items-center justify-between gap-1">
+              <div className="px-2 py-1 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[11px] text-[#0F4C81] dark:text-blue-300 flex items-center justify-between gap-1">
                 <span className="truncate font-medium">
                   Editing preset — modify rules above &amp; click Update
                 </span>
@@ -640,7 +640,7 @@ export default function MarcPresetsSection({
                   type="button"
                   disabled={operations.length === 0}
                   onClick={handleExportSingleJson}
-                  className="w-full inline-flex items-center justify-center gap-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 disabled:opacity-40 cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-700 dark:text-zinc-300 disabled:opacity-40 cursor-pointer"
                 >
                   <Download className="h-3 w-3" />
                   <span>Export</span>
@@ -655,7 +655,7 @@ export default function MarcPresetsSection({
                   type="button"
                   disabled={savedPresets.length === 0}
                   onClick={handleExportAllPackJson}
-                  className="w-full inline-flex items-center justify-center gap-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 disabled:opacity-40 cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-700 dark:text-zinc-300 disabled:opacity-40 cursor-pointer"
                 >
                   <Download className="h-3 w-3" />
                   <span>All ({savedPresets.length})</span>
@@ -669,7 +669,7 @@ export default function MarcPresetsSection({
                 <button
                   type="button"
                   onClick={() => importPresetRef.current?.click()}
-                  className="w-full inline-flex items-center justify-center gap-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[10.5px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-700 dark:text-zinc-300 cursor-pointer"
                 >
                   <Upload className="h-3 w-3" />
                   <span>Import</span>

@@ -135,7 +135,7 @@ export default function App() {
   return (
     <div className="h-app-shell flex flex-col overflow-hidden bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 antialiased">
       {/* Compact 40px Responsive Desktop & Mobile Command Bar */}
-      <header className="h-10 px-2 sm:px-3 border-b border-[#DCDCDC] dark:border-[#262B33] bg-[#EBEBEB] dark:bg-[#1E2127] flex items-center justify-between gap-2 sm:gap-3 shrink-0 select-none">
+      <header className="h-10 px-2 sm:px-3 border-b border-[#D8D8D8] dark:border-[#262B33] bg-[#EBEBEB] dark:bg-[#1E2127] flex items-center justify-between gap-2 sm:gap-3 shrink-0 select-none">
         <div className="flex items-center gap-2 sm:gap-4 h-full min-w-0 flex-1">
           <span className="font-mono text-xs font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap shrink-0">
             <span className="hidden sm:inline">MARC Workbench</span>
@@ -196,7 +196,7 @@ export default function App() {
               className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium rounded border cursor-pointer ${
                 guideOpen
                   ? 'border-[#0F4C81] dark:border-blue-500 bg-[#0F4C81] dark:bg-blue-600 text-white'
-                  : 'border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
+                  : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" />
@@ -211,7 +211,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 cursor-pointer tabular-nums"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 cursor-pointer tabular-nums"
             >
               <HistoryIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">History</span>
@@ -227,7 +227,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((d) => !d)}
               aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="h-7 w-7 rounded border border-[#D0D0D0] dark:border-[#323842] bg-white dark:bg-[#141619] flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+              className="h-7 w-7 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
             >
               {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>

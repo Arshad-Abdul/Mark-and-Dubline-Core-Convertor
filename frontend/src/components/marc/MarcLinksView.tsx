@@ -145,7 +145,7 @@ export default function MarcLinksView({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
             >
               <Download className="h-3 w-3" />
               <span>Export CSV</span>
@@ -157,7 +157,7 @@ export default function MarcLinksView({
             value={batchSize}
             disabled={isCheckingLinks}
             onChange={(e) => setBatchSize(Number(e.target.value))}
-            className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
+            className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
           >
             <option value={50}>50 URLs</option>
             <option value={100}>100 URLs</option>
@@ -180,7 +180,7 @@ export default function MarcLinksView({
                 type="button"
                 onClick={onResetAudit}
                 aria-label="Reset link audit"
-                className="p-1 rounded border border-[#D4D4D4] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                className="p-1 rounded border border-[#CECECE] dark:border-[#323842] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
               </button>
@@ -236,7 +236,7 @@ export default function MarcLinksView({
           </div>
         ) : (
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#DCDCDC] dark:border-[#2B3038] text-zinc-600 dark:text-zinc-300">
+            <thead className="sticky top-0 bg-[#F3F3F3] dark:bg-[#1B1E23] border-b border-[#D8D8D8] dark:border-[#262B33] text-zinc-600 dark:text-zinc-300">
               <tr>
                 <th className="py-1.5 px-3 font-mono w-24">Status</th>
                 <th className="py-1.5 px-2 font-mono w-16">Ind2</th>

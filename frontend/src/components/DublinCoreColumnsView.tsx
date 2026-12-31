@@ -139,7 +139,7 @@ export default function DublinCoreColumnsView({
               <button
                 type="button"
                 onClick={onResetOrder}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] text-[11px] text-zinc-600 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset Order</span>
@@ -149,7 +149,7 @@ export default function DublinCoreColumnsView({
               <button
                 type="button"
                 onClick={() => onChangeExcluded(new Set())}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] text-[11px] text-[#0F4C81] dark:text-blue-300 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] text-[11px] text-[#0F4C81] dark:text-blue-300 cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Include All</span>
@@ -207,8 +207,8 @@ export default function DublinCoreColumnsView({
                   isOver
                     ? 'ring-2 ring-[#0F4C81] dark:ring-blue-400 border-[#0F4C81] dark:border-blue-400 bg-[#EEF4FA] dark:bg-[#192434]'
                     : included
-                      ? 'border-[#D4D4D4] dark:border-[#323842] bg-[#FAFBFD] dark:bg-[#191D24]'
-                      : 'border-[#E8E8E8] dark:border-[#242932] bg-[#F5F5F5] dark:bg-[#141619] opacity-55'
+                      ? 'border-[#CECECE] dark:border-[#323842] bg-[#FAFBFD] dark:bg-[#191D24]'
+                      : 'border-[#E5E5E5] dark:border-[#262B33] bg-[#F5F5F5] dark:bg-[#141619] opacity-55'
                 }`}
               >
                 <div className="inline-flex items-center gap-1.5 min-w-0 flex-1">
@@ -253,7 +253,7 @@ export default function DublinCoreColumnsView({
                   </label>
                 </div>
                 {isCustom && (
-                  <span className="px-1 py-0.2 rounded bg-blue-50 dark:bg-blue-950/60 font-mono text-[9.5px] text-[#0F4C81] dark:text-blue-300 shrink-0">
+                  <span className="px-1 py-0.2 rounded bg-blue-50 dark:bg-blue-950/60 font-mono text-[11px] text-[#0F4C81] dark:text-blue-300 shrink-0">
                     custom
                   </span>
                 )}
@@ -278,7 +278,7 @@ export default function DublinCoreColumnsView({
 
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex-1 min-w-[180px]">
-            <label htmlFor="dc-custom-name" className="block text-[10px] text-zinc-500 mb-0.5">
+            <label htmlFor="dc-custom-name" className="block text-[11px] text-zinc-500 mb-0.5">
               DSpace Column Name
             </label>
             <input
@@ -287,11 +287,11 @@ export default function DublinCoreColumnsView({
               value={newColName}
               onChange={(e) => setNewColName(e.target.value)}
               placeholder="dc.contributor.department"
-              className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
             />
           </div>
           <div className="flex-1 min-w-[180px]">
-            <label htmlFor="dc-custom-val" className="block text-[10px] text-zinc-500 mb-0.5">
+            <label htmlFor="dc-custom-val" className="block text-[11px] text-zinc-500 mb-0.5">
               Constant Value (applied to every row)
             </label>
             <input
@@ -303,7 +303,7 @@ export default function DublinCoreColumnsView({
                 if (e.key === 'Enter') handleAddCustom();
               }}
               placeholder="e.g. IIT Hyderabad"
-              className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
             />
           </div>
           <button
@@ -355,14 +355,14 @@ export default function DublinCoreColumnsView({
 
         <div className="flex flex-wrap items-end gap-2">
           <div className="w-52">
-            <label htmlFor="dc-bulk-col" className="block text-[10px] text-zinc-500 mb-0.5">
+            <label htmlFor="dc-bulk-col" className="block text-[11px] text-zinc-500 mb-0.5">
               Target Column
             </label>
             <select
               id="dc-bulk-col"
               value={effectiveBulkCol}
               onChange={(e) => setBulkCol(e.target.value)}
-              className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
             >
               {fillableCols.map((c) => (
                 <option key={c} value={c}>
@@ -372,7 +372,7 @@ export default function DublinCoreColumnsView({
             </select>
           </div>
           <div className="flex-1 min-w-[180px]">
-            <label htmlFor="dc-bulk-val" className="block text-[10px] text-zinc-500 mb-0.5">
+            <label htmlFor="dc-bulk-val" className="block text-[11px] text-zinc-500 mb-0.5">
               Fill Value
             </label>
             <input
@@ -384,7 +384,7 @@ export default function DublinCoreColumnsView({
                 if (e.key === 'Enter') handleApplyBulkFill();
               }}
               placeholder="e.g. Open Access / en / Journal Article"
-              className="w-full rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
             />
           </div>
           <HoverTip

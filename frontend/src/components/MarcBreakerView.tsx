@@ -690,7 +690,7 @@ export default function MarcBreakerView({
       {/* Record editor sub-bar */}
       <div className="px-3 py-1.5 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded border border-[#D4D4D4] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 text-[11px]">
+          <div className="inline-flex rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => {
@@ -751,7 +751,7 @@ export default function MarcBreakerView({
                 className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border cursor-pointer disabled:opacity-45 disabled:cursor-default ${
                   hasOutOfOrderTags
                     ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/60'
-                    : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300'
+                    : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 <ArrowUpDown className="h-3 w-3" />
@@ -775,7 +775,7 @@ export default function MarcBreakerView({
                 className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border cursor-pointer ${
                   showCover
                     ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300'
-                    : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300'
+                    : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 <ImageIcon className="h-3 w-3" />
@@ -794,7 +794,7 @@ export default function MarcBreakerView({
                 type="button"
                 disabled={isEnriching}
                 onClick={onEnrichRecord}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] disabled:opacity-45 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] disabled:opacity-45 cursor-pointer"
               >
                 {isEnriching ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -815,7 +815,7 @@ export default function MarcBreakerView({
               <button
                 type="button"
                 onClick={onDeleteRecord}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-rose-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-rose-400 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
               >
                 <Trash2 className="h-3 w-3" />
                 <span>Delete Record</span>
@@ -830,7 +830,7 @@ export default function MarcBreakerView({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:bg-[#F3F3F3] dark:hover:bg-[#282D36] cursor-pointer"
             >
               {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
               <span>{copied ? 'Copied' : 'Copy .mrk'}</span>
@@ -841,7 +841,7 @@ export default function MarcBreakerView({
             <button
               type="button"
               onClick={() => onRevertEdit(recordIndex)}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:text-rose-600 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:text-rose-600 cursor-pointer"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Revert</span>
@@ -853,7 +853,7 @@ export default function MarcBreakerView({
               <button
                 type="button"
                 onClick={handleCancelStructured}
-                className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
               >
                 Discard
               </button>
@@ -887,7 +887,7 @@ export default function MarcBreakerView({
               <button
                 type="button"
                 onClick={() => setRawEditing(false)}
-                className="px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
+                className="px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -941,14 +941,14 @@ export default function MarcBreakerView({
               <img
                 src={activeCover.url}
                 alt={`Cover for ISBN ${recordIsbn}`}
-                className="h-16 w-12 object-cover rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white shrink-0"
+                className="h-16 w-12 object-cover rounded border border-[#D8D8D8] dark:border-[#323842] bg-white shrink-0"
               />
               <div className="min-w-0 text-[11px] text-zinc-600 dark:text-zinc-400">
                 <div className="font-semibold text-zinc-800 dark:text-zinc-200 truncate">
                   {activeCover.source} Preview
                 </div>
-                <div className="font-mono text-[10px]">ISBN: {recordIsbn}</div>
-                <div className="text-[10px] text-zinc-500">
+                <div className="font-mono text-[11px]">ISBN: {recordIsbn}</div>
+                <div className="text-[11px] text-zinc-500">
                   Visual edition check · click <strong>Cover</strong> above to toggle
                 </div>
               </div>
@@ -970,10 +970,10 @@ export default function MarcBreakerView({
                 aria-label="MARC Leader"
                 value={structured.leader}
                 onChange={(e) => mutateStructured((prev) => ({ ...prev, leader: e.target.value }))}
-                className="flex-1 min-w-[200px] font-mono text-xs px-2 py-1 rounded border border-[#E0E0E0] dark:border-[#2E343E] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                className="flex-1 min-w-[200px] font-mono text-xs px-2 py-1 rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
               />
               <span
-                className={`font-mono text-[10px] shrink-0 tabular-nums ${
+                className={`font-mono text-[11px] shrink-0 tabular-nums ${
                   structured.leader.length === 24
                     ? 'text-zinc-400'
                     : 'text-amber-700 dark:text-amber-400 font-semibold'
@@ -995,11 +995,11 @@ export default function MarcBreakerView({
                       ? 'border-[#0F4C81] dark:border-blue-500 bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-200'
                       : !leaderInfo.isUtf8
                         ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
-                        : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
+                        : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
                   }`}
                 >
                   <SlidersHorizontal className="h-3 w-3" />
-                  <span className="font-mono text-[10.5px]">
+                  <span className="font-mono text-[11px]">
                     {leaderInfo.matchedPreset
                       ? `${leaderInfo.typeCode}${leaderInfo.bibLevel}`
                       : 'LDR'}
@@ -1020,7 +1020,7 @@ export default function MarcBreakerView({
                   <button
                     type="button"
                     onClick={handleCreateAuto008}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 text-[10.5px] font-mono font-semibold shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 text-[11px] font-mono font-semibold shrink-0 cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
                     <span>008</span>
@@ -1030,11 +1030,11 @@ export default function MarcBreakerView({
             </div>
 
             {showLdrHelper && (
-              <div className="px-3 pb-3 pt-1.5 border-t border-[#EAEAEA] dark:border-[#242932] bg-[#F4F8FC] dark:bg-[#141A22] flex flex-col gap-2.5 text-[11px]">
+              <div className="px-3 pb-3 pt-1.5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-[#F4F8FC] dark:bg-[#141A22] flex flex-col gap-2.5 text-[11px]">
                 {/* Quick Material Presets */}
                 <div className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-[10.5px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
+                    <span className="font-semibold text-[11px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
                       1-Click Material Presets (Sets UTF-8 Pos 09 = &lsquo;a&rsquo; &amp; RDA Pos 18 = &lsquo;i&rsquo;)
                     </span>
                     <select
@@ -1048,7 +1048,7 @@ export default function MarcBreakerView({
                           leader: applyLeaderMaterialPreset(prev.leader, preset),
                         }));
                       }}
-                      className="px-2 py-0.5 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#181B20] text-[11px] text-zinc-800 dark:text-zinc-200"
+                      className="px-2 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#181B20] text-[11px] text-zinc-800 dark:text-zinc-200"
                     >
                       <option value="">All 15 Material Presets…</option>
                       {LDR_MATERIAL_PRESETS.map((p) => (
@@ -1072,10 +1072,10 @@ export default function MarcBreakerView({
                               leader: applyLeaderMaterialPreset(prev.leader, p),
                             }))
                           }
-                          className={`px-2 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors ${
+                          className={`px-2 py-0.5 rounded border text-[11px] cursor-pointer transition-colors ${
                             active
                               ? 'border-[#0F4C81] dark:border-blue-500 bg-[#0F4C81] dark:bg-blue-600 text-white font-semibold'
-                              : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#1B1E23] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
+                              : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#1B1E23] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81]'
                           }`}
                         >
                           {p.shortLabel}
@@ -1088,7 +1088,7 @@ export default function MarcBreakerView({
                 {/* Individual Position Controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] font-mono text-zinc-500">Pos 05 · Record Status</span>
+                    <span className="text-[11px] font-mono text-zinc-500">Pos 05 · Record Status</span>
                     <select
                       aria-label="Leader position 05 record status"
                       value={leaderInfo.status}
@@ -1098,7 +1098,7 @@ export default function MarcBreakerView({
                           leader: patchLeaderPosition(prev.leader, 5, e.target.value),
                         }))
                       }
-                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                     >
                       {!LDR_RECORD_STATUS_OPTIONS.some((o) => o.code === leaderInfo.status) && (
                         <option value={leaderInfo.status}>{leaderInfo.status} — Custom</option>
@@ -1112,7 +1112,7 @@ export default function MarcBreakerView({
                   </label>
 
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] font-mono text-zinc-500">Pos 06 · Type of Record</span>
+                    <span className="text-[11px] font-mono text-zinc-500">Pos 06 · Type of Record</span>
                     <select
                       aria-label="Leader position 06 type of record"
                       value={leaderInfo.typeCode}
@@ -1122,7 +1122,7 @@ export default function MarcBreakerView({
                           leader: patchLeaderPosition(prev.leader, 6, e.target.value),
                         }))
                       }
-                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                     >
                       {!LDR_TYPE_OPTIONS.some((o) => o.code === leaderInfo.typeCode) && (
                         <option value={leaderInfo.typeCode}>{leaderInfo.typeCode} — Custom</option>
@@ -1136,7 +1136,7 @@ export default function MarcBreakerView({
                   </label>
 
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] font-mono text-zinc-500">Pos 07 · Bibliographic Level</span>
+                    <span className="text-[11px] font-mono text-zinc-500">Pos 07 · Bibliographic Level</span>
                     <select
                       aria-label="Leader position 07 bibliographic level"
                       value={leaderInfo.bibLevel}
@@ -1146,7 +1146,7 @@ export default function MarcBreakerView({
                           leader: patchLeaderPosition(prev.leader, 7, e.target.value),
                         }))
                       }
-                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                     >
                       {!LDR_BIB_LEVEL_OPTIONS.some((o) => o.code === leaderInfo.bibLevel) && (
                         <option value={leaderInfo.bibLevel}>{leaderInfo.bibLevel} — Custom</option>
@@ -1160,7 +1160,7 @@ export default function MarcBreakerView({
                   </label>
 
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] font-mono text-zinc-500">Pos 09 · Character Coding</span>
+                    <span className="text-[11px] font-mono text-zinc-500">Pos 09 · Character Coding</span>
                     <select
                       aria-label="Leader position 09 character coding"
                       value={leaderInfo.encoding}
@@ -1173,7 +1173,7 @@ export default function MarcBreakerView({
                       className={`px-2 py-1 rounded border text-[11px] ${
                         !leaderInfo.isUtf8
                           ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
-                          : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100'
+                          : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100'
                       }`}
                     >
                       {!LDR_ENCODING_OPTIONS.some((o) => o.code === leaderInfo.encoding) && (
@@ -1188,7 +1188,7 @@ export default function MarcBreakerView({
                   </label>
 
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] font-mono text-zinc-500">Pos 17 · Encoding Level</span>
+                    <span className="text-[11px] font-mono text-zinc-500">Pos 17 · Encoding Level</span>
                     <select
                       aria-label="Leader position 17 encoding level"
                       value={leaderInfo.encodingLevel}
@@ -1198,7 +1198,7 @@ export default function MarcBreakerView({
                           leader: patchLeaderPosition(prev.leader, 17, e.target.value),
                         }))
                       }
-                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                     >
                       {!LDR_ENCODING_LEVEL_OPTIONS.some((o) => o.code === leaderInfo.encodingLevel) && (
                         <option value={leaderInfo.encodingLevel}>
@@ -1214,7 +1214,7 @@ export default function MarcBreakerView({
                   </label>
 
                   <label className="flex flex-col gap-0.5">
-                    <span className="text-[10px] font-mono text-zinc-500">Pos 18 · Cataloging Form</span>
+                    <span className="text-[11px] font-mono text-zinc-500">Pos 18 · Cataloging Form</span>
                     <select
                       aria-label="Leader position 18 descriptive cataloging form"
                       value={leaderInfo.catalogingForm}
@@ -1224,7 +1224,7 @@ export default function MarcBreakerView({
                           leader: patchLeaderPosition(prev.leader, 18, e.target.value),
                         }))
                       }
-                      className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                      className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                     >
                       {!LDR_CATALOGING_FORM_OPTIONS.some((o) => o.code === leaderInfo.catalogingForm) && (
                         <option value={leaderInfo.catalogingForm}>
@@ -1241,7 +1241,7 @@ export default function MarcBreakerView({
                 </div>
 
                 {/* Live Byte Offset & Koha UTF-8 Hint */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#DDE6F0] dark:border-[#242C38] text-[10.5px] text-zinc-600 dark:text-zinc-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#DDE6F0] dark:border-[#242C38] text-[11px] text-zinc-600 dark:text-zinc-400">
                   <span>
                     Pos 00–04 (<code className="font-mono">{leaderInfo.lengthStr}</code>) &amp; Pos 12–16 (
                     <code className="font-mono">{leaderInfo.baseAddressStr}</code>):{' '}
@@ -1259,7 +1259,7 @@ export default function MarcBreakerView({
                             leader: patchLeaderPosition(prev.leader, 9, 'a'),
                           }))
                         }
-                        className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium text-[10.5px] cursor-pointer"
+                        className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium text-[11px] cursor-pointer"
                       >
                         Fix UTF-8 (Pos 09 = a)
                       </button>
@@ -1272,7 +1272,7 @@ export default function MarcBreakerView({
                         <button
                           type="button"
                           onClick={() => onApplyLeaderToAll(structured.leader)}
-                          className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#1B1E23] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white font-medium text-[10.5px] cursor-pointer"
+                          className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#1B1E23] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white font-medium text-[11px] cursor-pointer"
                         >
                           Apply this LDR to All Records →
                         </button>
@@ -1381,7 +1381,7 @@ export default function MarcBreakerView({
                           setExpandedFieldId(isExpanded ? null : field.id);
                         }
                       }}
-                      className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-[12px] leading-[1.55] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0F4C81] rounded"
+                      className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer font-mono text-xs leading-[1.55] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0F4C81] rounded"
                     >
                       <span
                         title={`=${field.tag}: ${getMarcTagLabel(field.tag)}`}
@@ -1399,7 +1399,7 @@ export default function MarcBreakerView({
                         {total > 1 && (
                           <span
                             title={`Occurrence ${occ} of ${total} for tag ${field.tag}`}
-                            className={`text-[10px] px-1 rounded tabular-nums ${
+                            className={`text-[11px] px-1 rounded tabular-nums ${
                               isDuplicate100
                                 ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-semibold'
                                 : 'bg-[#EBEBEB] dark:bg-[#252A33] text-zinc-600 dark:text-zinc-400'
@@ -1449,12 +1449,12 @@ export default function MarcBreakerView({
                             type="button"
                             onClick={() => setOpen008FieldId(is008Open ? null : field.id)}
                             aria-expanded={is008Open}
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono font-medium cursor-pointer ${
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono font-medium cursor-pointer ${
                               is008Open
                                 ? 'border-[#0F4C81] dark:border-blue-500 bg-[#0F4C81] text-white'
                                 : !info008.isValidLength
                                   ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 font-semibold'
-                                  : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81]'
+                                  : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81]'
                             }`}
                           >
                             <SlidersHorizontal className="h-2.5 w-2.5" />
@@ -1485,10 +1485,10 @@ export default function MarcBreakerView({
                           <button
                             type="button"
                             onClick={() => openAuthorityForField(field)}
-                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded border cursor-pointer ${
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[11px] font-mono font-medium rounded border cursor-pointer ${
                               authFieldId === field.id
                                 ? 'border-[#0F4C81] bg-[#0F4C81] text-white'
-                                : 'border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81]'
+                                : 'border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81]'
                             }`}
                           >
                             <Search className="h-2.5 w-2.5" />
@@ -1502,7 +1502,7 @@ export default function MarcBreakerView({
                         type="button"
                         onClick={() => handleUpdateField(field.id, { tag: '700' })}
                         title="100 is non-repeatable in MARC21 — change this occurrence to 700"
-                        className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer"
+                        className="px-1.5 py-0.5 text-[11px] font-mono font-semibold rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer"
                       >
                         → 700
                       </button>
@@ -1513,7 +1513,7 @@ export default function MarcBreakerView({
                         type="button"
                         onClick={() => handleAddSubfieldToField(field.id)}
                         title={`Add subfield to =${field.tag}${total > 1 ? ` #${occ}` : ''}`}
-                        className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer"
+                        className="px-1.5 py-0.5 text-[11px] font-mono font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer"
                       >
                         + $
                       </button>
@@ -1554,7 +1554,7 @@ export default function MarcBreakerView({
                   return (
                     <div className="mx-3 mb-2 p-2.5 rounded border border-[#0F4C81]/35 dark:border-blue-500/35 bg-[#F4F8FC] dark:bg-[#141A22] flex flex-col gap-2 text-[11px]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-[10.5px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
+                        <span className="font-semibold text-[11px] uppercase tracking-wider text-[#0F4C81] dark:text-blue-300">
                           =008 Fixed-Length Data Elements ({info008.rawLength}/40 chars)
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1567,7 +1567,7 @@ export default function MarcBreakerView({
                               );
                               handleUpdateField(field.id, { value: rebuilt });
                             }}
-                            className="px-2 py-0.5 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 text-white font-medium text-[10.5px] cursor-pointer"
+                            className="px-2 py-0.5 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 text-white font-medium text-[11px] cursor-pointer"
                           >
                             Auto-Fill 008 from Record
                           </button>
@@ -1579,7 +1579,7 @@ export default function MarcBreakerView({
                               <button
                                 type="button"
                                 onClick={() => onApply008ToAll(info008.raw40)}
-                                className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#1B1E23] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white font-medium text-[10.5px] cursor-pointer"
+                                className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 bg-white dark:bg-[#1B1E23] text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white font-medium text-[11px] cursor-pointer"
                               >
                                 Apply Country/Form/Lang to All →
                               </button>
@@ -1590,7 +1590,7 @@ export default function MarcBreakerView({
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 06 · Pub Date Status</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 06 · Pub Date Status</span>
                           <select
                             aria-label="008 position 06 publication status"
                             value={info008.pubStatus}
@@ -1599,7 +1599,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 6, e.target.value, 1),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_008_PUB_STATUS_OPTIONS.some((o) => o.code === info008.pubStatus) && (
                               <option value={info008.pubStatus}>{info008.pubStatus} — Custom</option>
@@ -1613,7 +1613,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 07–10 · Date 1 (Pub Year)</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 07–10 · Date 1 (Pub Year)</span>
                           <input
                             type="text"
                             aria-label="008 position 07-10 date 1"
@@ -1630,12 +1630,12 @@ export default function MarcBreakerView({
                               })
                             }
                             placeholder="e.g. 2025"
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 11–14 · Date 2 (End / 9999)</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 11–14 · Date 2 (End / 9999)</span>
                           <input
                             type="text"
                             aria-label="008 position 11-14 date 2"
@@ -1652,12 +1652,12 @@ export default function MarcBreakerView({
                               })
                             }
                             placeholder="blank or 9999"
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 15–17 · Country / Place</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 15–17 · Country / Place</span>
                           <select
                             aria-label="008 position 15-17 country"
                             value={info008.country}
@@ -1666,7 +1666,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 15, e.target.value, 3),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_COUNTRY_OPTIONS.some((o) => o.code === info008.country) && (
                               <option value={info008.country}>
@@ -1682,7 +1682,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 23 · Form of Item</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 23 · Form of Item</span>
                           <select
                             aria-label="008 position 23 form of item"
                             value={info008.formOfItem}
@@ -1691,7 +1691,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 23, e.target.value, 1),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_008_FORM_OPTIONS.some((o) => o.code === info008.formOfItem) && (
                               <option value={info008.formOfItem}>{info008.formOfItem} — Custom</option>
@@ -1705,7 +1705,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 35–37 · Language (Koha)</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 35–37 · Language (Koha)</span>
                           <select
                             aria-label="008 position 35-37 language"
                             value={info008.language}
@@ -1714,7 +1714,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 35, e.target.value, 3),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_LANGUAGE_OPTIONS.some((o) => o.code === info008.language) && (
                               <option value={info008.language}>
@@ -1730,7 +1730,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 24 · Nature (Thesis/Ref)</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 24 · Nature (Thesis/Ref)</span>
                           <select
                             aria-label="008 position 24 nature of contents"
                             value={info008.natureOfContents}
@@ -1739,7 +1739,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 24, e.target.value, 1),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_008_NATURE_OPTIONS.some((o) => o.code === info008.natureOfContents) && (
                               <option value={info008.natureOfContents}>
@@ -1755,7 +1755,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 29 · Conference</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 29 · Conference</span>
                           <select
                             aria-label="008 position 29 conference"
                             value={info008.conference}
@@ -1764,7 +1764,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 29, e.target.value, 1),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_008_CONFERENCE_OPTIONS.some((o) => o.code === info008.conference) && (
                               <option value={info008.conference}>{info008.conference} — Custom</option>
@@ -1778,7 +1778,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 33 · Literary Form</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 33 · Literary Form</span>
                           <select
                             aria-label="008 position 33 literary form"
                             value={info008.literaryForm}
@@ -1787,7 +1787,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 33, e.target.value, 1),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_008_LITERARY_FORM_OPTIONS.some((o) => o.code === info008.literaryForm) && (
                               <option value={info008.literaryForm}>{info008.literaryForm} — Custom</option>
@@ -1801,7 +1801,7 @@ export default function MarcBreakerView({
                         </label>
 
                         <label className="flex flex-col gap-0.5">
-                          <span className="text-[10px] font-mono text-zinc-500">Pos 39 · Cataloging Source</span>
+                          <span className="text-[11px] font-mono text-zinc-500">Pos 39 · Cataloging Source</span>
                           <select
                             aria-label="008 position 39 cataloging source"
                             value={info008.catalogingSource}
@@ -1810,7 +1810,7 @@ export default function MarcBreakerView({
                                 value: patch008Range(field.value, 39, e.target.value, 1),
                               })
                             }
-                            className="px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {!MARC_008_SOURCE_OPTIONS.some((o) => o.code === info008.catalogingSource) && (
                               <option value={info008.catalogingSource}>
@@ -1826,7 +1826,7 @@ export default function MarcBreakerView({
                         </label>
                       </div>
 
-                      <div className="px-2 py-1 rounded bg-white dark:bg-[#181B20] border border-[#DDE6F0] dark:border-[#242C38] font-mono text-[10.5px] text-zinc-700 dark:text-zinc-300 overflow-x-auto whitespace-pre">
+                      <div className="px-2 py-1 rounded bg-white dark:bg-[#181B20] border border-[#DDE6F0] dark:border-[#242C38] font-mono text-[11px] text-zinc-700 dark:text-zinc-300 overflow-x-auto whitespace-pre">
                         =008  {info008.raw40}
                       </div>
                     </div>
@@ -1851,7 +1851,7 @@ export default function MarcBreakerView({
                           if (cleanedQuery !== authQuery) setAuthQuery(cleanedQuery);
                           runAuthoritySearch(cleanedQuery, nextK);
                         }}
-                        className="rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-1 text-[11px] font-medium text-zinc-800 dark:text-zinc-200"
+                        className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-1 text-[11px] font-medium text-zinc-800 dark:text-zinc-200"
                       >
                         <option value="author">Author (LCNAF + VIAF + Wikidata)</option>
                         <option value="subject">Subject (LCSH + OCLC FAST + Wikidata)</option>
@@ -1865,7 +1865,7 @@ export default function MarcBreakerView({
                           if (e.key === 'Enter') runAuthoritySearch(authQuery, authKind);
                         }}
                         placeholder="Type author or subject heading…"
-                        className="flex-1 min-w-[160px] rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                        className="flex-1 min-w-[160px] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                       />
                       <button
                         type="button"
@@ -1892,7 +1892,7 @@ export default function MarcBreakerView({
                         <span>Querying LCNAF/LCSH, VIAF, OCLC FAST &amp; Wikidata…</span>
                       </div>
                     ) : authResults.length > 0 ? (
-                      <ul className="divide-y divide-[#E5E5E5] dark:divide-[#262B33] rounded border border-[#DCDCDC] dark:border-[#2E343E] bg-white dark:bg-[#141619] max-h-44 overflow-y-auto">
+                      <ul className="divide-y divide-[#E5E5E5] dark:divide-[#262B33] rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] max-h-44 overflow-y-auto">
                         {authResults.map((hit, hIdx) => (
                           <li
                             key={`${hit.source}-${hit.uri}-${hIdx}`}
@@ -1900,7 +1900,7 @@ export default function MarcBreakerView({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[9px] font-semibold shrink-0">
+                                <span className="px-1 py-0.5 rounded bg-[#E8EEF5] dark:bg-[#1E293B] text-[#0F4C81] dark:text-blue-300 font-mono text-[11px] font-semibold shrink-0">
                                   {hit.source}
                                 </span>
                                 <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
@@ -1908,7 +1908,7 @@ export default function MarcBreakerView({
                                 </span>
                               </div>
                               {(hit.description || hit.uri) && (
-                                <div className="font-mono text-[10px] text-zinc-500 truncate mt-0.5">
+                                <div className="font-mono text-[11px] text-zinc-500 truncate mt-0.5">
                                   {hit.description ? `${hit.description} · ` : ''}
                                   {hit.fastCode || hit.uri}
                                 </div>
@@ -1917,7 +1917,7 @@ export default function MarcBreakerView({
                             <button
                               type="button"
                               onClick={() => applyAuthoritySuggestion(field.id, hit)}
-                              className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white text-[10px] font-medium cursor-pointer shrink-0"
+                              className="px-2 py-0.5 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 hover:bg-[#0F4C81] hover:text-white text-[11px] font-medium cursor-pointer shrink-0"
                             >
                               {hit.scheme === 'wikidata' ? '+ $1 URI' : 'Apply'}
                             </button>
@@ -1943,7 +1943,7 @@ export default function MarcBreakerView({
                           maxLength={3}
                           value={field.tag}
                           onChange={(e) => handleUpdateField(field.id, { tag: e.target.value })}
-                          className="w-14 font-mono text-xs px-1.5 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                          className="w-14 font-mono text-xs px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
                         />
                       </label>
 
@@ -1956,7 +1956,7 @@ export default function MarcBreakerView({
                               maxLength={1}
                               value={field.ind1}
                               onChange={(e) => handleUpdateField(field.id, { ind1: e.target.value })}
-                              className="w-9 font-mono text-xs text-center px-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                              className="w-9 font-mono text-xs text-center px-1 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
                             />
                           </label>
                           <label className="flex items-center gap-1 text-[11px] text-zinc-500">
@@ -1966,7 +1966,7 @@ export default function MarcBreakerView({
                               maxLength={1}
                               value={field.ind2}
                               onChange={(e) => handleUpdateField(field.id, { ind2: e.target.value })}
-                              className="w-9 font-mono text-xs text-center px-1 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                              className="w-9 font-mono text-xs text-center px-1 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
                             />
                           </label>
                         </>
@@ -1984,7 +1984,7 @@ export default function MarcBreakerView({
                         type="text"
                         value={field.value}
                         onChange={(e) => handleUpdateField(field.id, { value: e.target.value })}
-                        className="w-full font-mono text-xs px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
+                        className="w-full font-mono text-xs px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
                       />
                     ) : (
                       <div className="flex flex-col gap-1.5">
@@ -2069,7 +2069,7 @@ export default function MarcBreakerView({
                               <GripVertical className="h-3 w-3" />
                             </button>
 
-                            <div className="inline-flex items-center rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 shrink-0">
+                            <div className="inline-flex items-center rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 shrink-0">
                               <span className="font-mono text-xs font-semibold text-[#B91C1C] dark:text-[#F87171]">
                                 $
                               </span>
@@ -2093,7 +2093,7 @@ export default function MarcBreakerView({
                                 handleUpdateSubfield(field.id, sf.id, { value: e.target.value })
                               }
                               placeholder="Subfield value…"
-                              className="flex-1 min-w-0 font-mono text-xs px-2 py-1 rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                              className="flex-1 min-w-0 font-mono text-xs px-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
                             />
 
                             <button
@@ -2130,7 +2130,7 @@ export default function MarcBreakerView({
                           <button
                             type="button"
                             onClick={() => handleAddSubfieldToField(field.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] cursor-pointer"
                           >
                             <Plus className="h-3 w-3" />
                             <span>Add Subfield to ={field.tag}{total > 1 ? ` #${occ}` : ''}</span>
@@ -2160,7 +2160,7 @@ export default function MarcBreakerView({
             <button
               type="button"
               onClick={handleAddNewField}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#D4D4D4] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 hover:border-[#0F4C81] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 hover:border-[#0F4C81] cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Add Field to Record</span>
@@ -2180,11 +2180,11 @@ export default function MarcBreakerView({
           onChange={(e) => setRawDraft(e.target.value)}
           spellCheck={false}
           aria-label={`Edit MARC record ${recordIndex + 1} raw text`}
-          className="flex-1 w-full p-4 font-mono text-[12px] leading-[1.65] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
+          className="flex-1 w-full p-4 font-mono text-xs leading-[1.65] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
         />
       ) : (
         /* MODE 2B: SYNTAX-HIGHLIGHTED RAW VIEWER */
-        <div className="flex-1 overflow-auto font-mono text-[12px] leading-[1.65]">
+        <div className="flex-1 overflow-auto font-mono text-xs leading-[1.65]">
           <table className="w-full border-collapse">
             <tbody>
               {rawLines.map((line, i) => (
