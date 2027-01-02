@@ -3,15 +3,16 @@ import { promises as fs } from 'fs';
 import { parseInput, detectFormatFromFilename, filterFields, listTags } from '../lib/convert.js';
 import { recordsToGrid } from '../lib/tabular.js';
 import { computeKohaReadiness, validateRecordsDetailed } from '../lib/validate.js';
-import { detectMarcDuplicates } from '../lib/marcDedup.js';
 import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import {
   applyMarcOperations,
   buildRecordSummaries,
   computeRecordDiffs,
   DELETED_RECORD_SENTINEL,
+  detectMarcDuplicatesPreservingLifecycle,
 } from '../lib/marcOperations.js';
 import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
+import { safeErrorMessage } from '../lib/httpUtils.js';
 import { upload, parseConvertOptions } from './convert.js';
 
 const router = express.Router();
@@ -85,7 +86,10 @@ router.post('/', upload.single('file'), async (req, res) => {
     if (options.recordEdits && typeof options.recordEdits === 'object') {
       const deletedPairs = [];
       for (const [k, val] of Object.entries(options.recordEdits)) {
-        if (val !== DELETED_RECORD_SENTINEL) continue;
+        const isDeleted =
+          val === DELETED_RECORD_SENTINEL ||
+          (val && typeof val === 'object' && val.mrk === DELETED_RECORD_SENTINEL);
+        if (!isDeleted) continue;
         const origIdx = parseInt(k, 10);
         if (!Number.isNaN(origIdx) && origIdx >= 0 && origIdx < originalRecords.length) {
           deletedPairs.push({ rec: originalRecords[origIdx], origIdx });
@@ -105,7 +109,13 @@ router.post('/', upload.single('file'), async (req, res) => {
     const detailedWarnings = validateRecordsDetailed(records, { kohaMode });
     const kohaReadiness = computeKohaReadiness(records);
     const dedupMatchBy = String(req.body.dedupMatchBy || 'smart').trim();
-    const dupInfo = detectMarcDuplicates(records, { matchBy: dedupMatchBy, origIndices });
+    const dupInfo = detectMarcDuplicatesPreservingLifecycle({
+      originalRecords,
+      currentRecords: records,
+      currentOrigIndices: origIndices,
+      options,
+      matchBy: dedupMatchBy,
+    });
     const warnings = detailedWarnings.map((w) => w.message);
     const tags = listTags(records);
     const tableSlice = filterFields(records.slice(0, TABLE_PREVIEW_LIMIT), options.includeTags);
@@ -158,7 +168,7 @@ router.post('/', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Preview failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Preview failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -232,7 +242,9 @@ router.post('/records', upload.single('file'), async (req, res) => {
     }
 
     const matchedRecords = matchingEntries ? matchingEntries.length : records.length;
-    const safeOffset = Math.min(offset, Math.max(0, matchedRecords));
+    const maxValidOffset =
+      matchedRecords > 0 ? Math.floor((matchedRecords - 1) / limit) * limit : 0;
+    const safeOffset = Math.max(0, Math.min(offset, maxValidOffset));
 
     let items;
     if (matchingEntries) {
@@ -268,7 +280,7 @@ router.post('/records', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Failed to load records.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Failed to load records.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

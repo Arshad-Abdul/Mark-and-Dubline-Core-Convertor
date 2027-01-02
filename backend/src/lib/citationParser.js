@@ -1,5 +1,5 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
-import { decodeTextBuffer } from './csvEncoding.js';
+import { decodeTextBuffer, sanitizeCsvMatrix } from './csvEncoding.js';
 import {
   applyDublinCoreDeduplication,
   applyDublinCoreUserTransforms,
@@ -46,13 +46,17 @@ const LATEX_ACCENTS = [
   [/\\~\{?n\}?/g, 'ñ'], [/\\~\{?N\}?/g, 'Ñ'], [/\\~\{?a\}?/g, 'ã'], [/\\~\{?o\}?/g, 'õ'],
   [/\\c\{c\}/g, 'ç'], [/\\c\{C\}/g, 'Ç'], [/\\c\{s\}/g, 'ş'], [/\\v\{c\}/g, 'č'], [/\\v\{s\}/g, 'š'], [/\\v\{z\}/g, 'ž'],
   [/\\ss\b/g, 'ß'], [/\\o\b/g, 'ø'], [/\\O\b/g, 'Ø'], [/\\l\b/g, 'ł'], [/\\L\b/g, 'Ł'],
-  [/\\&/g, '&'], [/---/g, '—'], [/--/g, '–'],
+  [/\\aa\b/g, 'å'], [/\\AA\b/g, 'Å'], [/\\ae\b/g, 'æ'], [/\\AE\b/g, 'Æ'], [/\\oe\b/g, 'œ'], [/\\OE\b/g, 'Œ'],
+  [/\\&/g, '&'], [/\\_/g, '_'], [/\\%/g, '%'], [/\\\$/g, '$'], [/\\#/g, '#'],
 ];
 
-function cleanLatex(raw) {
+function cleanLatex(raw, { preserveDashes = false } = {}) {
   let s = String(raw || '').trim();
   for (const [re, rep] of LATEX_ACCENTS) {
     s = s.replace(re, rep);
+  }
+  if (!preserveDashes) {
+    s = s.replace(/---/g, '—').replace(/--/g, '–');
   }
   return s.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
 }
@@ -198,9 +202,17 @@ export function parseBibtex(text) {
         value = fieldsStr.slice(start, Math.max(start, p - 1));
       } else if (fieldsStr[p] === '"') {
         p += 1;
+        let qBraceDepth = 0;
         const start = p;
         while (p < fieldsStr.length) {
-          if (fieldsStr[p] === '"' && fieldsStr[p - 1] !== '\\') break;
+          const ch = fieldsStr[p];
+          if (ch === '{') qBraceDepth += 1;
+          else if (ch === '}' && qBraceDepth > 0) qBraceDepth -= 1;
+          else if (ch === '"' && qBraceDepth === 0) {
+            let bs = 0;
+            for (let k = p - 1; k >= start && fieldsStr[k] === '\\'; k -= 1) bs += 1;
+            if (bs % 2 === 0) break;
+          }
           p += 1;
         }
         value = fieldsStr.slice(start, p);
@@ -211,7 +223,8 @@ export function parseBibtex(text) {
         value = fieldsStr.slice(start, p).trim();
       }
       rawFields[key] = value;
-      fields[key] = cleanLatex(value);
+      const preserveDashes = key === 'url' || key === 'doi' || key === 'isbn' || key === 'issn' || key === 'eprint';
+      fields[key] = cleanLatex(value, { preserveDashes });
     }
 
     const authorsRaw = rawFields.author || rawFields.editor || '';
@@ -366,11 +379,14 @@ export function parseRis(text) {
     else if (tag === 'CY' && !current.place) current.place = val;
     else if ((tag === 'DO' || tag === 'DI') && !current.doi) current.doi = val;
     else if (tag === 'SN') {
-      const digits = val.replace(/[^0-9Xx]/g, '');
+      // Strip parenthetical qualifiers like "(text)", "(ebook)", "(print)" BEFORE checking ISBN vs ISSN length
+      const withoutQual = val.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+      const isbnCore = withoutQual.split(/[;,]/)[0].trim();
+      const digits = isbnCore.replace(/[^0-9Xx]/g, '');
       if (digits.length === 10 || digits.length === 13) {
-        if (!current.isbn) current.isbn = val;
+        current.isbn = current.isbn ? `${current.isbn}||${isbnCore}` : isbnCore;
       } else {
-        current.issns.push(val);
+        current.issns.push(withoutQual);
       }
     } else if ((tag === 'UR' || tag === 'L2') && !current.url) current.url = val;
     else if ((tag === 'AB' || tag === 'N2') && !current.abstract) current.abstract = val;
@@ -479,14 +495,17 @@ export function citationsToDublinCore(
     : null;
   const activeMapped = deduped ? deduped.rows : allMapped;
 
-  // Remap duplicate group item indices to surviving deduplicated indices so View jumps accurately
+  // Remap duplicate group item indices to surviving deduplicated indices while preserving unique origIndex
   if (deduped && Array.isArray(dupInfo.duplicateGroups)) {
     const workingByOrig = new Map(deduped.keptIndices.map((orig, wIdx) => [orig, wIdx]));
     for (const grp of dupInfo.duplicateGroups) {
-      const survivor = grp.items.find((it) => workingByOrig.has(it.rowIndex));
-      const survivorWIdx = survivor ? workingByOrig.get(survivor.rowIndex) : 0;
+      const survivor = grp.items.find((it) => workingByOrig.has(it.origIndex ?? it.rowIndex));
+      const survivorWIdx = survivor ? workingByOrig.get(survivor.origIndex ?? survivor.rowIndex) : 0;
       for (const it of grp.items) {
-        const mapped = workingByOrig.get(it.rowIndex);
+        const orig = it.origIndex ?? it.rowIndex;
+        it.origIndex = orig;
+        const mapped = workingByOrig.get(orig);
+        it.droppedByDedup = mapped === undefined;
         it.rowIndex = mapped !== undefined ? mapped : survivorWIdx;
       }
       grp.recommendedKeepIndex = survivorWIdx;
@@ -553,6 +572,7 @@ export function citationsToDublinCore(
       truncatedGroups: dupInfo.truncatedGroups,
       qaSummary: qa.summary,
       qaIssues: qa.issues,
+      qaFlaggedByKind: qa.flaggedByKind,
       qaTruncated: qa.truncated,
     };
   }
@@ -581,7 +601,9 @@ export function citationsToDublinCore(
 
   const csv = skipCsv
     ? ''
-    : stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
+    : stringifyCsv(sanitizeCsvMatrix([transformed.header, ...transformed.rows], { exemptCols: [0] }), {
+        record_delimiter: '\r\n',
+      });
 
   return {
     detectedFormat,
@@ -657,11 +679,12 @@ export function applyDcPatchesToCitations(entries, enrichedHeader = [], patches 
 
 function deduplicateCitationEntries(entries, mappedForDedup, { matchBy = 'smart', strategy = 'richest' } = {}) {
   const dedup = applyDublinCoreDeduplication(mappedForDedup, { matchBy, strategy });
-  const dupInfo = detectDublinCoreDuplicates(mappedForDedup, { matchBy, maxGroups: 50000 });
   const kept = dedup.keptIndices.map((idx) => ({ ...entries[idx], keywords: [...(entries[idx].keywords || [])] }));
-  if (strategy !== 'merge' || dupInfo.duplicateGroups.length === 0) {
+  if (strategy !== 'merge' || dedup.removedCount === 0) {
     return kept;
   }
+  const dupInfo = detectDublinCoreDuplicates(mappedForDedup, { matchBy, maxGroups: 50000 });
+  if (dupInfo.duplicateGroups.length === 0) return kept;
   const byOrig = new Map();
   dedup.keptIndices.forEach((origIdx, pos) => byOrig.set(origIdx, kept[pos]));
   for (const grp of dupInfo.duplicateGroups) {
@@ -738,6 +761,7 @@ function applyUserEditsToCitations(entries, { bulkFill = null, cellEdits = null 
         // Clear parsed vol/issue/pages if user overrode the formatted source string directly
         entry.volume = '';
         entry.issue = '';
+        entry.pages = '';
       }
     } else if (colName === 'dc.type') setStr('type');
     else if (colName === 'dc.language.iso') {
@@ -779,6 +803,7 @@ export function citationsToMarcRecords(
   buffer,
   {
     filename = '',
+    maxAuthors = 0,
     deduplicate = false,
     dedupMatchBy = 'smart',
     dedupStrategy = 'richest',
@@ -821,6 +846,12 @@ export function citationsToMarcRecords(
       e.issn,
       e.abstract,
       e.publisher,
+      e.type,
+      e.rights,
+      e.rightsUri,
+      e.oaPdfUrl,
+      e.url,
+      e.id,
       ...(e.keywords || []),
     ]
       .join(' ')
@@ -894,6 +925,10 @@ export function citationsToMarcRecords(
       });
     }
     if (entry.authors.length > 0) {
+      const effectiveAuthors =
+        maxAuthors > 0 && entry.authors.length > maxAuthors
+          ? entry.authors.slice(0, maxAuthors)
+          : entry.authors;
       const fmtAuthor = (name) => {
         const clean = String(name || '').trim();
         if (!clean) return clean;
@@ -904,11 +939,11 @@ export function citationsToMarcRecords(
         ind1: '1',
         ind2: ' ',
         subfields: [
-          { code: 'a', value: fmtAuthor(entry.authors[0]) },
+          { code: 'a', value: fmtAuthor(effectiveAuthors[0]) },
           { code: 'e', value: 'author.' },
         ],
       });
-      for (const extra of entry.authors.slice(1)) {
+      for (const extra of effectiveAuthors.slice(1)) {
         fields.push({
           tag: '700',
           ind1: '1',

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GripVertical, PaintBucket, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { DcBulkFillMap, DcCustomColumn } from '../types';
 import { arrayMove, REORDER_MIME } from '../utils';
 import HoverTip from './HoverTip';
 
 interface DublinCoreColumnsViewProps {
+  idPrefix?: string;
   allColumns: string[];
   excludedColumns: Set<string>;
   onChangeExcluded: (next: Set<string>) => void;
@@ -23,6 +24,7 @@ interface DublinCoreColumnsViewProps {
 const LOCKED_COLUMNS = new Set(['id']);
 
 export default function DublinCoreColumnsView({
+  idPrefix = 'dc',
   allColumns,
   excludedColumns,
   onChangeExcluded,
@@ -43,6 +45,13 @@ export default function DublinCoreColumnsView({
   const [armedColIdx, setArmedColIdx] = useState<number | null>(null);
   const [dragColIdx, setDragColIdx] = useState<number | null>(null);
   const [overColIdx, setOverColIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (armedColIdx === null) return;
+    const clearArm = () => setArmedColIdx(null);
+    window.addEventListener('mouseup', clearArm);
+    return () => window.removeEventListener('mouseup', clearArm);
+  }, [armedColIdx]);
 
   const handleReorderCol = (fromIdx: number, toIdx: number) => {
     if (!onReorderColumns) return;
@@ -220,6 +229,7 @@ export default function DublinCoreColumnsView({
                       onKeyDown={(e) => {
                         if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowLeft') && colIdx > 1) {
                           e.preventDefault();
+                          e.stopPropagation();
                           handleReorderCol(colIdx, colIdx - 1);
                         } else if (
                           e.altKey &&
@@ -227,6 +237,7 @@ export default function DublinCoreColumnsView({
                           colIdx < allColumns.length - 1
                         ) {
                           e.preventDefault();
+                          e.stopPropagation();
                           handleReorderCol(colIdx, colIdx + 1);
                         }
                       }}
@@ -278,24 +289,24 @@ export default function DublinCoreColumnsView({
 
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex-1 min-w-[180px]">
-            <label htmlFor="dc-custom-name" className="block text-[11px] text-zinc-500 mb-0.5">
+            <label htmlFor={`${idPrefix}-custom-name`} className="block text-[11px] text-zinc-500 mb-0.5">
               DSpace Column Name
             </label>
             <input
-              id="dc-custom-name"
+              id={`${idPrefix}-custom-name`}
               type="text"
               value={newColName}
               onChange={(e) => setNewColName(e.target.value)}
               placeholder="dc.contributor.department"
-              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
           </div>
           <div className="flex-1 min-w-[180px]">
-            <label htmlFor="dc-custom-val" className="block text-[11px] text-zinc-500 mb-0.5">
+            <label htmlFor={`${idPrefix}-custom-val`} className="block text-[11px] text-zinc-500 mb-0.5">
               Constant Value (applied to every row)
             </label>
             <input
-              id="dc-custom-val"
+              id={`${idPrefix}-custom-val`}
               type="text"
               value={newColVal}
               onChange={(e) => setNewColVal(e.target.value)}
@@ -303,7 +314,7 @@ export default function DublinCoreColumnsView({
                 if (e.key === 'Enter') handleAddCustom();
               }}
               placeholder="e.g. IIT Hyderabad"
-              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
           </div>
           <button
@@ -355,14 +366,14 @@ export default function DublinCoreColumnsView({
 
         <div className="flex flex-wrap items-end gap-2">
           <div className="w-52">
-            <label htmlFor="dc-bulk-col" className="block text-[11px] text-zinc-500 mb-0.5">
+            <label htmlFor={`${idPrefix}-bulk-col`} className="block text-[11px] text-zinc-500 mb-0.5">
               Target Column
             </label>
             <select
-              id="dc-bulk-col"
+              id={`${idPrefix}-bulk-col`}
               value={effectiveBulkCol}
               onChange={(e) => setBulkCol(e.target.value)}
-              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             >
               {fillableCols.map((c) => (
                 <option key={c} value={c}>
@@ -372,11 +383,11 @@ export default function DublinCoreColumnsView({
             </select>
           </div>
           <div className="flex-1 min-w-[180px]">
-            <label htmlFor="dc-bulk-val" className="block text-[11px] text-zinc-500 mb-0.5">
+            <label htmlFor={`${idPrefix}-bulk-val`} className="block text-[11px] text-zinc-500 mb-0.5">
               Fill Value
             </label>
             <input
-              id="dc-bulk-val"
+              id={`${idPrefix}-bulk-val`}
               type="text"
               value={bulkVal}
               onChange={(e) => setBulkVal(e.target.value)}
@@ -384,7 +395,7 @@ export default function DublinCoreColumnsView({
                 if (e.key === 'Enter') handleApplyBulkFill();
               }}
               placeholder="e.g. Open Access / en / Journal Article"
-              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100"
+              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
           </div>
           <HoverTip

@@ -10,7 +10,7 @@ import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib
 import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { writeOutput } from '../lib/convert.js';
 import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
-import { createUpload, getFileExtension, setDownloadHeaders } from '../lib/httpUtils.js';
+import { createUpload, getFileExtension, safeErrorMessage, setDownloadHeaders } from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES } from './convert.js';
 
 const router = express.Router();
@@ -94,6 +94,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
     });
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
+      maxAuthors,
       deduplicate,
       dedupMatchBy,
       dedupStrategy,
@@ -125,6 +126,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       truncatedGroups: dc.truncatedGroups,
       qaSummary: dc.qaSummary,
       qaIssues: dc.qaIssues,
+      qaFlaggedByKind: dc.qaFlaggedByKind,
       qaTruncated: dc.qaTruncated,
       header: dc.header,
       rows: dc.rows,
@@ -139,7 +141,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Preview failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Preview failed.') });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }
@@ -181,6 +183,8 @@ router.post('/convert', upload.single('file'), async (req, res) => {
         customColumns: req.body.customColumns,
         bulkFill: req.body.bulkFill,
         cellEdits: req.body.cellEdits,
+        enrichedHeader,
+        patches,
         includeColumns: req.body.includeColumns,
         searchQuery: filterQuery,
         yearFrom,
@@ -203,6 +207,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
 
     const marc = citationsToMarcRecords(buffer, {
       filename: originalname,
+      maxAuthors,
       deduplicate,
       dedupMatchBy,
       dedupStrategy,
@@ -227,7 +232,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Conversion failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Conversion failed.') });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }

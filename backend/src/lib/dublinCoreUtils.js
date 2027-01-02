@@ -80,17 +80,17 @@ export function formatIssn(value) {
   const formatted = [];
 
   for (const stripped of parts) {
-    let result = stripped;
+    // Reject non-ISSN label tokens like "Print", "Online", "ISSN:", "eISSN"
+    const token = stripped.replace(/^[^0-9]+|[^0-9Xx]+$/g, '');
+    if (!token) continue;
 
-    const hyphenMatch = stripped.match(/\b([0-9]{4}-[0-9]{3}[0-9Xx])\b/);
+    let result = '';
+    const hyphenMatch = token.match(/^([0-9]{4}-[0-9]{3}[0-9Xx])$/);
     if (hyphenMatch) {
       result = hyphenMatch[1].toUpperCase();
-    } else {
-      const clean = stripped.replace(/[^0-9Xx]/g, '').toUpperCase();
-      if (clean.length >= 5 && clean.length <= 8) {
-        const padded = clean.padStart(8, '0');
-        result = `${padded.slice(0, 4)}-${padded.slice(4)}`;
-      }
+    } else if (/^[0-9]{4,7}[0-9Xx]$/.test(token)) {
+      const padded = token.toUpperCase().padStart(8, '0');
+      result = `${padded.slice(0, 4)}-${padded.slice(4)}`;
     }
 
     if (result && !seen.has(result)) {
@@ -554,11 +554,27 @@ export function validateDublinCoreGrid(
     totalIssues: 0,
   };
 
-  const issues = [];
+  const errorIssues = [];
+  const warningIssues = [];
+  const infoIssues = [];
+  const flaggedByKindSets = {
+    all: new Set(),
+    missingTitle: new Set(),
+    missingAuthor: new Set(),
+    invalidYear: new Set(),
+    missingDoi: new Set(),
+    missingAbstract: new Set(),
+    oversizedField: new Set(),
+    retracted: new Set(),
+  };
   const pushIssue = (rowIndex, kind, severity, field, message, titlePreview) => {
     summary.totalIssues += 1;
-    if (issues.length < maxIssues) {
-      issues.push({
+    flaggedByKindSets.all.add(rowIndex);
+    if (flaggedByKindSets[kind]) flaggedByKindSets[kind].add(rowIndex);
+    const bucket =
+      severity === 'error' ? errorIssues : severity === 'warning' ? warningIssues : infoIssues;
+    if (bucket.length < maxIssues) {
+      bucket.push({
         rowIndex,
         kind,
         severity,
@@ -660,9 +676,17 @@ export function validateDublinCoreGrid(
     if (!hasIssue) summary.cleanRows += 1;
   }
 
+  // Prioritize critical errors (retracted, missingTitle, oversizedField) ahead of warnings & info notices
+  const issues = [...errorIssues, ...warningIssues, ...infoIssues].slice(0, maxIssues);
+  const flaggedByKind = {};
+  for (const [k, set] of Object.entries(flaggedByKindSets)) {
+    flaggedByKind[k] = Array.from(set);
+  }
+
   return {
     summary,
     issues,
+    flaggedByKind,
     truncated: summary.totalIssues > maxIssues,
   };
 }

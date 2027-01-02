@@ -126,6 +126,23 @@ export function getApiCacheStats() {
   };
 }
 
+const MAX_UPSTREAM_RESPONSE_BYTES = 4 * 1024 * 1024; // 4 MB guard for 4 GB VPS safety
+
+async function readBoundedText(res) {
+  const cl = parseInt(res.headers.get('content-length') || '0', 10);
+  if (cl > MAX_UPSTREAM_RESPONSE_BYTES) {
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+  const text = await res.text();
+  if (text.length > MAX_UPSTREAM_RESPONSE_BYTES) return null;
+  return text;
+}
+
 export async function cachedFetchJson(cacheKey, url, { timeoutMs = 5500, headers = {}, ttlMs } = {}) {
   const existing = getCached(cacheKey);
   if (existing.hit) return existing.value;
@@ -142,7 +159,9 @@ export async function cachedFetchJson(cacheKey, url, { timeoutMs = 5500, headers
       if (res.status === 404) setCached(cacheKey, null, 5 * 60 * 1000);
       return null;
     }
-    const data = await res.json();
+    const rawText = await readBoundedText(res);
+    if (!rawText) return null;
+    const data = JSON.parse(rawText);
     setCached(cacheKey, data, ttlMs);
     return data;
   } catch {
@@ -167,7 +186,8 @@ export async function cachedFetchText(cacheKey, url, { timeoutMs = 6000, headers
       if (res.status === 404) setCached(cacheKey, null, 5 * 60 * 1000);
       return null;
     }
-    const text = await res.text();
+    const text = await readBoundedText(res);
+    if (text === null) return null;
     setCached(cacheKey, text, ttlMs);
     return text;
   } catch {

@@ -1,6 +1,9 @@
 import dns from 'dns/promises';
+import http from 'http';
+import https from 'https';
 import net from 'net';
 import ExcelJS from 'exceljs';
+import { clipExcelCell } from './csvEncoding.js';
 import { computeKohaReadiness, validateRecordsDetailed } from './validate.js';
 import { listTags } from './convert.js';
 import { writeMarcMnemonic } from './marcMnemonic.js';
@@ -67,7 +70,7 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
   issuesSheet.getRow(1).font = { bold: true };
   const maxIssues = 15000;
   for (const w of kohaWarnings.slice(0, maxIssues)) {
-    issuesSheet.addRow([w.recordIndex + 1, w.tag, w.message, w.fixable || 'Manual']);
+    issuesSheet.addRow([w.recordIndex + 1, w.tag, clipExcelCell(w.message), w.fixable || 'Manual']);
   }
   if (kohaWarnings.length > maxIssues) {
     const noteRow = issuesSheet.addRow([
@@ -126,7 +129,11 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
     const has856 = f.some((x) => x.tag === '856' && x.subfields?.some((s) => s.code === 'u' && s.value)) ? 'Yes' : 'No';
     const has942c = f.some((x) => x.tag === '942' && x.subfields?.some((s) => s.code === 'c' && s.value)) ? 'Yes' : 'No';
     const has952 = f.some((x) => x.tag === '952') ? 'Yes' : 'No';
-    auditSheet.addRow([i + 1, f001, title.slice(0, 120), isbn.slice(0, 32), has008, hasAuthor, hasSubj, has856, has942c, has952, f.length]);
+    auditSheet.addRow(
+      [i + 1, f001, title.slice(0, 120), isbn.slice(0, 32), has008, hasAuthor, hasSubj, has856, has942c, has952, f.length].map(
+        clipExcelCell,
+      ),
+    );
   }
   if (records.length > maxAuditRows) {
     const noteRow = auditSheet.addRow([
@@ -154,28 +161,63 @@ export async function buildMarcQaWorkbook(records, { filename = 'catalog.mrk' } 
 }
 
 /**
- * SSRF guard: rejects localhost, link-local, RFC1918 private IPs, and metadata endpoints
+ * SSRF guard: rejects localhost, link-local, RFC1918 private IPs, documentation/benchmark ranges,
+ * IPv6 ULA/link-local/multicast/6to4/Teredo/NAT64/mapped ranges, and metadata endpoints
  * so the 856$u link checker can never probe internal VPS services (e.g. co-hosted quiz app).
  */
-export function isPrivateOrReservedIp(ip) {
+export function isPrivateOrReservedIp(rawIp) {
+  if (!rawIp) return true;
+  const ip = String(rawIp).trim().replace(/^\[|\]$/g, '');
   if (!ip) return true;
+
   if (net.isIPv4(ip)) {
     const parts = ip.split('.').map(Number);
     if (parts[0] === 0 || parts[0] === 10 || parts[0] === 127) return true;
     if (parts[0] === 169 && parts[1] === 254) return true;
     if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
     if (parts[0] === 192 && parts[1] === 168) return true;
-    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
-    if (parts[0] >= 224) return true;
+    if (parts[0] === 192 && parts[1] === 0 && (parts[2] === 0 || parts[2] === 2)) return true; // IETF / TEST-NET-1
+    if (parts[0] === 198 && (parts[1] === 18 || parts[1] === 19)) return true; // Benchmark
+    if (parts[0] === 198 && parts[1] === 51 && parts[2] === 100) return true; // TEST-NET-2
+    if (parts[0] === 203 && parts[1] === 0 && parts[2] === 113) return true; // TEST-NET-3
+    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true; // CGNAT
+    if (parts[0] >= 224) return true; // Multicast & reserved
     return false;
   }
+
   if (net.isIPv6(ip)) {
     const lower = ip.toLowerCase();
-    if (lower === '::1' || lower === '::' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80')) {
+    // Loopback, unspecified, IPv4-compatible (::a.b.c.d)
+    if (lower === '::1' || lower === '::') return true;
+    if (/^::\d+\.\d+\.\d+\.\d+$/.test(lower)) return true;
+    // IPv4-mapped IPv6 (::ffff:127.0.0.1 OR ::ffff:7f00:1)
+    if (lower.startsWith('::ffff:')) {
+      const rest = lower.slice(7);
+      if (net.isIPv4(rest)) return isPrivateOrReservedIp(rest);
+      const hexParts = rest.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+          const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+          return isPrivateOrReservedIp(v4);
+        }
+      }
       return true;
     }
-    if (lower.startsWith('::ffff:')) {
-      return isPrivateOrReservedIp(lower.slice(7));
+    // ULA (fc00::/7), Link-local (fe80::/10 = fe80..febf), Multicast (ff00::/8)
+    if (/^(fc|fd|ff)[0-9a-f]{2}:/.test(lower) || /^fe[89ab][0-9a-f]:/.test(lower)) return true;
+    // 6to4 (2002::/16), Teredo (2001:0::/32), Documentation (2001:db8::/32), NAT64 (64:ff9b::/96)
+    if (
+      lower.startsWith('2002:') ||
+      lower.startsWith('2001:0:') ||
+      lower.startsWith('2001::') ||
+      lower.startsWith('2001:db8:') ||
+      lower.startsWith('64:ff9b:') ||
+      lower.startsWith('0064:ff9b:') ||
+      lower.startsWith('100::')
+    ) {
+      return true;
     }
     return false;
   }
@@ -192,52 +234,100 @@ async function assertPublicHttpUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { allowed: false, reason: `Unsupported protocol (${parsed.protocol})` };
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
     return { allowed: false, reason: 'Blocked private host' };
   }
-  if (net.isIP(host)) {
+  const ipVersion = net.isIP(host);
+  if (ipVersion) {
     if (isPrivateOrReservedIp(host)) return { allowed: false, reason: 'Blocked private IP' };
-    return { allowed: true, parsed };
+    return { allowed: true, parsed, pinnedIp: host, family: ipVersion };
   }
   try {
     const addrs = await dns.lookup(host, { all: true });
     if (!addrs.length || addrs.some((a) => isPrivateOrReservedIp(a.address))) {
       return { allowed: false, reason: 'Resolves to private/reserved IP' };
     }
-    return { allowed: true, parsed };
+    return {
+      allowed: true,
+      parsed,
+      pinnedIp: addrs[0].address,
+      family: addrs[0].family || net.isIP(addrs[0].address) || 4,
+    };
   } catch {
     return { allowed: false, reason: 'DNS lookup failed' };
   }
+}
+
+function sanitizeNetworkError(err) {
+  const code = err?.code || '';
+  if (err?.name === 'AbortError' || code === 'ETIMEDOUT' || err?.message === 'TIMEOUT') {
+    return 'Timed out';
+  }
+  if (code === 'ECONNREFUSED') return 'Connection refused';
+  if (code === 'ENOTFOUND') return 'Host not found';
+  if (code === 'ECONNRESET') return 'Connection reset';
+  if (code.startsWith('ERR_TLS') || code.includes('CERT')) return 'TLS certificate error';
+  return 'Connection failed';
 }
 
 async function probeSingleUrl(url, timeoutMs = 6000) {
   const start = Date.now();
   const MAX_REDIRECTS = 5;
 
-  const doFetchHop = async (targetUrl, method) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(targetUrl, {
-        method,
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'MARC-Workbench-LinkChecker/1.0 (+library-catalog-audit)',
-          ...(method === 'GET' ? { Range: 'bytes=0-1023' } : {}),
+  // Uses DNS-pinned http/https request so TOCTOU DNS rebinding cannot redirect a validated hostname to localhost.
+  const doFetchHop = (parsedUrl, method, pinnedIp, family) =>
+    new Promise((resolve, reject) => {
+      const isHttps = parsedUrl.protocol === 'https:';
+      const transport = isHttps ? https : http;
+      const bareHost = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+      const port = parsedUrl.port ? parseInt(parsedUrl.port, 10) : isHttps ? 443 : 80;
+      const reqPath = `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`;
+
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(arg);
+      };
+
+      const req = transport.request(
+        {
+          host: bareHost,
+          port,
+          path: reqPath,
+          method,
+          servername: isHttps && !net.isIP(bareHost) ? bareHost : undefined,
+          lookup: (_h, opts, cb) => {
+            if (typeof opts === 'function') return opts(null, pinnedIp, family);
+            if (opts && opts.all) return cb(null, [{ address: pinnedIp, family }]);
+            return cb(null, pinnedIp, family);
+          },
+          headers: {
+            Host: parsedUrl.host,
+            'User-Agent': 'MARC-Workbench-LinkChecker/1.0 (+library-catalog-audit)',
+            Accept: '*/*',
+            ...(method === 'GET' ? { Range: 'bytes=0-1023' } : {}),
+          },
         },
-      });
-      try {
-        await res.body?.cancel();
-      } catch {
-        // ignore
-      }
-      return res;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+        (res) => {
+          const status = res.statusCode || 0;
+          const statusText = res.statusMessage || '';
+          const location = res.headers.location || '';
+          res.resume();
+          res.destroy();
+          done(resolve, { status, statusText, location });
+        },
+      );
+
+      const timer = setTimeout(() => {
+        req.destroy(Object.assign(new Error('TIMEOUT'), { name: 'AbortError' }));
+      }, timeoutMs);
+
+      req.on('error', (err) => done(reject, err));
+      req.end();
+    });
 
   const fetchWithSafeRedirects = async (initialUrl, method) => {
     let currentUrl = initialUrl;
@@ -246,9 +336,9 @@ async function probeSingleUrl(url, timeoutMs = 6000) {
       if (!check.allowed) {
         return { blocked: true, reason: check.reason, finalUrl: currentUrl };
       }
-      const res = await doFetchHop(currentUrl, method);
+      const res = await doFetchHop(check.parsed, method, check.pinnedIp, check.family);
       if (res.status >= 300 && res.status < 400) {
-        const loc = res.headers.get('location');
+        const loc = res.location;
         if (!loc) return { res, finalUrl: currentUrl };
         try {
           currentUrl = new URL(loc, currentUrl).toString();
@@ -308,12 +398,13 @@ async function probeSingleUrl(url, timeoutMs = 6000) {
       note: outcome.note || res.statusText || '',
     };
   } catch (err) {
+    const isTimeout = err?.name === 'AbortError' || err?.message === 'TIMEOUT';
     return {
       status: 0,
-      state: err?.name === 'AbortError' ? 'timeout' : 'broken',
+      state: isTimeout ? 'timeout' : 'broken',
       finalUrl: url,
       latencyMs: Date.now() - start,
-      note: err?.name === 'AbortError' ? 'Timed out' : err?.message || 'Connection failed',
+      note: sanitizeNetworkError(err),
     };
   }
 }

@@ -50,9 +50,10 @@ function stripCopySuffix(clean) {
 
 function guessColumnMapping(columnName) {
   const clean = String(columnName || '').trim();
-  // Direct MARC header like "245$a", "952$p_2", "952#2$p", "952$a (2)", "952 p", "952 p_2", "001"
+  // Direct MARC header MUST be 3 numeric digits (e.g. "245$a", "952$p_2", "952#2$p", "952 p", "001")
+  // or explicit "LDR" — NEVER match 3-letter words like "DOI", "URL", "DDC", "Qty", "Vol", "Pub"!
   const direct = clean.match(
-    /^([0-9A-Za-z]{3})(?:#(\d+))?(?:(?:\$([0-9A-Za-z]))|(?:\s+([0-9A-Za-z])))?(?:\s*(?:_\d+|\(\d+\)|(?:copy|item)\s*#?\d+))?$/i,
+    /^(\d{3})(?:#(\d+))?(?:(?:\$([0-9A-Za-z]))|(?:\s+([0-9A-Za-z])))?(?:\s*(?:_\d+|\(\d+\)|(?:copy|item)\s*#?\d+))?$/i,
   );
   if (direct) {
     const [, tag, , dollarSf, spaceSf] = direct;
@@ -443,7 +444,7 @@ export async function buildMarcFromDelimitedMapping(
     : allRawItems;
 
   // Map duplicate group items' rowIndex to the surviving working list index when deduplicate is ON
-  // so clicking "View" in Duplicates Inspector never jumps out-of-bounds or onto the wrong record!
+  // while preserving each member's unique `origIndex` for React keys, row labels & CSV audit reports.
   if (deduplicate && Array.isArray(dupInfo.duplicateGroups)) {
     const workingIdxByOrig = new Map(workingItems.map((it, wIdx) => [it.origIdx, wIdx]));
     for (const grp of dupInfo.duplicateGroups) {
@@ -452,7 +453,10 @@ export async function buildMarcFromDelimitedMapping(
         ? workingIdxByOrig.get(survivorItem.origIndex ?? survivorItem.rowIndex)
         : 0;
       for (const it of grp.items) {
-        const mapped = workingIdxByOrig.get(it.origIndex ?? it.rowIndex);
+        const orig = it.origIndex ?? it.rowIndex;
+        it.origIndex = orig;
+        const mapped = workingIdxByOrig.get(orig);
+        it.droppedByDedup = mapped === undefined;
         it.rowIndex = mapped !== undefined ? mapped : survivorWorkingIdx;
       }
       grp.recommendedKeepIndex = survivorWorkingIdx;
@@ -585,15 +589,17 @@ export async function buildMarcFromDelimitedMapping(
     const copiesPerRecord = Math.min(50, Math.max(1, parseInt(String(koha952Cfg.copiesPerRecord || '1'), 10) || 1));
     const onlyIfMissing = koha952Cfg.onlyIfMissing !== false;
 
-    // Count exact prior barcode consumptions across surviving workingItems before this page's first item
-    // so Page 2+ preview barcodes match export 1:1 even when onlyIfMissing skips rows or filters are active!
+    // Count exact prior barcode consumptions across surviving (and filter-matched) items before this page
+    // so Page 2+ preview barcodes match export 1:1 even when search/year filters or onlyIfMissing are active!
     let effectiveStart = baseStart;
     if (previewLimit > 0 && (barcodeMode === 'sequential' || barcodeMode === 'perRecordCopy') && sliceItems.length > 0) {
-      const firstWorkingIdx = rowIndices[0] ?? 0;
+      const workingIdxByItem = new Map(workingItems.map((it, idx) => [it, idx]));
+      const priorItems = filteredItems.slice(0, safeOffset);
       let consumedPrior = 0;
-      for (let wi = 0; wi < firstWorkingIdx; wi += 1) {
-        if (deletedSet.has(wi)) continue;
-        const f952s = (workingItems[wi]?.rec?.fields || []).filter((f) => f.tag === '952');
+      for (const priorItem of priorItems) {
+        const wi = workingIdxByItem.get(priorItem);
+        if (wi !== undefined && deletedSet.has(wi)) continue;
+        const f952s = (priorItem?.rec?.fields || []).filter((f) => f.tag === '952');
         if (actionMode === 'add') {
           if (onlyIfMissing && f952s.length > 0) continue;
           consumedPrior += barcodeMode === 'sequential' ? copiesPerRecord : 1;
@@ -644,6 +650,9 @@ export async function buildMarcFromDelimitedMapping(
               ? 0
               : 5,
         barcodeCopySeparator: koha952Cfg.barcodeCopySeparator || '-C',
+        barcodeFixedValue: koha952Cfg.barcodeFixedValue || '',
+        barcodeSourceField: koha952Cfg.barcodeSourceField || '001',
+        barcodeList: koha952Cfg.barcodeList || '',
         copiesPerRecord,
         autoCopyNumber: Boolean(koha952Cfg.autoCopyNumber),
         autoPriceFrom020c: Boolean(koha952Cfg.autoPriceFrom020c),

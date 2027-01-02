@@ -151,12 +151,17 @@ export default function HoverTip({
 
     // Position on next animation frame after portal mounts
     const raf = window.requestAnimationFrame(position);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') hide();
+    };
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.cancelAnimationFrame(raf);
       window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [open, side, hide]);
 

@@ -72,12 +72,24 @@ export function createUpload({
   maxFiles = MAX_BATCH_FILES,
   maxFileSize = MAX_FILE_SIZE_BYTES,
   fieldSize = 25 * 1024 * 1024,
+  fields = 50,
 } = {}) {
   return multer({
     storage,
-    limits: { fileSize: maxFileSize, files: maxFiles, fieldSize },
+    limits: { fileSize: maxFileSize, files: maxFiles, fieldSize, fields },
     fileFilter,
   });
+}
+
+/**
+ * Masks unexpected 5xx error internals in production so OS paths / stack details never leak.
+ */
+export function safeErrorMessage(err, fallback = 'Internal server error.') {
+  const status = err?.status || err?.statusCode || 500;
+  if (status >= 500 && process.env.NODE_ENV === 'production') {
+    return fallback;
+  }
+  return err?.message || fallback;
 }
 
 /**

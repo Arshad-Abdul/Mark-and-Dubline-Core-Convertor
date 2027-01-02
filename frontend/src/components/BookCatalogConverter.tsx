@@ -703,7 +703,7 @@ export default function BookCatalogConverter({ onRecordHistory }: BookCatalogCon
                         value={currentSrc}
                         onChange={(e) => handleMappingChange(key, e.target.value)}
                         disabled={detectedCols.length === 0}
-                        className="flex-1 min-w-0 rounded border border-[#D4D0C5] dark:border-[#343A46] bg-white dark:bg-[#181B21] px-2 py-1 text-xs text-zinc-800 dark:text-zinc-200 font-mono focus:outline-none focus:ring-1 focus:ring-[#1B365D] dark:focus:ring-blue-400 disabled:opacity-50"
+                        className="flex-1 min-w-0 rounded border border-[#D4D0C5] dark:border-[#343A46] bg-white dark:bg-[#181B21] px-2 py-1 text-xs text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-[#1B365D] dark:focus:ring-blue-400 disabled:opacity-50"
                       >
                         <option value="">(None / Blank)</option>
                         {detectedCols.map((col) => (

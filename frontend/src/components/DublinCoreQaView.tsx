@@ -17,6 +17,7 @@ import HoverTip from './HoverTip';
 interface DublinCoreQaViewProps {
   summary?: DcQaSummary;
   issues?: DcQaIssue[];
+  flaggedByKind?: Record<string, number[]>;
   truncated?: boolean;
   deletedIndices: Set<number>;
   onDeleteIndices: (indices: number[]) => void;
@@ -48,6 +49,7 @@ function csvEscape(v: unknown): string {
 export default function DublinCoreQaView({
   summary,
   issues = [],
+  flaggedByKind,
   truncated = false,
   deletedIndices,
   onDeleteIndices,
@@ -63,6 +65,7 @@ export default function DublinCoreQaView({
 
   const filteredIssues = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
+    const qNum = q.replace(/^#/, '');
     return issues.filter((it) => {
       if (effectiveKind !== 'ALL' && it.kind !== effectiveKind) return false;
       if (!q) return true;
@@ -70,18 +73,32 @@ export default function DublinCoreQaView({
         it.title.toLowerCase().includes(q) ||
         it.field.toLowerCase().includes(q) ||
         it.message.toLowerCase().includes(q) ||
-        String(it.rowIndex + 1) === q
+        (qNum !== '' && String(it.rowIndex + 1) === qNum)
       );
     });
   }, [effectiveKind, issues, searchTerm]);
 
   const flaggedActiveRows = useMemo(() => {
     const set = new Set<number>();
+    if (!searchTerm.trim() && flaggedByKind) {
+      if (effectiveKind === 'ALL') {
+        for (const list of Object.values(flaggedByKind)) {
+          for (const idx of list) {
+            if (!deletedIndices.has(idx)) set.add(idx);
+          }
+        }
+      } else {
+        for (const idx of flaggedByKind[effectiveKind] || []) {
+          if (!deletedIndices.has(idx)) set.add(idx);
+        }
+      }
+      return Array.from(set);
+    }
     for (const it of filteredIssues) {
       if (!deletedIndices.has(it.rowIndex)) set.add(it.rowIndex);
     }
     return Array.from(set);
-  }, [deletedIndices, filteredIssues]);
+  }, [deletedIndices, effectiveKind, filteredIssues, flaggedByKind, searchTerm]);
 
   const handleDownloadCsv = () => {
     if (issues.length === 0) return;
@@ -220,10 +237,11 @@ export default function DublinCoreQaView({
           <Search className="h-3 w-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            aria-label="Filter QA issues"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Filter QA issues…"
-            className="pl-6 pr-2 py-0.5 w-44 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+            className="pl-6 pr-2 py-0.5 w-44 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
           />
         </div>
       </div>
@@ -321,7 +339,7 @@ export default function DublinCoreQaView({
                           }
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                             isDeleted
-                              ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                              ? 'border border-emerald-600/60 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                               : 'border border-rose-200 dark:border-rose-900/70 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                           }`}
                         >

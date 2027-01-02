@@ -895,6 +895,7 @@ export async function mergeModuleFilesApi(
   files: File[],
 ): Promise<{
   file: File;
+  sessionId: string;
   fileCount: number;
   recordCount: number;
   perFile: Array<{ filename: string; records: number }>;
@@ -919,6 +920,7 @@ export async function mergeModuleFilesApi(
   );
   const fileCount = Number(res.headers.get('X-File-Count') || String(files.length));
   const recordCount = Number(res.headers.get('X-Record-Count') || '0');
+  const sessionId = res.headers.get('X-Session-Id') || '';
   let perFile: Array<{ filename: string; records: number }> = [];
   const rawBreakdown = res.headers.get('X-Merged-Breakdown');
   if (rawBreakdown) {
@@ -932,7 +934,7 @@ export async function mergeModuleFilesApi(
   const mergedFile = new File([blob], filename, {
     type: blob.type || (moduleName === 'citations' ? 'text/plain;charset=utf-8' : 'text/csv;charset=utf-8'),
   });
-  return { file: mergedFile, fileCount, recordCount, perFile };
+  return { file: mergedFile, sessionId, fileCount, recordCount, perFile };
 }
 
 export interface MarcDuplicateScanResult {

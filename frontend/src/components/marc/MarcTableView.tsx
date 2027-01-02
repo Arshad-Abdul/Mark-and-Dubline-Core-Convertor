@@ -13,6 +13,13 @@ export default function MarcTableView({
   activeIndex,
   onSelectRow,
 }: MarcTableViewProps) {
+  if (preview.recordCount === 0 || preview.rows.length === 0) {
+    return (
+      <div className="h-full flex items-center justify-center p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+        No active records to display in Table view. Restore deleted records or adjust your filters.
+      </div>
+    );
+  }
   return (
     <div className="h-full overflow-auto">
       <table className="w-full border-collapse text-left text-xs">
@@ -38,7 +45,7 @@ export default function MarcTableView({
                   key={idx}
                   className="py-1 px-2.5 font-normal italic text-[11px] text-zinc-500 border-r border-b border-[#E5E5E5] dark:border-[#262B33] whitespace-nowrap"
                 >
-                  {idx === 0 ? '' : lbl}
+                  {idx === 0 && lbl.startsWith('↳') ? 'Record Leader' : lbl}
                 </th>
               ))}
             </tr>

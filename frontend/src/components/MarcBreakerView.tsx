@@ -220,6 +220,7 @@ export default function MarcBreakerView({
 }: MarcBreakerViewProps) {
   const [editorMode, setEditorMode] = useState<'structured' | 'raw'>('structured');
   const [structured, setStructured] = useState<ParsedRecord>(() => parseMrkToStructured(mrkText));
+  const [syncedMrk, setSyncedMrk] = useState(mrkText);
   const [structuredDirty, setStructuredDirty] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [expandedFieldId, setExpandedFieldId] = useState<string | null>(null);
@@ -227,6 +228,16 @@ export default function MarcBreakerView({
   const [rawEditing, setRawEditing] = useState(false);
   const [rawDraft, setRawDraft] = useState(mrkText);
   const [copied, setCopied] = useState(false);
+
+  // Sync smoothly when parent updates mrkText (Save, Revert, Enrich, Batch Op) WITHOUT unmounting editorMode/helpers/scroll
+  if (mrkText !== syncedMrk) {
+    setSyncedMrk(mrkText);
+    setStructured(parseMrkToStructured(mrkText));
+    setRawDraft(mrkText);
+    setStructuredDirty(false);
+    setRawEditing(false);
+    setValidationError(null);
+  }
 
   const isDirty = structuredDirty || (rawEditing && rawDraft !== mrkText);
 
@@ -356,8 +367,29 @@ export default function MarcBreakerView({
           return { ...f, subfields: nextSfs };
         }
         const idxA = nextSfs.findIndex((s) => s.code === 'a');
-        if (idxA >= 0) nextSfs[idxA].value = hit.label;
-        else nextSfs.unshift({ id: generateId(), code: 'a', value: hit.label });
+        if (f.tag === '100' || f.tag === '700') {
+          const hasSubD = nextSfs.some((s) => s.code === 'd' && s.value.trim());
+          // Avoid duplicating birth/death dates when $d already exists on this author field
+          const cleanName = hasSubD
+            ? hit.label.replace(/,?\s*\d{4}-(?:\d{4})?\.?$/, '').trim() || hit.label
+            : hit.label;
+          if (idxA >= 0) nextSfs[idxA].value = cleanName;
+          else nextSfs.unshift({ id: generateId(), code: 'a', value: cleanName });
+        } else if ((f.tag === '650' || f.tag === '651') && hit.label.includes('--')) {
+          // Split LC `--` subdivisions cleanly into $a and $x (replacing stale subdivisions instead of duplicating them)
+          const parts = hit.label.split('--').map((p) => p.trim()).filter(Boolean);
+          const keptMeta = nextSfs.filter((s) => !['a', 'x', 'z', 'y', 'v'].includes(s.code));
+          const rebuilt = [
+            { id: generateId(), code: 'a', value: parts[0] },
+            ...parts.slice(1).map((p) => ({ id: generateId(), code: 'x', value: p })),
+            ...keptMeta,
+          ];
+          nextSfs.length = 0;
+          nextSfs.push(...rebuilt);
+        } else {
+          if (idxA >= 0) nextSfs[idxA].value = hit.label;
+          else nextSfs.unshift({ id: generateId(), code: 'a', value: hit.label });
+        }
 
         let nextInd2 = f.ind2;
         let finalSfs = nextSfs;
@@ -393,10 +425,14 @@ export default function MarcBreakerView({
   };
 
   const handleApplyStructured = useCallback(() => {
-    const invalid = structured.fields.find((f) => !/^[0-9A-Za-z]{3}$/.test(f.tag.trim()));
+    const invalid = structured.fields.find(
+      (f) => !/^[0-9A-Za-z]{3}$/.test(f.tag.trim()) || f.tag.trim().toUpperCase() === 'LDR',
+    );
     if (invalid) {
       setValidationError(
-        `Invalid MARC tag "${invalid.tag || '(empty)'}". Every field tag must be exactly 3 letters/digits (e.g. 100, 700, 856).`,
+        invalid.tag.trim().toUpperCase() === 'LDR'
+          ? 'Use the dedicated =LDR row at the top of Breaker to edit the Record Leader instead of a data field tag.'
+          : `Invalid MARC tag "${invalid.tag || '(empty)'}". Every field tag must be exactly 3 letters/digits (e.g. 100, 700, 856).`,
       );
       setExpandedFieldId(invalid.id);
       return;
@@ -452,7 +488,7 @@ export default function MarcBreakerView({
     if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        if (editorMode === 'structured' && structuredDirty) {
+        if ((editorMode === 'structured' || !rawEditing) && structuredDirty) {
           e.preventDefault();
           handleApplyStructured();
         } else if (editorMode === 'raw' && rawEditing) {
@@ -489,8 +525,9 @@ export default function MarcBreakerView({
           ...patch,
           isControl: nextIsControl,
           value: preservedControlValue,
-          subfields:
-            !nextIsControl && f.subfields.length === 0
+          subfields: nextIsControl
+            ? []
+            : f.subfields.length === 0
               ? [{ id: generateId(), code: 'a', value: f.value }]
               : f.subfields,
         };
@@ -541,6 +578,16 @@ export default function MarcBreakerView({
   const [armedSf, setArmedSf] = useState<{ fieldId: string; idx: number } | null>(null);
   const [dragSf, setDragSf] = useState<{ fieldId: string; idx: number } | null>(null);
   const [overSfIdx, setOverSfIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (armedFieldIdx === null && armedSf === null) return;
+    const reset = () => {
+      setArmedFieldIdx(null);
+      setArmedSf(null);
+    };
+    window.addEventListener('mouseup', reset);
+    return () => window.removeEventListener('mouseup', reset);
+  }, [armedFieldIdx, armedSf]);
   const [showLdrHelper, setShowLdrHelper] = useState(false);
   const [open008FieldId, setOpen008FieldId] = useState<string | null>(null);
 
@@ -674,7 +721,12 @@ export default function MarcBreakerView({
   };
 
   const handleCopy = async () => {
-    const textToCopy = structuredDirty ? serializeStructuredToMrk(structured) : mrkText;
+    const textToCopy =
+      editorMode === 'raw' && rawEditing
+        ? rawDraft
+        : structuredDirty
+          ? serializeStructuredToMrk(structured)
+          : mrkText;
     const ok = await copyToClipboard(textToCopy);
     if (ok) {
       setCopied(true);
@@ -694,9 +746,19 @@ export default function MarcBreakerView({
             <button
               type="button"
               onClick={() => {
-                if (rawEditing && rawDraft !== mrkText) {
+                if (rawEditing) {
+                  const hasValidLine = rawDraft
+                    .split(/\r?\n/)
+                    .some((l) => /^=[0-9A-Za-z]{3}(?:\s|$)/.test(l.trimEnd()));
+                  if (!hasValidLine) {
+                    setValidationError(
+                      'Raw MARC text has no valid =TAG lines. Fix it or click Cancel before switching to Structured mode.',
+                    );
+                    return;
+                  }
                   setStructured(parseMrkToStructured(rawDraft));
-                  setStructuredDirty(true);
+                  setStructuredDirty(rawDraft !== mrkText);
+                  setValidationError(null);
                 }
                 setEditorMode('structured');
                 setRawEditing(false);
@@ -726,7 +788,8 @@ export default function MarcBreakerView({
           </div>
 
           <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-            Record #{recordIndex + 1} · {structured.fields.length} fields
+            Record #{recordIndex + 1} · {structured.fields.length}{' '}
+            {structured.fields.length === 1 ? 'field' : 'fields'}
             {isManuallyEdited && (
               <span className="text-[#B45309] dark:text-[#FBBF24] font-medium"> · edited</span>
             )}
@@ -794,7 +857,7 @@ export default function MarcBreakerView({
                 type="button"
                 disabled={isEnriching}
                 onClick={onEnrichRecord}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] disabled:opacity-45 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] dark:hover:text-blue-300 disabled:opacity-45 cursor-pointer"
               >
                 {isEnriching ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -848,7 +911,7 @@ export default function MarcBreakerView({
             </button>
           )}
 
-          {editorMode === 'structured' && structuredDirty && (
+          {(editorMode === 'structured' || !rawEditing) && structuredDirty && (
             <>
               <button
                 type="button"
@@ -970,7 +1033,7 @@ export default function MarcBreakerView({
                 aria-label="MARC Leader"
                 value={structured.leader}
                 onChange={(e) => mutateStructured((prev) => ({ ...prev, leader: e.target.value }))}
-                className="flex-1 min-w-[200px] font-mono text-xs px-2 py-1 rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                className="flex-1 min-w-[200px] font-mono text-xs px-2 py-1 rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
               />
               <span
                 className={`font-mono text-[11px] shrink-0 tabular-nums ${
@@ -1020,7 +1083,7 @@ export default function MarcBreakerView({
                   <button
                     type="button"
                     onClick={handleCreateAuto008}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 text-[11px] font-mono font-semibold shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-[11px] font-mono font-semibold shrink-0 cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
                     <span>008</span>
@@ -1353,6 +1416,7 @@ export default function MarcBreakerView({
                       onKeyDown={(e) => {
                         if (e.altKey && e.key === 'ArrowUp' && idx > 0) {
                           e.preventDefault();
+                          e.stopPropagation();
                           handleReorderField(idx, idx - 1);
                         } else if (
                           e.altKey &&
@@ -1360,6 +1424,7 @@ export default function MarcBreakerView({
                           idx < structured.fields.length - 1
                         ) {
                           e.preventDefault();
+                          e.stopPropagation();
                           handleReorderField(idx, idx + 1);
                         }
                       }}
@@ -1502,7 +1567,7 @@ export default function MarcBreakerView({
                         type="button"
                         onClick={() => handleUpdateField(field.id, { tag: '700' })}
                         title="100 is non-repeatable in MARC21 — change this occurrence to 700"
-                        className="px-1.5 py-0.5 text-[11px] font-mono font-semibold rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer"
+                        className="px-1.5 py-0.5 text-[11px] font-mono font-semibold rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 cursor-pointer"
                       >
                         → 700
                       </button>
@@ -1513,7 +1578,7 @@ export default function MarcBreakerView({
                         type="button"
                         onClick={() => handleAddSubfieldToField(field.id)}
                         title={`Add subfield to =${field.tag}${total > 1 ? ` #${occ}` : ''}`}
-                        className="px-1.5 py-0.5 text-[11px] font-mono font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer"
+                        className="px-1.5 py-0.5 text-[11px] font-mono font-medium rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-700 dark:text-zinc-300 hover:border-[#0F4C81] hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
                       >
                         + $
                       </button>
@@ -2052,6 +2117,7 @@ export default function MarcBreakerView({
                               onKeyDown={(e) => {
                                 if (e.altKey && e.key === 'ArrowUp' && sfIdx > 0) {
                                   e.preventDefault();
+                                  e.stopPropagation();
                                   handleReorderSubfield(field.id, sfIdx, sfIdx - 1);
                                 } else if (
                                   e.altKey &&
@@ -2059,6 +2125,7 @@ export default function MarcBreakerView({
                                   sfIdx < field.subfields.length - 1
                                 ) {
                                   e.preventDefault();
+                                  e.stopPropagation();
                                   handleReorderSubfield(field.id, sfIdx, sfIdx + 1);
                                 }
                               }}
@@ -2180,7 +2247,7 @@ export default function MarcBreakerView({
           onChange={(e) => setRawDraft(e.target.value)}
           spellCheck={false}
           aria-label={`Edit MARC record ${recordIndex + 1} raw text`}
-          className="flex-1 w-full p-4 font-mono text-xs leading-[1.65] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
+          className="flex-1 w-full p-4 font-mono text-xs leading-[1.65] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400"
         />
       ) : (
         /* MODE 2B: SYNTAX-HIGHLIGHTED RAW VIEWER */

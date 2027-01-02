@@ -7,6 +7,7 @@ import {
   createUpload,
   encodeWarningsHeader,
   fileFilter,
+  safeErrorMessage,
   setDownloadHeaders,
   storage,
 } from '../lib/httpUtils.js';
@@ -116,7 +117,7 @@ router.post('/', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Conversion failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Conversion failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

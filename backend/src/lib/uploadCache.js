@@ -10,6 +10,10 @@ const CACHE_TTL_MS = Math.max(
 );
 const CACHE_MAX_BYTES =
   Math.max(50, parseInt(process.env.SESSION_CACHE_MAX_MB || '500', 10) || 500) * 1024 * 1024;
+const CACHE_MAX_SESSIONS = Math.max(
+  20,
+  parseInt(process.env.SESSION_CACHE_MAX_ENTRIES || '120', 10) || 120,
+);
 const ORPHAN_TMP_AGE_MS = 60 * 60 * 1000; // 1 hour
 
 const SESSION_ID_RE = /^[a-f0-9]{32}$/;
@@ -17,6 +21,7 @@ const SESSION_ID_RE = /^[a-f0-9]{32}$/;
 // sessionId -> { filePath, originalname, inputFormat, size, lastAccess }
 const sessions = new Map();
 let totalCachedBytes = 0;
+let reservedBytes = 0;
 let initialized = false;
 
 async function safeUnlink(filePath) {
@@ -36,10 +41,20 @@ async function evictSession(sessionId) {
 }
 
 async function enforceQuota(incomingBytes = 0) {
-  if (totalCachedBytes + incomingBytes <= CACHE_MAX_BYTES) return;
+  if (
+    totalCachedBytes + reservedBytes + incomingBytes <= CACHE_MAX_BYTES &&
+    sessions.size < CACHE_MAX_SESSIONS
+  ) {
+    return;
+  }
   const ordered = [...sessions.entries()].sort((a, b) => a[1].lastAccess - b[1].lastAccess);
   for (const [sid] of ordered) {
-    if (totalCachedBytes + incomingBytes <= CACHE_MAX_BYTES) break;
+    if (
+      totalCachedBytes + reservedBytes + incomingBytes <= CACHE_MAX_BYTES &&
+      sessions.size < CACHE_MAX_SESSIONS
+    ) {
+      break;
+    }
     await evictSession(sid);
   }
 }
@@ -106,21 +121,25 @@ export async function initUploadCache() {
 export async function storeSessionBuffer(buffer, { originalname, inputFormat }) {
   await fs.mkdir(CACHE_DIR, { recursive: true });
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-  await enforceQuota(buf.length);
+  reservedBytes += buf.length;
+  try {
+    await enforceQuota(0);
+    const sessionId = crypto.randomBytes(16).toString('hex');
+    const filePath = path.join(CACHE_DIR, `marc-wb-${sessionId}.bin`);
+    await fs.writeFile(filePath, buf);
 
-  const sessionId = crypto.randomBytes(16).toString('hex');
-  const filePath = path.join(CACHE_DIR, `marc-wb-${sessionId}.bin`);
-  await fs.writeFile(filePath, buf);
-
-  sessions.set(sessionId, {
-    filePath,
-    originalname: String(originalname || 'upload.mrk'),
-    inputFormat,
-    size: buf.length,
-    lastAccess: Date.now(),
-  });
-  totalCachedBytes += buf.length;
-  return sessionId;
+    sessions.set(sessionId, {
+      filePath,
+      originalname: String(originalname || 'upload.mrk'),
+      inputFormat,
+      size: buf.length,
+      lastAccess: Date.now(),
+    });
+    totalCachedBytes += buf.length;
+    return sessionId;
+  } finally {
+    reservedBytes = Math.max(0, reservedBytes - buf.length);
+  }
 }
 
 /**
@@ -162,4 +181,13 @@ export async function deleteSessionBuffer(sessionId) {
   if (!sessions.has(clean)) return false;
   await evictSession(clean);
   return true;
+}
+
+/**
+ * Evicts and deletes all active session cache files (called during graceful shutdown).
+ */
+export async function clearAllSessions() {
+  for (const sid of [...sessions.keys()]) {
+    await evictSession(sid);
+  }
 }

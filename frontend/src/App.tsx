@@ -1,18 +1,78 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, BookOpen, History as HistoryIcon, Moon, Sun } from 'lucide-react';
 import MarcConverter from './components/MarcConverter';
 import DelimitedToMarcConverter from './components/DelimitedToMarcConverter';
 import ScopusConverter from './components/ScopusConverter';
 import WosConverter from './components/WosConverter';
 import CitationConverter from './components/CitationConverter';
-import GuidePage from './components/GuidePage';
 import History from './components/History';
 import HoverTip from './components/HoverTip';
 import { checkHealth } from './api';
 import { DEFAULT_SERVER_LIMITS } from './constants/csvEncoding';
 import type { AppMode, HistoryEntry, ServerLimits } from './types';
 
+const GuidePage = lazy(() => import('./components/GuidePage'));
 const BookCatalogConverter = lazy(() => import('./components/BookCatalogConverter'));
+
+class WorkspaceErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return {
+      hasError: true,
+      message: error?.message || 'An unexpected UI error occurred.',
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Workspace render error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="h-full flex flex-col items-center justify-center p-6 text-center gap-3 bg-white dark:bg-[#141619]"
+        >
+          <AlertTriangle className="h-6 w-6 text-rose-600 dark:text-rose-400" />
+          <div className="max-w-md space-y-1">
+            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Workspace encountered an unexpected error
+            </h2>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400 font-mono break-words">
+              {this.state.message}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ hasError: false, message: '' })}
+              className="px-3 py-1.5 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+            >
+              Try Again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-3 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] text-zinc-700 dark:text-zinc-300 text-xs font-medium cursor-pointer"
+            >
+              Reload Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const HISTORY_KEY = 'marc-convertor-history-v2';
 const THEME_KEY = 'marc-convertor-theme';
@@ -22,10 +82,42 @@ const SHOW_BOOK_CATALOG = false as boolean;
 function loadHistory(): HistoryEntry[] {
   try {
     const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
-    return Array.isArray(raw) ? raw : [];
+    if (!Array.isArray(raw)) return [];
+    const validTools = new Set<string>(['marc', 'delimited', 'scopus', 'wos', 'citations', 'book']);
+    return raw
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx): HistoryEntry => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `hist-${idx}`,
+        tool: (validTools.has(String(item.tool)) ? String(item.tool) : 'marc') as AppMode,
+        filename: typeof item.filename === 'string' ? item.filename : 'Untitled',
+        outputFilename: typeof item.outputFilename === 'string' ? item.outputFilename : 'output',
+        outputLabel: typeof item.outputLabel === 'string' ? item.outputLabel : 'Export',
+        recordCount: Number.isFinite(Number(item.recordCount)) ? Number(item.recordCount) : 0,
+        warningsCount: Number.isFinite(Number(item.warningsCount)) ? Number(item.warningsCount) : 0,
+        timestamp:
+          Number.isFinite(Number(item.timestamp)) && Number(item.timestamp) > 0
+            ? Number(item.timestamp)
+            : Date.now(),
+      }))
+      .slice(0, 30);
   } catch {
     return [];
   }
+}
+
+function loadInitialTheme(): boolean {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    if (stored === 'dark') return true;
+    if (stored === 'light') return false;
+  } catch {
+    // Ignore storage access restrictions (private browsing / sandboxed iframes)
+  }
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
 }
 
 const ALL_TABS: readonly { id: AppMode; label: string; shortLabel: string; tip: string }[] = [
@@ -76,16 +168,15 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [apiOffline, setApiOffline] = useState(false);
   const [serverLimits, setServerLimits] = useState<ServerLimits>(DEFAULT_SERVER_LIMITS);
-  const [isDark, setIsDark] = useState(
-    () =>
-      localStorage.getItem(THEME_KEY) === 'dark' ||
-      (!localStorage.getItem(THEME_KEY) &&
-        window.matchMedia('(prefers-color-scheme: dark)').matches),
-  );
+  const [isDark, setIsDark] = useState(loadInitialTheme);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
-    localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    try {
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage quota or restricted-context errors
+    }
   }, [isDark]);
 
   useEffect(() => {
@@ -174,8 +265,8 @@ export default function App() {
                         : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white/50 dark:hover:bg-white/5'
                     }`}
                   >
-                    <span className="hidden md:inline">{label}</span>
-                    <span className="md:hidden">{shortLabel}</span>
+                    <span className="hidden lg:inline">{label}</span>
+                    <span className="lg:hidden">{shortLabel}</span>
                   </button>
                 </HoverTip>
               );
@@ -262,14 +353,23 @@ export default function App() {
 
       {/* Full-viewport active workspace (scrolls naturally on mobile/tablet; fixed desktop IDE on lg+) */}
       <main className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
-        {guideOpen && (
-          <div className="min-h-full lg:h-full">
-            <GuidePage
-              limits={serverLimits}
-              onNavigateModule={(nextMode) => handleSelectWorkspace(nextMode)}
-            />
-          </div>
-        )}
+        <WorkspaceErrorBoundary>
+          {guideOpen && (
+            <div className="min-h-full lg:h-full">
+              <Suspense
+                fallback={
+                  <div className="h-full flex items-center justify-center p-6 text-xs text-zinc-500 dark:text-zinc-400">
+                    Loading User Guide &amp; MARC21 Reference…
+                  </div>
+                }
+              >
+                <GuidePage
+                  limits={serverLimits}
+                  onNavigateModule={(nextMode) => handleSelectWorkspace(nextMode)}
+                />
+              </Suspense>
+            </div>
+          )}
         <div
           id="panel-marc"
           role="tabpanel"
@@ -343,6 +443,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
+        </WorkspaceErrorBoundary>
       </main>
 
       <History

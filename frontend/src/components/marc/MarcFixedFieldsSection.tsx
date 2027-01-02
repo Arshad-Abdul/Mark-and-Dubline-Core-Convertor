@@ -96,8 +96,10 @@ export default function MarcFixedFieldsSection({
             : '';
     const parts = [
       matLabel,
+      ldrStatus !== 'keep' ? `st=${ldrStatus}` : '',
       ldrEncoding === 'a' ? 'UTF-8' : ldrEncoding === ' ' ? 'MARC-8' : '',
-      ldrCatForm === 'i' ? 'RDA' : ldrCatForm === 'a' ? 'AACR2' : '',
+      ldrEncLevel !== 'keep' ? `enc=${ldrEncLevel === ' ' ? 'full' : ldrEncLevel}` : '',
+      ldrCatForm === 'i' ? 'RDA' : ldrCatForm === 'a' ? 'AACR2' : ldrCatForm !== 'keep' ? `form=${ldrCatForm}` : '',
     ].filter(Boolean);
     const scopeLabel =
       ldrScope === 'selected'
@@ -136,11 +138,19 @@ export default function MarcFixedFieldsSection({
     else if (formMode === ' ') summaryBits.push('Print');
     if (languageMode === 'fixed') summaryBits.push(`lang=${languageCode}`);
     else if (languageMode === 'auto') summaryBits.push('lang=auto');
+    if (pubStatus !== 'keep') summaryBits.push(`st=${pubStatus}`);
     if (date1Mode === 'auto') summaryBits.push('yr=auto');
     else if (date1Mode === 'fixed' && date1Value.trim()) summaryBits.push(`yr=${date1Value.trim()}`);
+    if (date2Mode === 'auto') summaryBits.push('d2=auto');
+    else if (date2Mode === 'fixed' && date2Value.trim()) summaryBits.push(`d2=${date2Value.trim()}`);
     if (natureOfContents !== 'keep' && natureOfContents !== 'clear') {
       summaryBits.push(`cont=${natureOfContents}`);
+    } else if (natureOfContents === 'clear') {
+      summaryBits.push('cont=clear');
     }
+    if (conference !== 'keep') summaryBits.push(`conf=${conference}`);
+    if (literaryForm !== 'keep') summaryBits.push(`lit=${literaryForm}`);
+    if (catalogingSource !== 'keep') summaryBits.push(`src=${catalogingSource === ' ' ? 'nat' : catalogingSource}`);
     const modeShort =
       f008Mode === 'missingOnly' ? 'missing' : f008Mode === 'rebuildAll' ? 'rebuild' : 'update';
     const scopeShort =
@@ -172,12 +182,12 @@ export default function MarcFixedFieldsSection({
   };
 
   const previewLdrString = (() => {
-    const s = ldrStatus === 'keep' ? 'n' : ldrStatus;
-    const t = ldrType === 'keep' ? 'a' : ldrType;
-    const b = ldrLevel === 'keep' ? 'm' : ldrLevel;
-    const e = ldrEncoding === 'keep' ? 'a' : ldrEncoding;
-    const el = ldrEncLevel === 'keep' ? ' ' : ldrEncLevel;
-    const cf = ldrCatForm === 'keep' ? 'i' : ldrCatForm;
+    const s = ldrStatus === 'keep' ? '*' : ldrStatus;
+    const t = ldrType === 'keep' ? '*' : ldrType;
+    const b = ldrLevel === 'keep' ? '*' : ldrLevel;
+    const e = ldrEncoding === 'keep' ? '*' : ldrEncoding;
+    const el = ldrEncLevel === 'keep' ? '*' : ldrEncLevel;
+    const cf = ldrCatForm === 'keep' ? '*' : ldrCatForm;
     return `00000${s}${t}${b} ${e}2200000${el}${cf} 4500`;
   })();
 
@@ -324,7 +334,7 @@ export default function MarcFixedFieldsSection({
                     <option value="keep">Keep existing</option>
                     {LDR_TYPE_OPTIONS.map((o) => (
                       <option key={o.code} value={o.code}>
-                        {o.code} — {o.label.slice(4, 24)}
+                        {o.label}
                       </option>
                     ))}
                   </select>
@@ -639,7 +649,7 @@ export default function MarcFixedFieldsSection({
                     <option value="auto">Auto (LDR/Year)</option>
                     {MARC_008_PUB_STATUS_OPTIONS.map((o) => (
                       <option key={o.code} value={o.code}>
-                        {o.code} — {o.label.slice(4, 22)}
+                        {o.label}
                       </option>
                     ))}
                   </select>

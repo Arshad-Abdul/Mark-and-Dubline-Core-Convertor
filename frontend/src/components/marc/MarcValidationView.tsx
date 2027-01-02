@@ -155,7 +155,7 @@ export default function MarcValidationView({
               onChange={(e) =>
                 setBatchSize(e.target.value as '10' | '25' | '50' | '100' | 'all')
               }
-              className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
+              className="px-1.5 py-1 text-[11px] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             >
               <option value="10">10 recs</option>
               <option value="25">25 recs</option>
@@ -303,7 +303,7 @@ export default function MarcValidationView({
           <button
             type="button"
             onClick={onCancelEnrich}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-white dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 hover:bg-rose-50 cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-rose-300 dark:border-rose-800 bg-white dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/80 cursor-pointer shrink-0"
           >
             <Square className="h-2.5 w-2.5 fill-current" />
             <span>Stop &amp; Keep Enriched</span>
@@ -324,7 +324,7 @@ export default function MarcValidationView({
             <CheckCircle2 className="h-5 w-5" />
             <span>
               No {kohaMode ? 'MARC21 or Koha framework' : 'validation'} warnings across{' '}
-              {preview.recordCount.toLocaleString()} records.
+              {preview.recordCount.toLocaleString()} {preview.recordCount === 1 ? 'record' : 'records'}.
             </span>
           </div>
         ) : (

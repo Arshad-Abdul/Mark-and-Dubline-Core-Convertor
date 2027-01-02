@@ -9,6 +9,7 @@ const parser = new XMLParser({
   parseTagValue: false,
   parseAttributeValue: false,
   trimValues: false,
+  maxNestedTags: 64,
 });
 
 // Strip illegal XML 1.0 control characters before entity escaping.
@@ -54,6 +55,12 @@ function collectMarcRecords(node, out = []) {
 // OAI-PMH <OAI-PMH><ListRecords><record><metadata><record>, and SRU responses) into canonical records.
 export function parseMarcXml(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
+  // Reject DTD / ENTITY declarations (prevents Billion Laughs / XXE expansion DoS; valid MARCXML never defines DTD entities)
+  if (/<!(?:ENTITY|DOCTYPE)\b/i.test(clean)) {
+    const err = new Error('XML DOCTYPE and ENTITY declarations are not permitted in MARCXML files.');
+    err.status = 400;
+    throw err;
+  }
   const doc = parser.parse(clean);
   const rawRecords = collectMarcRecords(doc);
 
@@ -62,16 +69,22 @@ export function parseMarcXml(text) {
     const fields = [];
 
     for (const cf of raw.controlfield || []) {
-      fields.push({ tag: cf['@_tag'], value: typeof cf === 'object' ? cf['#text'] ?? '' : cf });
+      const tag = String(cf?.['@_tag'] ?? '').trim();
+      if (!tag) continue;
+      fields.push({ tag, value: typeof cf === 'object' ? cf['#text'] ?? '' : String(cf ?? '') });
     }
 
     for (const df of raw.datafield || []) {
-      const subfields = (df.subfield || []).map((sf) => ({
-        code: sf['@_code'],
-        value: typeof sf === 'object' ? sf['#text'] ?? '' : sf,
-      }));
+      const tag = String(df?.['@_tag'] ?? '').trim();
+      if (!tag) continue;
+      const subfields = (df.subfield || [])
+        .map((sf) => ({
+          code: String(sf?.['@_code'] ?? '').trim().slice(0, 1),
+          value: typeof sf === 'object' ? sf['#text'] ?? '' : String(sf ?? ''),
+        }))
+        .filter((sf) => Boolean(sf.code));
       fields.push({
-        tag: df['@_tag'],
+        tag,
         ind1: df['@_ind1'] || ' ',
         ind2: df['@_ind2'] || ' ',
         subfields,

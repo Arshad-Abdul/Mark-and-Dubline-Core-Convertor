@@ -35,6 +35,22 @@ export default function MarcCopyCatalogModal({
     };
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        abortRef.current?.abort();
+        setIsLoading(false);
+        setResult(null);
+        setError(null);
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleFetch = async () => {
@@ -111,11 +127,21 @@ export default function MarcCopyCatalogModal({
     onClose();
   };
 
+  const handleCloseModal = () => {
+    handleCancel();
+    setResult(null);
+    setError(null);
+    onClose();
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Fetch MARC21 Records by ISBN or Title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleCloseModal();
+      }}
       className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
     >
       <div className="w-full max-w-xl rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#181B20] shadow-xl flex flex-col max-h-[85vh]">
@@ -128,10 +154,7 @@ export default function MarcCopyCatalogModal({
           </div>
           <button
             type="button"
-            onClick={() => {
-              handleCancel();
-              onClose();
-            }}
+            onClick={handleCloseModal}
             aria-label="Close modal"
             className="p-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
           >
@@ -143,8 +166,8 @@ export default function MarcCopyCatalogModal({
           <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed">
             Pull full Koha/RDA-ready MARC21 records (with <code className="font-mono">050</code> LC &amp;{' '}
             <code className="font-mono">082</code> Dewey call numbers, <code className="font-mono">650</code> LCSH subjects,{' '}
-            <code className="font-mono">520</code> abstract, and DOAB Open Access tags) automatically from{' '}
-            <strong>Library of Congress SRU → Harvard LibraryCloud → OpenLibrary → Google Books → DOAB</strong>.
+            <code className="font-mono">520</code> abstract, and Open Access tags) automatically from{' '}
+            <strong>Library of Congress SRU → Harvard LibraryCloud → OpenLibrary → Google Books → CrossRef</strong>.
           </p>
 
           <div className="grid grid-cols-2 rounded border border-[#CECECE] dark:border-[#323842] bg-[#EFEFEF] dark:bg-[#141619] p-0.5 gap-0.5">
@@ -156,7 +179,9 @@ export default function MarcCopyCatalogModal({
               <button
                 type="button"
                 onClick={() => {
+                  handleCancel();
                   setMode('isbn');
+                  setInput('');
                   setResult(null);
                   setError(null);
                 }}
@@ -177,7 +202,9 @@ export default function MarcCopyCatalogModal({
               <button
                 type="button"
                 onClick={() => {
+                  handleCancel();
                   setMode('title');
+                  setInput('');
                   setResult(null);
                   setError(null);
                 }}
@@ -212,7 +239,7 @@ export default function MarcCopyCatalogModal({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={'9780190050108\n9780262033848\n9780131103627'}
-                className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
               />
             </div>
           ) : (
@@ -230,7 +257,7 @@ export default function MarcCopyCatalogModal({
                     if (e.key === 'Enter') handleFetch();
                   }}
                   placeholder="e.g. Introduction to Algorithms"
-                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
                 />
               </div>
               <div className="w-20">
@@ -241,7 +268,7 @@ export default function MarcCopyCatalogModal({
                   id="copycat-max"
                   value={maxRecords}
                   onChange={(e) => setMaxRecords(Number(e.target.value))}
-                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                  className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
                 >
                   {[3, 5, 10].map((n) => (
                     <option key={n} value={n}>

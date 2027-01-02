@@ -1,6 +1,7 @@
 import { formatFieldContent, parseFieldContent } from './fieldFormat.js';
 
 const LINE_RE = /^=(LDR|[0-9A-Za-z]{3})(?:\s\s?(.*))?$/;
+const PRESERVE_TRAILING_SPACES_TAGS = new Set(['LDR', '006', '007', '008']);
 
 /**
  * Fallback splitter for leaderless `.mrk` files that have neither `=LDR` lines
@@ -60,12 +61,13 @@ export function parseMarcMnemonic(text, { singleRecord = false } = {}) {
       continue;
     }
 
-    const line = rawLine.trimEnd();
+    const line = rawLine.replace(/\r+$/, '');
     const match = line.match(LINE_RE);
     if (!match) continue;
 
     const tag = match[1];
-    const content = match[2] ?? '';
+    const rawContent = match[2] ?? '';
+    const content = PRESERVE_TRAILING_SPACES_TAGS.has(tag) ? rawContent : rawContent.trimEnd();
     if (tag === 'LDR') hasLeaderLines = true;
     tokens.push({ type: 'field', tag, content });
   }

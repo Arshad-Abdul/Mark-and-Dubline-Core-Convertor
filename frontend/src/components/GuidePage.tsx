@@ -283,14 +283,100 @@ export default function GuidePage({
     });
   }, [faqCategory, q]);
 
+  const filteredLdrPresets = useMemo(() => {
+    if (!q) return LDR_MATERIAL_PRESETS;
+    return LDR_MATERIAL_PRESETS.filter(
+      (p) =>
+        `${p.typeCode}${p.bibLevel}`.toLowerCase().includes(q) ||
+        p.label.toLowerCase().includes(q) ||
+        p.shortLabel.toLowerCase().includes(q) ||
+        p.template.toLowerCase().includes(q) ||
+        p.useCase.toLowerCase().includes(q),
+    );
+  }, [q]);
+
+  const ldrAccMatches = useMemo(() => {
+    if (!q) {
+      return { compare: true, positions: true, presets: true, codes: true, howto: true };
+    }
+    const has = (text: string) => text.toLowerCase().includes(q);
+    return {
+      compare: has('leader ldr 00520 00000 nam nmm cam marc-8 utf-8 rda ebook computer file 4500 2200181'),
+      positions: has('leader ldr positions 00 04 05 06 07 08 09 10 11 12 16 17 18 19 20 23 record length status type bibliographic level character coding encoding isbd rda entry map 4500'),
+      presets: filteredLdrPresets.length > 0 || has('leader ldr preset material'),
+      codes:
+        [
+          ...LDR_RECORD_STATUS_OPTIONS,
+          ...LDR_ENCODING_OPTIONS,
+          ...LDR_TYPE_OPTIONS,
+          ...LDR_BIB_LEVEL_OPTIONS,
+          ...LDR_ENCODING_LEVEL_OPTIONS,
+          ...LDR_CATALOGING_FORM_OPTIONS,
+        ].some((o) => has(o.code) || has(o.label) || has(o.note || '')) || has('leader ldr code'),
+      howto: has('leader ldr edit bulk batch tools breaker excel csv preset apply all marc-8 nmm nam'),
+    };
+  }, [filteredLdrPresets.length, q]);
+
+  const filtered008Positions = useMemo(() => {
+    if (!q) return MARC_008_POSITIONS_DOC;
+    return MARC_008_POSITIONS_DOC.filter(
+      (r) =>
+        r.pos.toLowerCase().includes(q) ||
+        r.name.toLowerCase().includes(q) ||
+        r.meaning.toLowerCase().includes(q) ||
+        r.kohaImpact.toLowerCase().includes(q),
+    );
+  }, [q]);
+
+  const filtered008Examples = useMemo(() => {
+    if (!q) return MARC_008_EXAMPLES;
+    return MARC_008_EXAMPLES.filter(
+      (ex) =>
+        ex.label.toLowerCase().includes(q) ||
+        ex.ldr.toLowerCase().includes(q) ||
+        ex.value008.toLowerCase().includes(q) ||
+        ex.explanation.toLowerCase().includes(q),
+    );
+  }, [q]);
+
+  const f008AccMatches = useMemo(() => {
+    if (!q) {
+      return { positions: true, examples: true, statusForm: true, countryLang: true, flagsHowto: true };
+    }
+    const has = (text: string) => text.toLowerCase().includes(q);
+    return {
+      positions: filtered008Positions.length > 0 || has('008 fixed field koha facet'),
+      examples: filtered008Examples.length > 0 || has('008 example print ebook hindi thesis journal'),
+      statusForm:
+        [...MARC_008_PUB_STATUS_OPTIONS, ...MARC_008_FORM_OPTIONS].some(
+          (o) => has(o.code) || has(o.label) || has(o.note || ''),
+        ) || has('008 pub status form online print'),
+      countryLang:
+        [...MARC_COUNTRY_OPTIONS, ...MARC_LANGUAGE_OPTIONS].some(
+          (o) => has(o.code) || has(o.label) || has(o.note || ''),
+        ) || has('008 country language india eng hin'),
+      flagsHowto:
+        [
+          ...MARC_008_NATURE_OPTIONS,
+          ...MARC_008_CONFERENCE_OPTIONS,
+          ...MARC_008_LITERARY_FORM_OPTIONS,
+          ...MARC_008_SOURCE_OPTIONS,
+        ].some((o) => has(o.code) || has(o.label)) ||
+        has('008 thesis conference fiction literary bulk batch tools auto-fill'),
+    };
+  }, [filtered008Examples.length, filtered008Positions.length, q]);
+
+  const ldrMatchedSections = Object.values(ldrAccMatches).filter(Boolean).length;
+  const f008MatchedSections = Object.values(f008AccMatches).filter(Boolean).length;
+
   const sectionCounts: Record<GuideSectionId, number> = {
     overview: filteredWorkflows.length,
     modules: filteredModules.length,
     koha: filteredKoha.length,
     dspace: filteredDspace.length,
     marcFormats: filteredMarcRules.length + filteredFormats.length + filteredFiles.length,
-    ldrGuide: LDR_MATERIAL_PRESETS.length,
-    f008Guide: MARC_008_POSITIONS_DOC.length,
+    ldrGuide: q ? ldrMatchedSections : LDR_MATERIAL_PRESETS.length,
+    f008Guide: q ? f008MatchedSections : MARC_008_POSITIONS_DOC.length,
     tags: filteredTags.length,
     faqs: filteredFaqs.length,
   };
@@ -314,7 +400,12 @@ export default function GuidePage({
     prefix: string,
   ) => (
     <div className="flex flex-col gap-3">
-      {items.map((item) => {
+      {items.length === 0 ? (
+        <p className="p-6 text-center text-xs text-zinc-500">
+          No items matched your search. Clear the search box above to view all topics.
+        </p>
+      ) : (
+        items.map((item) => {
         const isOpen = openSet.has(item.id) || Boolean(q);
         return (
           <div
@@ -389,7 +480,8 @@ export default function GuidePage({
             )}
           </div>
         );
-      })}
+      })
+      )}
     </div>
   );
 
@@ -428,7 +520,7 @@ export default function GuidePage({
               onChange={(e) => setGlobalQuery(e.target.value)}
               placeholder="Search Koha, DSpace, tag 245, 952, .mrc…"
               aria-label="Search guide"
-              className="w-full pl-8 pr-7 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]"
+              className="w-full pl-8 pr-7 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
             {globalQuery && (
               <button
@@ -468,11 +560,11 @@ export default function GuidePage({
 
       {/* Main 2-Pane Guide Layout (Clean Rail + Spacious 100% Width Content) */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        {/* Left Navigation Rail — Crisp 1-line items with generous spacing */}
-        <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-[#D8D8D8] dark:border-[#262B33] bg-[#F7F7F7] dark:bg-[#181B20] lg:overflow-y-auto flex flex-col justify-between">
+        {/* Left Navigation Rail — Desktop only (mobile/tablet uses the section dropdown above) */}
+        <aside className="hidden lg:flex lg:w-64 shrink-0 border-r border-[#D8D8D8] dark:border-[#262B33] bg-[#F7F7F7] dark:bg-[#181B20] overflow-y-auto flex-col justify-between">
           <nav
             aria-label="Guide sections"
-            className="flex lg:flex-col gap-1 p-2.5 lg:p-3 overflow-x-auto no-scrollbar"
+            className="flex flex-col gap-1 p-3"
           >
             {SECTIONS.map((sec) => {
               const active = activeSection === sec.id;
@@ -482,18 +574,15 @@ export default function GuidePage({
                   type="button"
                   title={sec.description}
                   onClick={() => setActiveSection(sec.id)}
-                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-left transition-colors cursor-pointer shrink-0 lg:shrink lg:w-full border ${
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-left transition-colors cursor-pointer w-full border ${
                     active
                       ? 'bg-[#E8EEF5] dark:bg-[#1E293B] border-[#0F4C81]/40 dark:border-blue-500/40 text-[#0F4C81] dark:text-blue-200 font-semibold'
-                      : 'bg-white lg:bg-transparent dark:bg-[#141619] lg:dark:bg-transparent border-[#E5E5E5] lg:border-transparent dark:border-[#262B33] lg:dark:border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-[#ECECEC] dark:hover:bg-[#1E222A]'
+                      : 'bg-transparent border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-[#ECECEC] dark:hover:bg-[#1E222A]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="shrink-0">{sectionIcon(sec.id)}</span>
-                    <span className="text-[13px] leading-snug whitespace-nowrap lg:whitespace-normal truncate">
-                      <span className="hidden sm:inline">{sec.label}</span>
-                      <span className="sm:hidden">{sec.shortLabel}</span>
-                    </span>
+                    <span className="text-[13px] leading-snug">{sec.label}</span>
                   </div>
                   <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 shrink-0 tabular-nums">
                     {sectionCounts[sec.id]}
@@ -504,12 +593,12 @@ export default function GuidePage({
           </nav>
 
           {/* Desktop Quick Server Limits Card */}
-          <div className="hidden lg:block m-3 p-3.5 rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619] text-xs space-y-1.5">
+          <div className="m-3 p-3.5 rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-white dark:bg-[#141619] text-xs space-y-1.5">
             <div className="font-semibold text-[11px] uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
               <Database className="h-3.5 w-3.5" />
               <span>Active Server Limits</span>
             </div>
-            <div className="font-mono text-[13px] text-zinc-700 dark:text-zinc-300 leading-relaxed space-y-1 leading-snug">
+            <div className="font-mono text-[13px] text-zinc-700 dark:text-zinc-300 space-y-1 leading-snug">
               <div>Max File: {limits.maxFileSizeMb} MB</div>
               <div>Max Records: {limits.maxRecords.toLocaleString()}</div>
               <div>Max .xlsx: {limits.maxXlsxRecords.toLocaleString()} rows</div>
@@ -540,6 +629,14 @@ export default function GuidePage({
                   {' · '}
                   <button type="button" onClick={() => setActiveSection('marcFormats')} className="underline text-[#0F4C81] dark:text-blue-300 cursor-pointer">
                     {filteredMarcRules.length + filteredFormats.length + filteredFiles.length} formats/files
+                  </button>
+                  {' · '}
+                  <button type="button" onClick={() => setActiveSection('ldrGuide')} className="underline text-[#0F4C81] dark:text-blue-300 cursor-pointer">
+                    {ldrMatchedSections} LDR
+                  </button>
+                  {' · '}
+                  <button type="button" onClick={() => setActiveSection('f008Guide')} className="underline text-[#0F4C81] dark:text-blue-300 cursor-pointer">
+                    {f008MatchedSections} 008
                   </button>
                   {' · '}
                   <button type="button" onClick={() => setActiveSection('tags')} className="underline text-[#0F4C81] dark:text-blue-300 cursor-pointer">
@@ -856,7 +953,7 @@ export default function GuidePage({
                                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                                     {feat.title}
                                   </div>
-                                  <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed mt-0.5 leading-snug">
+                                  <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5 leading-snug">
                                     {feat.detail}
                                   </p>
                                 </div>
@@ -872,6 +969,11 @@ export default function GuidePage({
                     </div>
                   );
                 })}
+                {filteredModules.length === 0 && (
+                  <p className="p-6 text-center text-xs text-zinc-500">
+                    No modules matched &ldquo;{globalQuery}&rdquo;. Clear the search box above to view all 5 modules.
+                  </p>
+                )}
               </>
             )}
 
@@ -1430,11 +1532,12 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 1: Real Side-by-Side Comparison (00520 vs 00000, nam vs nmm, MARC-8 vs UTF-8) */}
+                {ldrAccMatches.compare && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'compare')}
-                    aria-expanded={openLdrAccIds.has('compare') || Boolean(q)}
+                    aria-expanded={openLdrAccIds.has('compare') || Boolean(q && ldrAccMatches.compare)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1445,13 +1548,13 @@ export default function GuidePage({
                         Why different MARC files show 00520nam, 00520nmm, 00000nam a…i, or 00000nmm a…i — and which one to pick.
                       </p>
                     </div>
-                    {openLdrAccIds.has('compare') || Boolean(q) ? (
+                    {openLdrAccIds.has('compare') || Boolean(q && ldrAccMatches.compare) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(openLdrAccIds.has('compare') || Boolean(q)) && (
+                  {(openLdrAccIds.has('compare') || Boolean(q && ldrAccMatches.compare)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-4 text-[13px] sm:text-sm">
                       <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
                         <table className="w-full min-w-[660px] border-collapse text-left text-[13px]">
@@ -1507,13 +1610,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 2: Complete 24-Char Position Reference */}
+                {ldrAccMatches.positions && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'positions')}
-                    aria-expanded={openLdrAccIds.has('positions') || Boolean(q)}
+                    aria-expanded={openLdrAccIds.has('positions') || Boolean(q && ldrAccMatches.positions)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1524,13 +1629,13 @@ export default function GuidePage({
                         Complete ISO 2709 / Library of Congress specification for all 24 Leader bytes.
                       </p>
                     </div>
-                    {openLdrAccIds.has('positions') || Boolean(q) ? (
+                    {openLdrAccIds.has('positions') || Boolean(q && ldrAccMatches.positions) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(openLdrAccIds.has('positions') || Boolean(q)) && (
+                  {(openLdrAccIds.has('positions') || Boolean(q && ldrAccMatches.positions)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
                       <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
                         <table className="w-full min-w-[580px] border-collapse text-left text-[13px]">
@@ -1569,30 +1674,32 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 3: All 15 Official Material Presets */}
+                {ldrAccMatches.presets && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'presets')}
-                    aria-expanded={openLdrAccIds.has('presets') || Boolean(q)}
+                    aria-expanded={openLdrAccIds.has('presets') || Boolean(q && ldrAccMatches.presets)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
                       <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                        3. All {LDR_MATERIAL_PRESETS.length} Official MARC21 Material Presets (Pos 06 + 07 · UTF-8 + RDA)
+                        3. Official MARC21 Material Presets ({filteredLdrPresets.length}{q ? ` of ${LDR_MATERIAL_PRESETS.length}` : ''} · Pos 06 + 07 · UTF-8 + RDA)
                       </div>
                       <p className="text-[13px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                         Ready-to-copy Leaders for Books, eBooks, Journals, Theses, Datasets, Videos, Audiobooks, Maps &amp; Archives.
                       </p>
                     </div>
-                    {openLdrAccIds.has('presets') || Boolean(q) ? (
+                    {openLdrAccIds.has('presets') || Boolean(q && ldrAccMatches.presets) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(openLdrAccIds.has('presets') || Boolean(q)) && (
+                  {(openLdrAccIds.has('presets') || Boolean(q && ldrAccMatches.presets)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
                       <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
                         <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
@@ -1606,7 +1713,7 @@ export default function GuidePage({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
-                            {LDR_MATERIAL_PRESETS.map((p) => (
+                            {(filteredLdrPresets.length > 0 ? filteredLdrPresets : LDR_MATERIAL_PRESETS).map((p) => (
                               <tr key={p.id} className="hover:bg-[#F7F9FB] dark:hover:bg-[#1A1E26]">
                                 <td className="py-2.5 px-3.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
                                   {p.typeCode}
@@ -1643,13 +1750,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 4: Status, Type, Level, Encoding, Rules Code Tables */}
+                {ldrAccMatches.codes && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'codes')}
-                    aria-expanded={openLdrAccIds.has('codes') || Boolean(q)}
+                    aria-expanded={openLdrAccIds.has('codes') || Boolean(q && ldrAccMatches.codes)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1660,13 +1769,13 @@ export default function GuidePage({
                         Complete dropdown code reference for custom cataloging and WorldCat/OCLC record inspection.
                       </p>
                     </div>
-                    {openLdrAccIds.has('codes') || Boolean(q) ? (
+                    {openLdrAccIds.has('codes') || Boolean(q && ldrAccMatches.codes) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(openLdrAccIds.has('codes') || Boolean(q)) && (
+                  {(openLdrAccIds.has('codes') || Boolean(q && ldrAccMatches.codes)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
                       {[
                         ['Pos 05 — Record Status', LDR_RECORD_STATUS_OPTIONS],
@@ -1700,13 +1809,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 5: How to Edit LDR in This App (Single vs Bulk vs Excel) */}
+                {ldrAccMatches.howto && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpenLdrAccIds, 'howto')}
-                    aria-expanded={openLdrAccIds.has('howto') || Boolean(q)}
+                    aria-expanded={openLdrAccIds.has('howto') || Boolean(q && ldrAccMatches.howto)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1717,13 +1828,13 @@ export default function GuidePage({
                         Never edit 500 records one-by-one — use Batch Tools or Excel Material selector.
                       </p>
                     </div>
-                    {openLdrAccIds.has('howto') || Boolean(q) ? (
+                    {openLdrAccIds.has('howto') || Boolean(q && ldrAccMatches.howto) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(openLdrAccIds.has('howto') || Boolean(q)) && (
+                  {(openLdrAccIds.has('howto') || Boolean(q && ldrAccMatches.howto)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] space-y-3 text-[13px] sm:text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
                       <ul className="list-disc pl-5 space-y-1.5">
                         <li>
@@ -1740,7 +1851,7 @@ export default function GuidePage({
                         <button
                           type="button"
                           onClick={() => onNavigateModule('marc')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F4C81] text-white text-[11px] font-medium hover:bg-[#0B3B66] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-[11px] font-medium cursor-pointer"
                         >
                           <span>Open MARC21 Workbench</span>
                           <ArrowRight className="h-3 w-3" />
@@ -1748,7 +1859,7 @@ export default function GuidePage({
                         <button
                           type="button"
                           onClick={() => onNavigateModule('delimited')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0F4C81] text-[#0F4C81] dark:text-blue-300 text-[11px] font-medium hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#0F4C81] dark:border-blue-500 text-[#0F4C81] dark:text-blue-300 text-[11px] font-medium hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] cursor-pointer"
                         >
                           <span>Open Excel/CSV → MARC</span>
                           <ArrowRight className="h-3 w-3" />
@@ -1757,6 +1868,13 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
+
+                {q && ldrMatchedSections === 0 && (
+                  <p className="p-6 text-center text-xs text-zinc-500">
+                    No Leader (=LDR) sections matched &ldquo;{globalQuery}&rdquo;. Try &ldquo;nam&rdquo;, &ldquo;UTF-8&rdquo;, &ldquo;RDA&rdquo;, or clear search above.
+                  </p>
+                )}
               </>
             )}
 
@@ -1846,11 +1964,12 @@ export default function GuidePage({
                 </div>
 
                 {/* Accordion 1: All 40 Positions Breakdown */}
+                {f008AccMatches.positions && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'positions')}
-                    aria-expanded={open008AccIds.has('positions') || Boolean(q)}
+                    aria-expanded={open008AccIds.has('positions') || Boolean(q && f008AccMatches.positions)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1861,13 +1980,13 @@ export default function GuidePage({
                         Exact byte offsets, meanings, and how Koha search facets read each block.
                       </p>
                     </div>
-                    {open008AccIds.has('positions') || Boolean(q) ? (
+                    {open008AccIds.has('positions') || Boolean(q && f008AccMatches.positions) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(open008AccIds.has('positions') || Boolean(q)) && (
+                  {(open008AccIds.has('positions') || Boolean(q && f008AccMatches.positions)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619]">
                       <div className="rounded border border-[#D8D8D8] dark:border-[#262B33] overflow-x-auto">
                         <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
@@ -1881,7 +2000,7 @@ export default function GuidePage({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEFEF] dark:divide-[#232830]">
-                            {MARC_008_POSITIONS_DOC.map((row) => (
+                            {(filtered008Positions.length > 0 ? filtered008Positions : MARC_008_POSITIONS_DOC).map((row) => (
                               <tr key={row.pos}>
                                 <td className="py-2.5 px-3.5 font-mono font-semibold text-[#0F4C81] dark:text-blue-300">
                                   {row.pos}
@@ -1904,13 +2023,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 2: Real-World Examples (Print, eBook, Hindi, Thesis, Serial) */}
+                {f008AccMatches.examples && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'examples')}
-                    aria-expanded={open008AccIds.has('examples') || Boolean(q)}
+                    aria-expanded={open008AccIds.has('examples') || Boolean(q && f008AccMatches.examples)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1921,15 +2042,15 @@ export default function GuidePage({
                         Copy-ready 40-character templates paired with their matching Leaders.
                       </p>
                     </div>
-                    {open008AccIds.has('examples') || Boolean(q) ? (
+                    {open008AccIds.has('examples') || Boolean(q && f008AccMatches.examples) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(open008AccIds.has('examples') || Boolean(q)) && (
+                  {(open008AccIds.has('examples') || Boolean(q && f008AccMatches.examples)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[13px] sm:text-sm">
-                      {MARC_008_EXAMPLES.map((ex) => {
+                      {(filtered008Examples.length > 0 ? filtered008Examples : MARC_008_EXAMPLES).map((ex) => {
                         const snippet = `=LDR  ${ex.ldr}\n=008  ${ex.value008}`;
                         return (
                           <div
@@ -1965,13 +2086,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 3: Pub Status (Pos 06) & Form of Item (Pos 23) */}
+                {f008AccMatches.statusForm && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'statusForm')}
-                    aria-expanded={open008AccIds.has('statusForm') || Boolean(q)}
+                    aria-expanded={open008AccIds.has('statusForm') || Boolean(q && f008AccMatches.statusForm)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -1982,13 +2105,13 @@ export default function GuidePage({
                         When to use s, c (ongoing journal 9999), m, r, t — and o (Online eBook) vs blank (Print).
                       </p>
                     </div>
-                    {open008AccIds.has('statusForm') || Boolean(q) ? (
+                    {open008AccIds.has('statusForm') || Boolean(q && f008AccMatches.statusForm) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(open008AccIds.has('statusForm') || Boolean(q)) && (
+                  {(open008AccIds.has('statusForm') || Boolean(q && f008AccMatches.statusForm)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
                       {[
                         ['Pos 06 — Type of Date / Publication Status', MARC_008_PUB_STATUS_OPTIONS],
@@ -2020,13 +2143,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 4: Indian & Global Country (15-17) + Language (35-37) Codes */}
+                {f008AccMatches.countryLang && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'countryLang')}
-                    aria-expanded={open008AccIds.has('countryLang') || Boolean(q)}
+                    aria-expanded={open008AccIds.has('countryLang') || Boolean(q && f008AccMatches.countryLang)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -2037,13 +2162,13 @@ export default function GuidePage({
                         3-character MARC codes: ii  (India), nyu, enk, gw , sz  and eng, hin, tel, tam, san, urd, ben, mar…
                       </p>
                     </div>
-                    {open008AccIds.has('countryLang') || Boolean(q) ? (
+                    {open008AccIds.has('countryLang') || Boolean(q && f008AccMatches.countryLang) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(open008AccIds.has('countryLang') || Boolean(q)) && (
+                  {(open008AccIds.has('countryLang') || Boolean(q && f008AccMatches.countryLang)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
                       <div className="rounded border border-[#E5E5E5] dark:border-[#262B33] overflow-hidden">
                         <div className="px-2.5 py-1.5 bg-[#F5F5F5] dark:bg-[#1B1E23] border-b border-[#E5E5E5] dark:border-[#262B33] font-semibold text-zinc-800 dark:text-zinc-200">
@@ -2080,13 +2205,15 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Accordion 5: Books/Thesis Special Flags & How to Edit 008 in This App */}
+                {f008AccMatches.flagsHowto && (
                 <div className="rounded-md border border-[#D8D8D8] dark:border-[#262B33] bg-[#FAFAFA] dark:bg-[#181B20] overflow-hidden">
                   <button
                     type="button"
                     onClick={() => toggleSet(setOpen008AccIds, 'flagsHowto')}
-                    aria-expanded={open008AccIds.has('flagsHowto') || Boolean(q)}
+                    aria-expanded={open008AccIds.has('flagsHowto') || Boolean(q && f008AccMatches.flagsHowto)}
                     className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 text-left cursor-pointer hover:bg-[#F1F3F6] dark:hover:bg-[#1E222A]"
                   >
                     <div>
@@ -2097,13 +2224,13 @@ export default function GuidePage({
                         Auto-fill 008 per record or batch-update Country, Language &amp; Online status across thousands of records.
                       </p>
                     </div>
-                    {open008AccIds.has('flagsHowto') || Boolean(q) ? (
+                    {open008AccIds.has('flagsHowto') || Boolean(q && f008AccMatches.flagsHowto) ? (
                       <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
                     ) : (
                       <ChevronRight className="h-4 w-4 text-zinc-400 shrink-0" />
                     )}
                   </button>
-                  {(open008AccIds.has('flagsHowto') || Boolean(q)) && (
+                  {(open008AccIds.has('flagsHowto') || Boolean(q && f008AccMatches.flagsHowto)) && (
                     <div className="p-4 sm:p-5 border-t border-[#E5E5E5] dark:border-[#262B33] bg-white dark:bg-[#141619] flex flex-col gap-3 text-[11px]">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         {[
@@ -2148,6 +2275,13 @@ export default function GuidePage({
                     </div>
                   )}
                 </div>
+                )}
+
+                {q && f008MatchedSections === 0 && (
+                  <p className="p-6 text-center text-xs text-zinc-500">
+                    No =008 sections matched &ldquo;{globalQuery}&rdquo;. Try &ldquo;India&rdquo;, &ldquo;hin&rdquo;, &ldquo;Online&rdquo;, or &ldquo;thesis&rdquo;.
+                  </p>
+                )}
               </>
             )}
 
@@ -2187,14 +2321,14 @@ export default function GuidePage({
                         onChange={(e) => setTagSearch(e.target.value)}
                         placeholder="Filter tag #, $subfield, or keyword…"
                         aria-label="Filter MARC tags"
-                        className="w-full pl-8 pr-6 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+                        className="w-full pl-8 pr-6 py-1.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
                       />
                       {tagSearch && (
                         <button
                           type="button"
                           onClick={() => setTagSearch('')}
                           aria-label="Clear tag filter"
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -2480,6 +2614,11 @@ export default function GuidePage({
                       </div>
                     );
                   })}
+                  {filteredFaqs.length === 0 && (
+                    <p className="p-6 text-center text-xs text-zinc-500">
+                      No FAQs matched your filter. Try clearing the search or switching topics above.
+                    </p>
+                  )}
                 </div>
               </>
             )}

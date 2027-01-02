@@ -91,6 +91,7 @@ interface PreviewData {
   detectedColumns: string[];
   qaSummary?: DcQaSummary;
   qaIssues?: DcQaIssue[];
+  qaFlaggedByKind?: Record<string, number[]>;
   qaTruncated?: boolean;
   header: string[];
   rows: string[][];
@@ -160,6 +161,7 @@ interface PreviewFetchOverrides {
   retractedIndices?: number[];
   enrichedOverlay?: { header: string[]; patches: Record<number, string[]> } | null;
   useCachedSession?: boolean;
+  preCachedSessionId?: string | null;
 }
 
 export default function ScopusConverter({
@@ -181,6 +183,7 @@ export default function ScopusConverter({
   const [dedupStrategy, setDedupStrategy] = useState<DcDedupStrategy>('richest');
   const [activeView, setActiveView] = useState<ScopusView>('preview');
   const [copiedCli, setCopiedCli] = useState(false);
+  const [lastExportedCsvName, setLastExportedCsvName] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [pageOffset, setPageOffset] = useState(0);
@@ -358,7 +361,12 @@ export default function ScopusConverter({
       });
     };
 
-    const initialSid = useCachedSession ? sessionIdRef.current : null;
+    const initialSid =
+      overrides.preCachedSessionId !== undefined
+        ? overrides.preCachedSessionId
+        : useCachedSession
+          ? sessionIdRef.current
+          : null;
     send(initialSid)
       .then(async (res) => {
         if (res.status === 410 && initialSid) {
@@ -379,6 +387,9 @@ export default function ScopusConverter({
       .catch((err) => {
         if (!controller.signal.aborted) {
           if (!useCachedSession) setPreview(null);
+          setState((prev) =>
+            prev.status === 'done' ? { status: 'idle', message: '', recordCount: 0 } : prev,
+          );
           setPreviewError(err instanceof Error ? err.message : 'Unable to read Scopus file.');
         }
       })
@@ -392,11 +403,12 @@ export default function ScopusConverter({
       next: File | null,
       nextSources: File[] = [],
       breakdown: Array<{ filename: string; records: number }> = [],
+      preCachedSessionId: string | null = null,
     ) => {
-      if (sessionIdRef.current) {
+      if (sessionIdRef.current && sessionIdRef.current !== preCachedSessionId) {
         deleteUploadSession(sessionIdRef.current);
-        sessionIdRef.current = null;
       }
+      sessionIdRef.current = preCachedSessionId;
       setFile(next);
       setSourceFiles(nextSources);
       setMergedBreakdown(breakdown);
@@ -417,6 +429,7 @@ export default function ScopusConverter({
       setCellEdits({});
       setExcludedColumns(new Set());
       setColumnOrder([]);
+      setLastExportedCsvName(null);
       setState({ status: 'idle', message: '', recordCount: 0 });
       setActiveView('preview');
       fetchPreview({
@@ -434,7 +447,8 @@ export default function ScopusConverter({
         deletedIndices: new Set(),
         retractedIndices: [],
         enrichedOverlay: null,
-        useCachedSession: false,
+        useCachedSession: Boolean(preCachedSessionId),
+        preCachedSessionId,
       });
     },
     [fetchPreview],
@@ -498,7 +512,7 @@ export default function ScopusConverter({
       setPreviewError(null);
       try {
         const merged = await mergeModuleFilesApi('scopus', combined);
-        loadResolvedFile(merged.file, combined, merged.perFile);
+        loadResolvedFile(merged.file, combined, merged.perFile, merged.sessionId || null);
         setState({
           status: 'done',
           message: `Merged ${merged.fileCount} Scopus files (${merged.recordCount.toLocaleString()} total rows). Check Duplicates tab to clean cross-file overlaps.`,
@@ -541,6 +555,23 @@ export default function ScopusConverter({
     nextMatchBy: DcDedupMatchBy = dedupMatchBy,
     nextStrategy: DcDedupStrategy = dedupStrategy,
   ) => {
+    const rowIndicesWillChange =
+      checked !== deduplicate ||
+      (checked && (nextMatchBy !== dedupMatchBy || nextStrategy !== dedupStrategy));
+
+    if (!rowIndicesWillChange) {
+      setDedupMatchBy(nextMatchBy);
+      setDedupStrategy(nextStrategy);
+      if (file) {
+        fetchPreview({
+          deduplicate: checked,
+          dedupMatchBy: nextMatchBy,
+          dedupStrategy: nextStrategy,
+        });
+      }
+      return;
+    }
+
     const hasDedupAffectedWork =
       deletedIndices.size > 0 ||
       Object.keys(cellEdits).length > 0 ||
@@ -851,9 +882,10 @@ export default function ScopusConverter({
           },
         });
         downloadBlob(res.blob, res.filename);
+        if (outputFormat === 'csv') setLastExportedCsvName(res.filename);
         setState({
           status: 'done',
-          message: `Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`,
+          message: `Saved enriched ${res.recordCount.toLocaleString()} ${res.recordCount === 1 ? 'record' : 'records'} → ${res.filename}`,
           recordCount: res.recordCount,
         });
         onRecordHistory({
@@ -909,10 +941,11 @@ export default function ScopusConverter({
       const recordCount = Number(res.headers.get('X-Record-Count') || '0');
       const blob = await res.blob();
       downloadBlob(blob, filename);
+      if (outputFormat === 'csv') setLastExportedCsvName(filename);
 
       setState({
         status: 'done',
-        message: `Saved ${recordCount.toLocaleString()} records → ${filename}`,
+        message: `Saved ${recordCount.toLocaleString()} ${recordCount === 1 ? 'record' : 'records'} → ${filename}`,
         recordCount,
       });
       onRecordHistory({
@@ -940,10 +973,11 @@ export default function ScopusConverter({
   const hasEnrichedActive = Boolean(
     enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0,
   );
-  const hasFilterActive = Boolean(searchQuery.trim() || yearFrom.trim() || yearTo.trim());
-  const outputFilename = file
-    ? `${file.name.replace(/\.[^.]+$/, '')}${hasFilterActive ? '_filtered' : ''}${hasEnrichedActive ? '_enriched' : ''}_dublin_core.csv`
-    : 'scopus_export_dublin_core.csv';
+  const outputFilename =
+    lastExportedCsvName ||
+    (file
+      ? `${file.name.replace(/\.[^.]+$/, '')}${hasEnrichedActive ? '_enriched' : ''}_dublin_core.csv`
+      : 'scopus_export_dublin_core.csv');
   const cliCommand = `dspace metadata-import -f "${outputFilename}" -e admin@yourdomain.edu`;
 
   const handleCopyCli = async () => {
@@ -1109,7 +1143,7 @@ export default function ScopusConverter({
                   <button
                     type="button"
                     onClick={() => downloadSampleFile('scopus')}
-                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
+                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
                   >
                     <Download className="h-3 w-3" />
                     <span>Download Sample</span>
@@ -1278,7 +1312,7 @@ export default function ScopusConverter({
                     onYearRangeChange={handleYearRangeChange}
                     onExportFiltered={() => handleConvert(true)}
                     isExportingFiltered={state.status === 'converting'}
-                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} Matches (${outputFormat.toUpperCase()})`}
+                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} ${activeFilteredExportCount === 1 ? 'Match' : 'Matches'} (${outputFormat.toUpperCase()})`}
                   />
                   <RowSelectionBar
                     selectedCount={selectedIndices.size}
@@ -1326,6 +1360,7 @@ export default function ScopusConverter({
                 <DublinCoreQaView
                   summary={preview?.qaSummary}
                   issues={preview?.qaIssues}
+                  flaggedByKind={preview?.qaFlaggedByKind}
                   truncated={preview?.qaTruncated}
                   deletedIndices={deletedIndices}
                   onDeleteIndices={handleDeleteBatch}
@@ -1374,6 +1409,7 @@ export default function ScopusConverter({
 
               {activeView === 'columns' && (
                 <DublinCoreColumnsView
+                  idPrefix="scopus"
                   allColumns={allOutputColumns}
                   excludedColumns={excludedColumns}
                   onChangeExcluded={setExcludedColumns}
@@ -1382,8 +1418,43 @@ export default function ScopusConverter({
                   onResetOrder={() => setColumnOrder([])}
                   customColumns={customColumns}
                   onChangeCustomColumns={(next) => {
+                    const nextNames = new Set(next.map((c) => c.name));
+                    const removedNames = customColumns
+                      .map((c) => c.name)
+                      .filter((name) => !nextNames.has(name));
+                    let nextBulk = bulkFill;
+                    let nextEdits = cellEdits;
+                    if (removedNames.length > 0) {
+                      const removedSet = new Set(removedNames);
+                      nextBulk = { ...bulkFill };
+                      for (const name of removedSet) delete nextBulk[name];
+                      setBulkFill(nextBulk);
+                      const cleanedEdits: DcCellEditsMap = {};
+                      for (const [rowKey, rowMap] of Object.entries(cellEdits)) {
+                        const filteredEntries = Object.entries(rowMap).filter(
+                          ([col]) => !removedSet.has(col),
+                        );
+                        if (filteredEntries.length > 0) {
+                          cleanedEdits[Number(rowKey)] = Object.fromEntries(filteredEntries);
+                        }
+                      }
+                      nextEdits = cleanedEdits;
+                      setCellEdits(nextEdits);
+                      setExcludedColumns((prev) => {
+                        const copy = new Set(prev);
+                        for (const name of removedSet) copy.delete(name);
+                        return copy;
+                      });
+                      setColumnOrder((prev) => prev.filter((c) => !removedSet.has(c)));
+                    }
                     setCustomColumns(next);
-                    if (file) fetchPreview({ customColumns: next });
+                    if (file) {
+                      fetchPreview({
+                        customColumns: next,
+                        bulkFill: nextBulk,
+                        cellEdits: nextEdits,
+                      });
+                    }
                   }}
                   bulkFill={bulkFill}
                   onChangeBulkFill={(next) => {
@@ -1618,7 +1689,7 @@ export default function ScopusConverter({
               )}
 
               <ScholarlyEnrichPanel
-                key={`${file.name}-${file.size}-${file.lastModified}-${maxAuthors}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
+                key={`${file.name}-${file.size}-${file.lastModified}-${maxAuthors}-${deduplicate ? `${dedupMatchBy}-${dedupStrategy}` : 'raw'}`}
                 module="scopus"
                 file={file}
                 totalRows={preview?.recordCount ?? 0}
@@ -1654,11 +1725,13 @@ export default function ScopusConverter({
                   setRetractedIndices(rows);
                 }}
                 onDeleteRetracted={(rows) => {
+                  const nextDel = new Set(deletedIndices);
+                  for (const r of rows) nextDel.add(r);
                   handleDeleteBatch(rows);
                   setState({
                     status: 'done',
-                    message: `Marked ${rows.length} retracted paper(s) deleted — excluded from export.`,
-                    recordCount: Math.max(0, (preview?.recordCount ?? 0) - deletedIndices.size - rows.length),
+                    message: `Marked ${rows.length} retracted ${rows.length === 1 ? 'paper' : 'papers'} deleted — excluded from export.`,
+                    recordCount: Math.max(0, (preview?.recordCount ?? 0) - nextDel.size),
                   });
                 }}
               />
@@ -1768,7 +1841,10 @@ export default function ScopusConverter({
                   {activeCountForExport.toLocaleString()}/{preview.recordCount.toLocaleString()} active ({deletedIndices.size.toLocaleString()} deleted)
                 </span>
               ) : (
-                <span>{preview.recordCount.toLocaleString()} records</span>
+                <span>
+                  {preview.recordCount.toLocaleString()}{' '}
+                  {preview.recordCount === 1 ? 'record' : 'records'}
+                </span>
               )}
               {editedCellsCount > 0 && (
                 <>

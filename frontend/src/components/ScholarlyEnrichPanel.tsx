@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -268,6 +268,10 @@ export default function ScholarlyEnrichPanel({
   };
 
   const enrichedRowCount = Object.keys(patches).length;
+  const activeRetractions = useMemo(() => {
+    const delSet = new Set(deletedIndices || []);
+    return retractions.filter((r) => !delSet.has(r.rowIndex));
+  }, [deletedIndices, retractions]);
   const hasChecked = totals.checked > 0 || totals.skippedDeleted > 0;
   const actionLabel =
     effectiveTotal === 0 || activeTotal === 0
@@ -310,7 +314,7 @@ export default function ScholarlyEnrichPanel({
             onChange={(e) =>
               setBatchChoice(e.target.value as '25' | '50' | '100' | '500' | 'all')
             }
-            className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#F8F8F8] dark:bg-[#1B1E23] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
+            className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#F8F8F8] dark:bg-[#1B1E23] text-[11px] text-zinc-800 dark:text-zinc-200"
           >
             <option value="25">25 rows</option>
             <option value="50">50 rows</option>
@@ -436,7 +440,7 @@ export default function ScholarlyEnrichPanel({
               Chunk {progress.done}/{progress.target} ({Math.round((progress.done / Math.max(1, progress.target)) * 100)}%)
             </span>
             <span>
-              Checked: {totals.checked}/{activeTotal}
+              Checked: {Math.min(totals.checked, activeTotal)}/{activeTotal}
               {enrichedRowCount > 0 ? ` · ${enrichedRowCount} enriched` : ''}
             </span>
           </div>
@@ -457,7 +461,7 @@ export default function ScholarlyEnrichPanel({
         </p>
       )}
 
-      {(hasChecked || enrichedRowCount > 0 || retractions.length > 0) && (
+      {(hasChecked || enrichedRowCount > 0 || activeRetractions.length > 0) && (
         <div className="pt-1.5 border-t border-[#EBEBEB] dark:border-[#262B33] flex flex-col gap-1.5 text-[11px]">
           {enrichedRowCount > 0 ? (
             <>
@@ -494,13 +498,15 @@ export default function ScholarlyEnrichPanel({
             </div>
           ) : null}
 
-          {retractions.length > 0 && (
+          {activeRetractions.length > 0 && (
             <div className="p-2 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-[11px] space-y-1">
               <div className="font-semibold inline-flex items-center gap-1">
                 <AlertTriangle className="h-3 w-3 shrink-0" />
-                <span>{retractions.length} Retracted paper(s) detected!</span>
+                <span>
+                  {activeRetractions.length} Retracted paper{activeRetractions.length === 1 ? '' : 's'} detected!
+                </span>
               </div>
-              {retractions.slice(0, 3).map((r) => (
+              {activeRetractions.slice(0, 3).map((r) => (
                 <div key={r.rowIndex} className="truncate font-mono">
                   Row #{r.rowIndex + 1}: {r.title || r.doi}
                 </div>
@@ -508,12 +514,12 @@ export default function ScholarlyEnrichPanel({
               {onDeleteRetracted && (
                 <button
                   type="button"
-                  onClick={() => onDeleteRetracted(retractions.map((r) => r.rowIndex))}
+                  onClick={() => onDeleteRetracted(activeRetractions.map((r) => r.rowIndex))}
                   className="mt-1 w-full inline-flex items-center justify-center gap-1 py-1 px-2 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium text-[11px] cursor-pointer"
                 >
                   <Trash2 className="h-3 w-3" />
                   <span>
-                    Delete {retractions.length} Retracted Paper{retractions.length === 1 ? '' : 's'}
+                    Delete {activeRetractions.length} Retracted Paper{activeRetractions.length === 1 ? '' : 's'}
                   </span>
                 </button>
               )}

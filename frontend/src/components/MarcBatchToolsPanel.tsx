@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -44,7 +44,7 @@ interface MarcBatchToolsPanelProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onAddOperation: (op: MarcOperation) => void;
-  onApplyPreset: (ops: MarcOperation[], mode: 'replace' | 'append') => void;
+  onApplyPreset: (ops: MarcOperation[], mode: 'replace' | 'append') => boolean | void;
   onToggleOperation: (id: string) => void;
   onMoveOperation?: (index: number, direction: -1 | 1) => void;
   onReorderOperation?: (fromIndex: number, toIndex: number) => void;
@@ -193,6 +193,12 @@ export default function MarcBatchToolsPanel({
   const [openSection, setOpenSection] = useState<ToolSection | null>(null);
   const [libraryDefaults, setLibraryDefaults] = useState<LibraryDefaults>(loadLibraryDefaults);
   const [armedOpIdx, setArmedOpIdx] = useState<number | null>(null);
+  useEffect(() => {
+    if (armedOpIdx === null) return;
+    const reset = () => setArmedOpIdx(null);
+    window.addEventListener('mouseup', reset);
+    return () => window.removeEventListener('mouseup', reset);
+  }, [armedOpIdx]);
   const [dragOpIdx, setDragOpIdx] = useState<number | null>(null);
   const [overOpIdx, setOverOpIdx] = useState<number | null>(null);
 
@@ -247,10 +253,8 @@ export default function MarcBatchToolsPanel({
   const [deleteInd1Filter, setDeleteInd1Filter] = useState('');
   const [deleteInd2Filter, setDeleteInd2Filter] = useState('');
 
-  // Proxy URL builder
-  const [proxyPrefix, setProxyPrefix] = useState(
-    () => libraryDefaults.proxyPrefix || 'https://ezproxy.example.edu/login?url=',
-  );
+  // Proxy URL builder (leave blank unless user saved a proxyPrefix in Library Defaults)
+  const [proxyPrefix, setProxyPrefix] = useState(() => libraryDefaults.proxyPrefix || '');
   const [proxyNote, setProxyNote] = useState('');
   const [proxyInd2Filter, setProxyInd2Filter] = useState('');
 
@@ -283,16 +287,20 @@ export default function MarcBatchToolsPanel({
     if (condInd1 !== '') filters.ind1Filter = condInd1[0];
     if (condInd2 !== '') filters.ind2Filter = condInd2[0];
     if (condWhereOp) {
-      filters.whereOperator = condWhereOp;
       const cleanWhereSub = condWhereSub.trim().replace(/^\$/, '');
-      if (cleanWhereSub) filters.whereSubfield = cleanWhereSub[0];
-      if (
-        condWhereOp === 'contains' ||
-        condWhereOp === 'notContains' ||
-        condWhereOp === 'regex'
-      ) {
-        filters.whereValue = condWhereVal;
-        filters.whereCaseSensitive = condWhereCase;
+      const needsVal =
+        condWhereOp === 'contains' || condWhereOp === 'notContains' || condWhereOp === 'regex';
+      const needsSub = condWhereOp === 'missingSubfield' || condWhereOp === 'hasSubfield';
+      const validCond =
+        (needsVal && condWhereVal.trim().length > 0) ||
+        (needsSub && /^[0-9A-Za-z]$/.test(cleanWhereSub));
+      if (validCond) {
+        filters.whereOperator = condWhereOp;
+        if (cleanWhereSub) filters.whereSubfield = cleanWhereSub[0];
+        if (needsVal) {
+          filters.whereValue = condWhereVal;
+          filters.whereCaseSensitive = condWhereCase;
+        }
       }
     }
     return filters;
@@ -486,22 +494,46 @@ export default function MarcBatchToolsPanel({
   };
 
   const sfTagClean = sfTag.trim();
-  const isControlSfTag = /^00[1-9]$/.test(sfTagClean);
-  const isValidSfTag3 = /^[0-9A-Za-z]{3}$/.test(sfTagClean);
+  const isLdrSfTag = sfTagClean.toUpperCase() === 'LDR';
+  const isControlSfTag = /^00[1-9]$/.test(sfTagClean) || isLdrSfTag;
+  const isValidSfTag3 = /^[0-9A-Za-z]{3}$/.test(sfTagClean) && !isLdrSfTag;
+  const cleanSfCodeForValidation = sfCode.trim().replace(/^\$/, '');
+  const isCondWhereIncomplete =
+    Boolean(condWhereOp) &&
+    (((condWhereOp === 'contains' || condWhereOp === 'notContains' || condWhereOp === 'regex') &&
+      !condWhereVal.trim()) ||
+      ((condWhereOp === 'missingSubfield' || condWhereOp === 'hasSubfield') &&
+        !/^[0-9A-Za-z]$/.test(condWhereSub.trim().replace(/^\$/, ''))));
   const isSubfieldSubmitDisabled =
-    (sfMode === 'add' && (!isValidSfTag3 || isControlSfTag || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
-    (sfMode === 'modify' && ((sfTagClean !== '*' && !isValidSfTag3) || (modAction === 'replace' && !modFind))) ||
-    (sfMode === 'delete' && (!isValidSfTag3 || isControlSfTag || !/^[0-9A-Za-z]$/.test(sfCode.trim().replace(/^\$/, '')))) ||
-    (sfMode === 'indicators' && (!isValidSfTag3 || isControlSfTag || (editInd1 === '' && editInd2 === '')));
+    isCondWhereIncomplete ||
+    (sfMode === 'add' &&
+      (!isValidSfTag3 || isControlSfTag || !/^[0-9A-Za-z]$/.test(cleanSfCodeForValidation))) ||
+    (sfMode === 'modify' &&
+      ((sfTagClean !== '' && sfTagClean !== '*' && !isValidSfTag3) ||
+        (cleanSfCodeForValidation !== '' && !/^[0-9A-Za-z]$/.test(cleanSfCodeForValidation)) ||
+        (modAction === 'replace' && !modFind) ||
+        ((modAction === 'prepend' || modAction === 'append') && !modReplace))) ||
+    (sfMode === 'delete' &&
+      (!isValidSfTag3 || isControlSfTag || !/^[0-9A-Za-z]$/.test(cleanSfCodeForValidation))) ||
+    (sfMode === 'indicators' &&
+      (!isValidSfTag3 || isControlSfTag || (editInd1 === '' && editInd2 === '')));
 
+  const fieldTagClean = fieldTag.trim();
+  const isFieldLdrTag = fieldTagClean.toUpperCase() === 'LDR';
+  const isFieldControlTag = /^00[1-9]$/.test(fieldTagClean);
   const isFieldOpDisabled =
-    !/^[0-9A-Za-z]{3}$/.test(fieldTag.trim()) ||
-    (fieldAction === 'add' && (!fieldContent.trim() || /^\$[0-9A-Za-z]$/.test(fieldContent.trim())));
+    !/^[0-9A-Za-z]{3}$/.test(fieldTagClean) ||
+    isFieldLdrTag ||
+    (fieldAction === 'add' &&
+      (!fieldContent.trim() || (!isFieldControlTag && /^\$[0-9A-Za-z]$/.test(fieldContent.trim()))));
 
   const isProxyDisabled = !proxyPrefix.trim() && !proxyNote.trim();
 
   const isSwapDisabled =
-    !/^[0-9A-Za-z]{3}$/.test(swapSourceTag.trim()) || !/^[0-9A-Za-z]{3}$/.test(swapTargetTag.trim());
+    !/^[0-9A-Za-z]{3}$/.test(swapSourceTag.trim()) ||
+    swapSourceTag.trim().toUpperCase() === 'LDR' ||
+    !/^[0-9A-Za-z]{3}$/.test(swapTargetTag.trim()) ||
+    swapTargetTag.trim().toUpperCase() === 'LDR';
 
   return (
     <div className="flex flex-col text-xs divide-y divide-[#E5E5E5] dark:divide-[#262B33]">
@@ -632,6 +664,7 @@ export default function MarcBatchToolsPanel({
                       onKeyDown={(e) => {
                         if (e.altKey && e.key === 'ArrowUp' && opIdx > 0) {
                           e.preventDefault();
+                          e.stopPropagation();
                           onReorderOperation?.(opIdx, opIdx - 1);
                         } else if (
                           e.altKey &&
@@ -639,6 +672,7 @@ export default function MarcBatchToolsPanel({
                           opIdx < operations.length - 1
                         ) {
                           e.preventDefault();
+                          e.stopPropagation();
                           onReorderOperation?.(opIdx, opIdx + 1);
                         }
                       }}
@@ -1303,12 +1337,20 @@ export default function MarcBatchToolsPanel({
                   type="text"
                   maxLength={3}
                   value={fieldTag}
-                  onChange={(e) => setFieldTag(e.target.value)}
+                  onChange={(e) => {
+                    const nextTag = e.target.value;
+                    setFieldTag(nextTag);
+                    if (/^00[1-9]$/.test(nextTag.trim()) && fieldContent === '$a') {
+                      setFieldContent('');
+                    } else if (!/^00[1-9]$/.test(nextTag.trim()) && fieldContent === '') {
+                      setFieldContent('$a');
+                    }
+                  }}
                   placeholder="938"
                   className={INPUT_CLS}
                 />
               </div>
-              {fieldAction === 'add' ? (
+              {fieldAction === 'add' && !isFieldControlTag ? (
                 <>
                   <div>
                     <label htmlFor="op-ind1" className="block text-[11px] text-zinc-500 mb-0.5">

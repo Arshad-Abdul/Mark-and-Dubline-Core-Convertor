@@ -1,7 +1,8 @@
+import { promises as fs } from 'fs';
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
 import { parseCitationBuffer } from './citationParser.js';
-import { decodeTextBuffer } from './csvEncoding.js';
+import { decodeTextBuffer, sanitizeCsvMatrix } from './csvEncoding.js';
 import { assertRecordLimit, MAX_RECORDS } from './httpUtils.js';
 
 function mapEntryTypeToRis(type) {
@@ -11,6 +12,8 @@ function mapEntryTypeToRis(type) {
   if (t.includes('conference') || t.includes('proceeding')) return 'CONF';
   if (t.includes('thesis') || t.includes('dissertation')) return 'THES';
   if (t.includes('report')) return 'RPRT';
+  if (t.includes('data')) return 'DATA';
+  if (t.includes('other') || t.includes('misc') || t === 'gen') return 'GEN';
   return 'JOUR';
 }
 
@@ -62,6 +65,12 @@ function entriesToRisText(entries) {
  * @param {'scopus'|'wos'|'delimited'|'citations'} moduleName
  * @param {Array<{ buffer: Buffer, originalname: string }>} files
  */
+async function readFileEntryBuffer(f) {
+  if (f.buffer) return f.buffer;
+  if (f.path) return fs.readFile(f.path);
+  return Buffer.alloc(0);
+}
+
 export async function mergeModuleFiles(moduleName, files) {
   if (!Array.isArray(files) || files.length === 0) {
     const err = new Error('No files provided to merge.');
@@ -75,9 +84,10 @@ export async function mergeModuleFiles(moduleName, files) {
     let allBibtex = true;
     const rawBibBlocks = [];
     for (const f of files) {
-      const { detectedFormat, entries } = parseCitationBuffer(f.buffer, f.originalname);
+      const buf = await readFileEntryBuffer(f);
+      const { detectedFormat, entries } = parseCitationBuffer(buf, f.originalname);
       if (detectedFormat !== 'bibtex') allBibtex = false;
-      else rawBibBlocks.push(decodeTextBuffer(f.buffer).trim());
+      else rawBibBlocks.push(decodeTextBuffer(buf).trim());
       perFile.push({ filename: f.originalname, records: entries.length });
       allEntries.push(...entries);
       assertRecordLimit(allEntries.length, { max: MAX_RECORDS });
@@ -105,15 +115,16 @@ export async function mergeModuleFiles(moduleName, files) {
     };
   }
 
-  // Tabular merge (Scopus, WoS, Excel/CSV -> MARC): case-insensitive union of columns
-  // so File 1 ("DOI") and File 2 ("doi") merge into one column instead of blanking File 2!
+  // Tabular merge (Scopus, WoS, Excel/CSV -> MARC): read files sequentially to cap peak RAM on 4 GB VPS,
+  // and union columns case-insensitively so File 1 ("DOI") and File 2 ("doi") merge cleanly!
   const allHeaders = [];
   const headerByLower = new Map(); // lower -> canonical header name
   const allRows = [];
   const perFile = [];
 
   for (const f of files) {
-    const rows = await loadTabularRecords(f.buffer, f.originalname);
+    const buf = await readFileEntryBuffer(f);
+    const rows = await loadTabularRecords(buf, f.originalname);
     perFile.push({ filename: f.originalname, records: rows.length });
     if (rows.length === 0) continue;
     const keyMap = new Map(); // original key in this file -> canonical header
@@ -144,10 +155,10 @@ export async function mergeModuleFiles(moduleName, files) {
     throw err;
   }
 
-  const matrix = [
+  const matrix = sanitizeCsvMatrix([
     allHeaders,
     ...allRows.map((row) => allHeaders.map((h) => (row[h] === undefined || row[h] === null ? '' : String(row[h])))),
-  ];
+  ]);
   const csv = stringifyCsv(matrix, { record_delimiter: '\r\n' });
 
   return {

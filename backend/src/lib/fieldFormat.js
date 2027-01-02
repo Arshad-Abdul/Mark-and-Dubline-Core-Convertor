@@ -7,21 +7,32 @@ export function isControlTag(tag) {
 
 // Renders the portion of a field that follows the tag, e.g. `10$aTitle :$bSubtitle /`
 // for data fields, or the raw value for control fields / LDR.
-// Escapes literal '$' inside subfield values to MarcEdit's `{dollar}` token.
+// Flattens line breaks (so multi-line abstracts/TOCs never truncate in line-oriented .mrk)
+// and escapes literal '$' (and literal mnemonic tokens) to MarcEdit escapes.
+function escapeMnemonic(val) {
+  return String(val ?? '')
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/\{(dollar|lcub|rcub)\}/g, '{lcub}$1{rcub}')
+    .replace(/\$/g, '{dollar}');
+}
+
 export function formatFieldContent(field) {
   if (isControlTag(field.tag)) {
-    return field.value ?? '';
+    return String(field.value ?? '').replace(/\r\n|\r|\n/g, ' ');
   }
   const ind1 = field.ind1 === ' ' || !field.ind1 ? '\\' : field.ind1;
   const ind2 = field.ind2 === ' ' || !field.ind2 ? '\\' : field.ind2;
   const subfields = (field.subfields || [])
-    .map((sf) => `$${sf.code}${String(sf.value ?? '').replace(/\$/g, '{dollar}')}`)
+    .map((sf) => `$${sf.code}${escapeMnemonic(sf.value)}`)
     .join('');
   return `${ind1}${ind2}${subfields}`;
 }
 
 function unescapeMnemonic(val) {
-  return String(val || '').replace(/\{dollar\}/g, '$');
+  return String(val || '')
+    .replace(/\{dollar\}/g, '$')
+    .replace(/\{lcub\}/g, '{')
+    .replace(/\{rcub\}/g, '}');
 }
 
 // Parses the portion of a field that follows the tag back into a field object.
@@ -45,13 +56,24 @@ export function parseFieldContent(tag, content) {
       const ch = rest[i];
       const next = rest[i + 1];
 
-      // Allow literal currency like `$c$49.99` or `$c$5` right at the start of a subfield,
-      // while NEVER swallowing real empty-to-next subfield boundaries like `$a$eauthor.` or `$a$b$c2026.`
-      const isCurrencyLiteral =
+      // Allow literal currency like `$c$49.99`, `$c$5`, or `$cUS $49.99` inside price subfields
+      // (020/022/024 $c, 365 $b, 952 $g/$v) without EVER swallowing numeric subfields like
+      // 082 $a$223, 100 $a$6880-01, $a$81.1, or $a$012345.
+      const isPriceSubfield =
         current &&
-        current.value.length === 0 &&
-        /[0-9]/.test(next) &&
-        (current.code === 'c' || /^[0-9.,]/.test(rest[i + 2] || ''));
+        ((current.code === 'c' && (tag === '020' || tag === '022' || tag === '024')) ||
+          (tag === '365' && current.code === 'b') ||
+          (tag === '952' && (current.code === 'g' || current.code === 'v')));
+      const looksLikePriceAmount =
+        next !== undefined &&
+        /^[0-9]/.test(next) &&
+        /^\d+(?:,\d{3})*(?:\.\d{1,2})?(?:[\s).,;/-]|$)/.test(rest.slice(i + 1));
+      const isCurrencyLiteral =
+        ch === '$' &&
+        isPriceSubfield &&
+        looksLikePriceAmount &&
+        (current.value.length === 0 ||
+          /(?:^|[\s(])(?:US|CA|AU|NZ|HK|SG|USD|CAD|AUD)?\s*$/i.test(current.value));
 
       const isSubfieldStart =
         ch === '$' &&

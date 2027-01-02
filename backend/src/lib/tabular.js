@@ -4,6 +4,7 @@ import { parse as parseCsv } from 'csv-parse/sync';
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { isControlTag } from './fieldFormat.js';
 import { getFieldLabel, getSubfieldLabel } from './marcDictionary.js';
+import { clipExcelCell, sanitizeCsvMatrix } from './csvEncoding.js';
 
 const VALUE_SEPARATOR = ' | ';
 const MAX_REPEAT_COLUMNS = 50;
@@ -41,14 +42,14 @@ function columnLabel(tag, code) {
   return (code ? getSubfieldLabel(tag, code) : getFieldLabel(tag)) || '';
 }
 
-// Supports:
+// Supports ONLY true MARC column headers (anchored so "Author a" / "Box 1" never match):
 //   LDR
 //   001, 008, 001_2, 001 (2)
 //   952$a, 952$ind, 952$a_2, 952$a (2)
 //   952#2$a, 952#2$ind
 //   952 a, 952 p, 952 p_2 (space instead of $)
 const HEADER_PREFIX_RE =
-  /^(LDR|[0-9A-Za-z]{3})(?:#(\d+))?(?:(?:\$(ind|[0-9A-Za-z]))|(?:\s+([0-9A-Za-z])(?:\b|_|\s|$)))?/;
+  /^(LDR|\d{3})(?:#(\d+))?(?:(?:\$(ind|[0-9A-Za-z]))|(?:\s+([0-9A-Za-z])))?(?:\s*(?:_\d+|\(\d+\)|(?:copy|item)\s*#?\d+))?$/;
 
 function parseColumnHeader(header) {
   const clean = String(header || '').trim();
@@ -304,10 +305,10 @@ function recordsToRepeatedColumnGrid(records, { includeLabels = true, includeInd
         if (isOverflowSlot) {
           return occs
             .slice(spec.occIdx)
-            .map((f) => f.value ?? '')
+            .map((f) => escapePipeSeparator(f.value ?? ''))
             .join(VALUE_SEPARATOR);
         }
-        return occs[spec.occIdx]?.value ?? '';
+        return escapePipeSeparator(occs[spec.occIdx]?.value ?? '');
       }
 
       const formatOne = (field) => {
@@ -317,7 +318,9 @@ function recordsToRepeatedColumnGrid(records, { includeLabels = true, includeInd
           return `${i1}${i2}`;
         }
         const matched = (field.subfields || []).filter((sf) => sf.code === spec.code);
-        return matched.length > 0 ? matched.map((sf) => sf.value ?? '').join(' ; ') : '';
+        return matched.length > 0
+          ? escapePipeSeparator(matched.map((sf) => sf.value ?? '').join(' ; '))
+          : '';
       };
 
       if (isOverflowSlot) {
@@ -449,7 +452,7 @@ function stripLabelRow(rows) {
 }
 
 export function gridToCsv({ header, labelRow, rows }) {
-  const allRows = [header, ...(labelRow ? [labelRow] : []), ...rows];
+  const allRows = sanitizeCsvMatrix([header, ...(labelRow ? [labelRow] : []), ...rows]);
   return stringifyCsv(allRows, { record_delimiter: '\r\n' });
 }
 
@@ -490,9 +493,9 @@ export function csvToGrid(text) {
 export async function gridToXlsx({ header, labelRow, rows }) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('MARC Records');
-  sheet.addRow(header);
-  if (labelRow) sheet.addRow(labelRow);
-  for (const row of rows) sheet.addRow(row);
+  sheet.addRow(header.map(clipExcelCell));
+  if (labelRow) sheet.addRow(labelRow.map(clipExcelCell));
+  for (const row of rows) sheet.addRow(row.map(clipExcelCell));
 
   sheet.getRow(1).font = { bold: true };
   if (labelRow) {

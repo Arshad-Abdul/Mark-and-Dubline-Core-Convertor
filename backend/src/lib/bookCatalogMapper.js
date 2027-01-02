@@ -5,7 +5,8 @@ import { parseMarcMnemonic } from './marcMnemonic.js';
 import { parseMarcXml } from './marcXml.js';
 import { recordsToGrid } from './tabular.js';
 import { getFieldLabel, getSubfieldLabel } from './marcDictionary.js';
-import { getFileExtension } from './httpUtils.js';
+import { assertRecordLimit, getFileExtension, MAX_RECORDS } from './httpUtils.js';
+import { decodeTextBuffer, sanitizeCsvCell } from './csvEncoding.js';
 
 export const BOOK_CATALOG_COLUMNS = [
   'title',
@@ -163,11 +164,11 @@ export async function loadCatalogRecords(buffer, filename = '') {
   // 2. Check if MRK (MarcEdit / Mnemonic text)
   if (!marcRecords) {
     const isMrkExt = ext === 'mrk';
-    const textSample = buffer.subarray(0, 2000).toString('utf-8').replace(/^\uFEFF/, '');
+    const textSample = decodeTextBuffer(buffer.subarray(0, 4000));
     const isMrkSignature = /^=(LDR|\d{3})\s/m.test(textSample);
     if (isMrkExt || isMrkSignature) {
       try {
-        const parsed = parseMarcMnemonic(buffer.toString('utf-8'));
+        const parsed = parseMarcMnemonic(decodeTextBuffer(buffer));
         if (parsed && parsed.length > 0) marcRecords = parsed;
       } catch (e) {
         console.warn('parseMarcMnemonic failed, falling back:', e.message);
@@ -178,11 +179,11 @@ export async function loadCatalogRecords(buffer, filename = '') {
   // 3. Check if XML / MARCXML
   if (!marcRecords) {
     const isXmlExt = ext === 'xml' || ext === 'marcxml';
-    const textSample = buffer.subarray(0, 2000).toString('utf-8');
+    const textSample = decodeTextBuffer(buffer.subarray(0, 4000));
     const isXmlMarc = /<(?:\w+:)?(?:record|collection)\b/.test(textSample);
     if (isXmlExt && isXmlMarc) {
       try {
-        const parsed = parseMarcXml(buffer.toString('utf-8'));
+        const parsed = parseMarcXml(decodeTextBuffer(buffer));
         if (parsed && parsed.length > 0) marcRecords = parsed;
       } catch (e) {
         console.warn('parseMarcXml failed, falling back:', e.message);
@@ -742,6 +743,7 @@ export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
     err.status = 400;
     throw err;
   }
+  assertRecordLimit(records.length, { max: MAX_RECORDS });
 
   const targetColumns = resolveTargetColumns(options, records);
   const autoMapping = autoDetectMapping(detectedColumns, targetColumns, options);
@@ -824,7 +826,15 @@ export async function convertToBookCatalogCsv(fileBuffer, options = {}) {
     };
   }
 
-  const csv = stringifyCsv(rows, {
+  const safeRows = rows.map((row) => {
+    const out = {};
+    for (const col of targetColumns) {
+      out[col] = sanitizeCsvCell(row[col] ?? '');
+    }
+    return out;
+  });
+
+  const csv = stringifyCsv(safeRows, {
     header: true,
     columns: targetColumns,
     quoted_string: true,

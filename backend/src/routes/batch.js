@@ -6,6 +6,7 @@ import {
   MAX_BATCH_FILES,
   MAX_BATCH_TOTAL_BYTES,
   MAX_BATCH_TOTAL_MB,
+  safeErrorMessage,
   setDownloadHeaders,
 } from '../lib/httpUtils.js';
 import { upload, parseConvertOptions, EXTENSIONS } from './convert.js';
@@ -66,12 +67,14 @@ router.post('/', upload.array('files', MAX_BATCH_FILES), async (req, res) => {
       try {
         const fileBuffer = await fs.readFile(file.path);
         const fileEdits = perFileEdits[file.originalname] || options.recordEdits;
-        // Guard single-file-targeted Koha 952 scopes ('current'/'selected'/'range') so they don't hit unintended files in bulk ZIP conversion
+        // Guard single-file-targeted scopes ('current'/'selected'/'range') across koha952, setLeader, and set008
+        // so single-file selections never silently mutate records in other files during bulk ZIP conversion.
         const fileOps = Array.isArray(options.operations)
           ? options.operations.filter((op) => {
-              if (!op || op.type !== 'koha952') return true;
+              if (!op || !['koha952', 'setLeader', 'set008'].includes(op.type)) return true;
               if (['current', 'selected', 'range'].includes(op.targetScope)) {
-                return Boolean(activeFileName && file.originalname === activeFileName);
+                const ownerFile = op.targetFileName || activeFileName;
+                return Boolean(ownerFile && file.originalname === ownerFile);
               }
               return true;
             })
@@ -115,7 +118,7 @@ router.post('/', upload.array('files', MAX_BATCH_FILES), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Batch conversion failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Batch conversion failed.') });
   } finally {
     if (req.files) {
       for (const file of req.files) {

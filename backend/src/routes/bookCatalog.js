@@ -1,7 +1,7 @@
 import express from 'express';
 import { promises as fs } from 'fs';
 import { convertToBookCatalogCsv, BOOK_CATALOG_COLUMNS } from '../lib/bookCatalogMapper.js';
-import { createUpload, getFileExtension, setDownloadHeaders } from '../lib/httpUtils.js';
+import { createUpload, getFileExtension, safeErrorMessage, setDownloadHeaders } from '../lib/httpUtils.js';
 
 const router = express.Router();
 const upload = createUpload({ maxFiles: 1 });
@@ -71,7 +71,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Preview failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Preview failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -113,7 +113,7 @@ router.post('/convert', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Conversion failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Conversion failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

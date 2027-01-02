@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import JSZip from 'jszip';
 import { promises as fs } from 'fs';
 import { buildMarcFromDelimitedMapping, inspectDelimitedForMarc } from '../lib/delimitedToMarc.js';
-import { summarizeMarcRecordsForPreview } from '../lib/dublinCoreToMarc.js';
+import { parseDeletedIndices, summarizeMarcRecordsForPreview } from '../lib/dublinCoreToMarc.js';
 import { parseMarcMnemonic, writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { enrichMarcRecords } from '../lib/marcAudit.js';
 import { writeOutput } from '../lib/convert.js';
@@ -14,6 +14,7 @@ import {
   encodeWarningsHeader,
   getFileExtension,
   MAX_RECORDS,
+  safeErrorMessage,
   setDownloadHeaders,
 } from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES } from './convert.js';
@@ -28,8 +29,13 @@ const delimitedEnrichLimiter = rateLimit({
   max: Math.max(20, parseInt(process.env.OUTBOUND_RATE_LIMIT_PER_MIN || '120', 10) || 120),
   standardHeaders: true,
   legacyHeaders: false,
-  message: {
-    error: 'Too many outbound ISBN enrichment requests. Please wait a minute and try again.',
+  handler: async (req, res) => {
+    if (req.file?.path) {
+      await fs.unlink(req.file.path).catch(() => {});
+    }
+    res.status(429).json({
+      error: 'Too many outbound ISBN enrichment requests. Please wait a minute and try again.',
+    });
   },
 });
 
@@ -53,7 +59,7 @@ function parseJsonSafe(raw, fallback) {
   }
 }
 
-async function resolveSpreadsheet(req) {
+async function resolveSpreadsheet(req, storeNewSession = false) {
   if (req.file) {
     const ext = getFileExtension(req.file.originalname);
     if (!ALLOWED_EXTS.has(ext)) {
@@ -62,10 +68,12 @@ async function resolveSpreadsheet(req) {
       throw err;
     }
     const buffer = await fs.readFile(req.file.path);
-    const sessionId = await storeSessionBuffer(buffer, {
-      originalname: req.file.originalname,
-      inputFormat: ext,
-    });
+    const sessionId = storeNewSession
+      ? await storeSessionBuffer(buffer, {
+          originalname: req.file.originalname,
+          inputFormat: ext,
+        })
+      : '';
     return { buffer, originalname: req.file.originalname, sessionId };
   }
   if (req.body.sessionId) {
@@ -73,6 +81,7 @@ async function resolveSpreadsheet(req) {
     if (!cached) {
       const err = new Error('Upload session expired. Re-uploading file…');
       err.status = 410;
+      err.code = 'SESSION_EXPIRED';
       throw err;
     }
     return { buffer: cached.buffer, originalname: cached.originalname, sessionId: req.body.sessionId };
@@ -84,11 +93,21 @@ async function resolveSpreadsheet(req) {
 
 router.post('/inspect', upload.single('file'), async (req, res) => {
   try {
-    const { buffer, originalname, sessionId } = await resolveSpreadsheet(req);
+    const { buffer, originalname, sessionId } = await resolveSpreadsheet(req, true);
     const info = await inspectDelimitedForMarc(buffer, originalname);
     const built = await buildMarcFromDelimitedMapping(buffer, originalname, {
       mappings: info.mappings,
+      generateLeader: req.body.generateLeader !== 'false',
+      leaderMaterial: String(req.body.leaderMaterial || 'am').trim(),
+      generate008: req.body.generate008 !== 'false',
+      defaultLanguage: String(req.body.defaultLanguage || 'eng').trim(),
+      defaultCountry: String(req.body.defaultCountry || 'auto'),
+      generateRda: req.body.generateRda !== 'false',
+      fix245Indicators: req.body.fix245Indicators !== 'false',
       kohaItemType942c: String(req.body.kohaItemType942c || '').trim(),
+      defaultKoha952: req.body.defaultKoha952,
+      dedupMatchBy: String(req.body.dedupMatchBy || 'smart').trim(),
+      dedupStrategy: String(req.body.dedupStrategy || 'merge952').trim(),
       previewLimit: 50,
       previewOffset: 0,
     });
@@ -114,7 +133,7 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Could not inspect spreadsheet.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Could not inspect spreadsheet.') });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }
@@ -122,17 +141,18 @@ router.post('/inspect', upload.single('file'), async (req, res) => {
 
 async function applyOptionalIsbnEnrichment(
   records,
-  { enrichByIsbn = false, includeCoverLink = false, enrichLimit = 25, rowIndices = null } = {},
+  { enrichByIsbn = false, includeCoverLink = false, enrichLimit = 25, rowIndices = null, deletedIndices = null } = {},
 ) {
   if (!enrichByIsbn && !includeCoverLink) return records;
   const maxToEnrich = Math.min(200, Math.max(1, parseInt(String(enrichLimit || 25), 10) || 25));
   const coverOnly = !enrichByIsbn && includeCoverLink;
+  const deletedSet = parseDeletedIndices(deletedIndices);
 
-  // When previewing a paginated slice, only enrich rows inside the export window (rowIndex < maxToEnrich)
-  // so preview matches /convert instead of enriching rows 51-75 on Page 2 when enrichLimit is 50!
+  // When previewing a paginated slice, only enrich non-deleted rows inside the export window (rowIndex < maxToEnrich)
   const eligibleLocalIndices = [];
   for (let i = 0; i < records.length; i += 1) {
     const globalIdx = Array.isArray(rowIndices) && rowIndices[i] !== undefined ? rowIndices[i] : i;
+    if (deletedSet.has(globalIdx)) continue;
     if (globalIdx < maxToEnrich) eligibleLocalIndices.push(i);
   }
   if (eligibleLocalIndices.length === 0) return records;
@@ -155,7 +175,7 @@ async function applyOptionalIsbnEnrichment(
 
 router.post('/preview', upload.single('file'), rateLimitIfEnriching, async (req, res) => {
   try {
-    const { buffer, originalname, sessionId } = await resolveSpreadsheet(req);
+    const { buffer, originalname, sessionId } = await resolveSpreadsheet(req, true);
     const mappings = parseJsonSafe(req.body.mappings, []);
     const offset = Math.max(0, parseInt(req.body.offset || '0', 10) || 0);
     const limit = Math.min(200, Math.max(10, parseInt(req.body.limit || '50', 10) || 50));
@@ -196,6 +216,7 @@ router.post('/preview', upload.single('file'), rateLimitIfEnriching, async (req,
           includeCoverLink: req.body.includeCoverLink === 'true',
           enrichLimit: Math.min(25, previewEnrichLimit),
           rowIndices: built.rowIndices,
+          deletedIndices: req.body.deletedIndices,
         });
 
     res.json({
@@ -219,7 +240,7 @@ router.post('/preview', upload.single('file'), rateLimitIfEnriching, async (req,
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Preview failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Preview failed.') });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }
@@ -279,7 +300,7 @@ router.post('/convert', upload.single('file'), rateLimitIfEnriching, async (req,
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Conversion failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Conversion failed.') });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }
@@ -335,6 +356,7 @@ router.post('/split', upload.single('file'), rateLimitIfEnriching, async (req, r
     const baseName = originalname.replace(/\.[^.]+$/, '') || 'mapped_records';
     const ext = EXTENSIONS[outputFormat];
     const zip = new JSZip();
+    const manifest = [];
 
     for (let p = 0; p < totalParts; p += 1) {
       const start = p * chunkSize;
@@ -342,7 +364,30 @@ router.post('/split', upload.single('file'), rateLimitIfEnriching, async (req, r
       const partName = `${baseName}_part${String(p + 1).padStart(padWidth, '0')}.${ext}`;
       const chunkOutput = await writeOutput(slice, outputFormat, {});
       zip.file(partName, chunkOutput);
+      manifest.push({
+        part: p + 1,
+        file: partName,
+        startRecord: start + 1,
+        endRecord: start + slice.length,
+        recordCount: slice.length,
+      });
     }
+
+    zip.file(
+      'split-report.json',
+      JSON.stringify(
+        {
+          sourceFile: originalname,
+          outputFormat,
+          chunkSize,
+          totalRecords: records.length,
+          totalParts,
+          parts: manifest,
+        },
+        null,
+        2,
+      ),
+    );
 
     const zipBuffer = await zip.generateAsync({ type: 'nodebuffer' });
     setDownloadHeaders(res, `${baseName}_split_${totalParts}parts.zip`, 'application/zip');
@@ -353,7 +398,7 @@ router.post('/split', upload.single('file'), rateLimitIfEnriching, async (req, r
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Split failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Split failed.') });
   } finally {
     if (req.file?.path) await fs.unlink(req.file.path).catch(console.error);
   }

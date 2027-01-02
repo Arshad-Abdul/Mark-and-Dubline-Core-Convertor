@@ -11,7 +11,11 @@ const RECORD_TERMINATOR_CHAR = '\x1d';
 const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 function decodeBytes(buf, isUtf8Leader) {
-  // Always prefer strict UTF-8 (handles modern UTF-8 exports even when leader[9] was left blank).
+  // Explicit MARC-8 ISO 2022 escape sequence (0x1B) when leader[9] != 'a' -> decode MARC-8 directly
+  if (!isUtf8Leader && buf.includes(0x1b)) {
+    return decodeMarc8(buf);
+  }
+  // Prefer strict UTF-8 (handles modern UTF-8 exports even when leader[9] was left blank).
   try {
     return utf8FatalDecoder.decode(buf);
   } catch {
@@ -61,8 +65,8 @@ export function parseMarcBinary(buffer) {
   let offset = 0;
 
   while (offset < buf.length) {
-    // Skip stray leading/inter-record whitespace or newlines
-    while (offset < buf.length && (buf[offset] === 0x0a || buf[offset] === 0x0d || buf[offset] === 0x20)) {
+    // Skip stray inter-record line breaks only (never skip 0x20, which can be a space-padded record length prefix!)
+    while (offset < buf.length && (buf[offset] === 0x0a || buf[offset] === 0x0d)) {
       offset += 1;
     }
     if (offset + 24 > buf.length) break;
@@ -162,6 +166,19 @@ export function writeMarcBinary(records) {
   return Buffer.concat(buffers);
 }
 
+function sanitizeIsoIndicator(raw) {
+  const ch = String(raw ?? ' ')[0] || ' ';
+  if (ch === '\\') return ' ';
+  const cp = ch.charCodeAt(0);
+  // ISO 2709 indicators must be single-byte printable ASCII (0x20..0x7E)
+  return cp >= 0x20 && cp <= 0x7e ? ch : ' ';
+}
+
+function sanitizeIsoSubfieldCode(raw) {
+  const clean = String(raw ?? '').replace(/[^0-9A-Za-z]/g, '');
+  return clean ? clean[0] : 'a';
+}
+
 function writeOneRecord(record, index) {
   let directory = '';
   const dataBuffers = [];
@@ -169,14 +186,15 @@ function writeOneRecord(record, index) {
   let hasNonAscii = false;
 
   for (const field of record.fields || []) {
+    if (!field || !field.tag) continue;
     let fieldText;
     if (field.value !== undefined) {
       fieldText = `${stripIsoControlDelimiters(field.value)}${FIELD_TERMINATOR_CHAR}`;
     } else {
-      const ind1 = field.ind1 && String(field.ind1).length > 0 ? String(field.ind1)[0] : ' ';
-      const ind2 = field.ind2 && String(field.ind2).length > 0 ? String(field.ind2)[0] : ' ';
+      const ind1 = sanitizeIsoIndicator(field.ind1);
+      const ind2 = sanitizeIsoIndicator(field.ind2);
       const subfieldsText = (field.subfields || [])
-        .map((sf) => `${SUBFIELD_DELIMITER}${sf.code}${stripIsoControlDelimiters(sf.value)}`)
+        .map((sf) => `${SUBFIELD_DELIMITER}${sanitizeIsoSubfieldCode(sf?.code)}${stripIsoControlDelimiters(sf?.value)}`)
         .join('');
       fieldText = `${ind1}${ind2}${subfieldsText}${FIELD_TERMINATOR_CHAR}`;
     }
@@ -202,7 +220,8 @@ function writeOneRecord(record, index) {
       throw err;
     }
 
-    const tagStr = String(field.tag || '000').padStart(3, '0').slice(0, 3);
+    const rawTag = String(field.tag || '000').replace(/[^0-9A-Za-z]/g, '');
+    const tagStr = (rawTag || '000').padStart(3, '0').slice(0, 3);
     directory += `${tagStr}${String(fieldBuf.length).padStart(4, '0')}${String(position).padStart(5, '0')}`;
     dataBuffers.push(fieldBuf);
     position += fieldBuf.length;

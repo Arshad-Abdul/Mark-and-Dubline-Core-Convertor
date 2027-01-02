@@ -14,7 +14,7 @@ import {
 } from '../lib/openScholarlyApis.js';
 import { scopusCsvToDublinCoreCsv } from '../lib/scopusDublinCore.js';
 import { wosToDublinCoreCsv } from '../lib/wosDublinCore.js';
-import { citationsToDublinCore } from '../lib/citationParser.js';
+import { citationsToDublinCore, citationsToMarcRecords } from '../lib/citationParser.js';
 import {
   applyDublinCoreUserTransforms,
   buildDublinCoreXlsxBuffer,
@@ -26,13 +26,20 @@ import {
   parseEnrichedOverlay,
 } from '../lib/dublinCoreToMarc.js';
 import { writeOutput } from '../lib/convert.js';
-import { encodeCsvBuffer, getCsvContentType, normalizeCsvEncoding } from '../lib/csvEncoding.js';
-import { getSessionBuffer } from '../lib/uploadCache.js';
+import {
+  encodeCsvBuffer,
+  getCsvContentType,
+  normalizeCsvEncoding,
+  sanitizeCsvMatrix,
+} from '../lib/csvEncoding.js';
+import { getSessionBuffer, storeSessionBuffer } from '../lib/uploadCache.js';
 import {
   createUpload,
+  getFileExtension,
   MAX_BATCH_FILES,
   MAX_BATCH_TOTAL_BYTES,
   MAX_BATCH_TOTAL_MB,
+  safeErrorMessage,
   setDownloadHeaders,
 } from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES } from './convert.js';
@@ -53,7 +60,7 @@ router.get('/status', (_req, res) => {
       'Google Books',
       'VIAF Authority File',
       'OCLC FAST Subjects',
-      'DOAB (Open Access Books)',
+      'Unpaywall / DOAB (Open Access Books)',
       'OpenAlex (250M+ Works)',
       'Unpaywall (OA Licenses & PDFs)',
       'CrossRef (DOIs & Retractions)',
@@ -81,7 +88,7 @@ router.post('/copy-catalog', express.json({ limit: '256kb' }), async (req, res) 
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Copy-cataloging search failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Copy-cataloging search failed.') });
   }
 });
 
@@ -102,7 +109,7 @@ router.get('/authority', async (req, res) => {
     res.json({ query: q, kind, results });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Authority lookup failed.' });
+    res.status(500).json({ error: safeErrorMessage(err, 'Authority lookup failed.') });
   }
 });
 
@@ -139,7 +146,7 @@ router.get('/search-authors', async (req, res) => {
     res.json({ query: q, ...result });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message || 'Faculty lookup failed.' });
+    res.status(500).json({ error: safeErrorMessage(err, 'Faculty lookup failed.') });
   }
 });
 
@@ -173,7 +180,7 @@ router.post('/scholarly-import', express.json({ limit: '256kb' }), async (req, r
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Scholarly import failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Scholarly import failed.') });
   }
 });
 
@@ -245,14 +252,15 @@ async function loadBaseDublinCoreGrid(req) {
     });
   }
 
-  return { sourceModule, originalname, baseGrid };
+  return { sourceModule, originalname, baseGrid, fileBuffer, maxAuthors, deduplicate, dedupMatchBy, dedupStrategy };
 }
 
 /**
  * POST /api/open-apis/enrich-dc
  * Resumable chunked enrichment for Scopus, WoS, or BibTeX/RIS datasets
  * via OpenAlex + Unpaywall + CrossRef (Missing DOIs + Retractions) + DOAJ + DataCite + Europe PMC.
- * Accepts startRow (0-indexed) & maxRows (1..50) so large 3,000+ row files enrich smoothly without timeouts!
+ * Uses user edits/bulk fills as lookup hints while keeping the returned enrichment overlay pure
+ * (never baking customColumns, bulkFill, or cellEdits into patches so undo/delete stays 100% clean!).
  */
 router.post('/enrich-dc', upload.single('file'), async (req, res) => {
   try {
@@ -260,7 +268,8 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
     const startRow = Math.max(0, parseInt(req.body.startRow || '0', 10) || 0);
     const maxRows = Math.min(50, Math.max(1, parseInt(req.body.maxRows || '25', 10) || 25));
 
-    // Apply user edits / bulk fills / custom columns BEFORE enrichment so manually fixed DOIs/titles are used!
+    // Compute user edits / bulk fills ONLY as lookup hints (so manually fixed DOIs/titles work)
+    // while enriching purely onto baseGrid so customColumns/cellEdits/bulkFill are NEVER frozen into patches!
     const preEdited = applyDublinCoreUserTransforms(baseGrid.header, baseGrid.rows, {
       collectionHandle: req.body.collectionHandle,
       customColumns: req.body.customColumns,
@@ -272,8 +281,10 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
 
     const isDownload = req.body.download === 'true';
     const enriched = await enrichDublinCoreGrid(
-      { header: preEdited.allHeader, rows: preEdited.allRows },
+      { header: baseGrid.header, rows: baseGrid.rows },
       {
+        lookupHeader: preEdited.allHeader,
+        lookupRows: preEdited.allRows,
         enrichAbstracts: req.body.enrichAbstracts !== 'false',
         enrichUnpaywall: req.body.enrichUnpaywall !== 'false',
         findMissingDois: req.body.findMissingDois !== 'false',
@@ -287,11 +298,24 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
     );
 
     if (isDownload) {
+      const transformed = applyDublinCoreUserTransforms(enriched.header, enriched.rows, {
+        collectionHandle: req.body.collectionHandle,
+        customColumns: req.body.customColumns,
+        bulkFill: req.body.bulkFill,
+        cellEdits: req.body.cellEdits,
+        includeColumns: req.body.includeColumns,
+        filterRows: false,
+        applyColumnFilter: true,
+      });
+      const csv = stringifyCsv(
+        sanitizeCsvMatrix([transformed.header, ...transformed.rows], { exemptCols: [0] }),
+        { record_delimiter: '\r\n' },
+      );
       const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
       const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
       setDownloadHeaders(res, `${baseName}_enriched_dublin_core.csv`, getCsvContentType(csvEncoding));
-      res.setHeader('X-Record-Count', String(enriched.rows.length));
-      return res.send(encodeCsvBuffer(enriched.csv, csvEncoding));
+      res.setHeader('X-Record-Count', String(transformed.rows.length));
+      return res.send(encodeCsvBuffer(csv, csvEncoding));
     }
 
     res.json({
@@ -308,7 +332,7 @@ router.post('/enrich-dc', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    const payload = { error: err.message || 'Scholarly enrichment failed.' };
+    const payload = { error: safeErrorMessage(err, 'Scholarly enrichment failed.') };
     if (err?.code) payload.code = err.code;
     res.status(status).json(payload);
   } finally {
@@ -374,9 +398,10 @@ router.post('/export-enriched-dc', upload.single('file'), async (req, res) => {
       return res.send(xlsxBuf);
     }
 
-    const csv = stringifyCsv([transformed.header, ...transformed.rows], {
-      record_delimiter: '\r\n',
-    });
+    const csv = stringifyCsv(
+      sanitizeCsvMatrix([transformed.header, ...transformed.rows], { exemptCols: [0] }),
+      { record_delimiter: '\r\n' },
+    );
     const csvEncoding = normalizeCsvEncoding(req.body.csvEncoding, 'utf8');
     setDownloadHeaders(
       res,
@@ -388,7 +413,7 @@ router.post('/export-enriched-dc', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    const payload = { error: err.message || 'Exporting enriched CSV failed.' };
+    const payload = { error: safeErrorMessage(err, 'Exporting enriched CSV failed.') };
     if (err?.code) payload.code = err.code;
     res.status(status).json(payload);
   } finally {
@@ -406,34 +431,65 @@ router.post('/export-dc-as-marc', upload.single('file'), async (req, res) => {
     const outputFormat = ['mrk', 'mrc', 'marcxml'].includes(String(req.body.outputFormat || 'mrk').toLowerCase())
       ? String(req.body.outputFormat || 'mrk').toLowerCase()
       : 'mrk';
-    const { sourceModule, originalname, baseGrid } = await loadBaseDublinCoreGrid(req);
+    const {
+      sourceModule,
+      originalname,
+      baseGrid,
+      fileBuffer,
+      maxAuthors,
+      deduplicate,
+      dedupMatchBy,
+      dedupStrategy,
+    } = await loadBaseDublinCoreGrid(req);
     const { enrichedHeader, patches } = parseEnrichedOverlay(
       req.body.enrichedHeader,
       req.body.patches,
     );
-    const merged = applyEnrichedPatchesToGrid(baseGrid.header, baseGrid.rows, {
-      enrichedHeader,
-      patches,
-      collectionHandle: req.body.collectionHandle,
-    });
-    const transformed = applyDublinCoreUserTransforms(merged.header, merged.rows, {
-      collectionHandle: req.body.collectionHandle,
-      customColumns: req.body.customColumns,
-      bulkFill: req.body.bulkFill,
-      cellEdits: req.body.cellEdits,
-      deletedIndices: req.body.deletedIndices,
-      searchQuery: String(req.body.filterQuery || '').trim(),
-      yearFrom: String(req.body.yearFrom || '').trim(),
-      yearTo: String(req.body.yearTo || '').trim(),
-      filterRows: true,
-      applyColumnFilter: false,
-    });
-    if (transformed.rows.length === 0) {
-      return res.status(400).json({
-        error: 'No records remain to export (all records were deleted or filtered out).',
+
+    let records;
+    if (sourceModule === 'citations') {
+      // Preserve native BibTeX/RIS fields (001 citationKey, 264$a place, 300$a pages, structured 773$g)
+      const built = citationsToMarcRecords(fileBuffer, {
+        filename: originalname,
+        maxAuthors,
+        deduplicate,
+        dedupMatchBy,
+        dedupStrategy,
+        enrichedHeader,
+        patches,
+        bulkFill: req.body.bulkFill,
+        cellEdits: req.body.cellEdits,
+        deletedIndices: req.body.deletedIndices,
+        searchQuery: String(req.body.filterQuery || '').trim(),
+        yearFrom: String(req.body.yearFrom || '').trim(),
+        yearTo: String(req.body.yearTo || '').trim(),
       });
+      records = built.records;
+    } else {
+      const merged = applyEnrichedPatchesToGrid(baseGrid.header, baseGrid.rows, {
+        enrichedHeader,
+        patches,
+        collectionHandle: req.body.collectionHandle,
+      });
+      const transformed = applyDublinCoreUserTransforms(merged.header, merged.rows, {
+        collectionHandle: req.body.collectionHandle,
+        customColumns: req.body.customColumns,
+        bulkFill: req.body.bulkFill,
+        cellEdits: req.body.cellEdits,
+        deletedIndices: req.body.deletedIndices,
+        searchQuery: String(req.body.filterQuery || '').trim(),
+        yearFrom: String(req.body.yearFrom || '').trim(),
+        yearTo: String(req.body.yearTo || '').trim(),
+        filterRows: true,
+        applyColumnFilter: false,
+      });
+      if (transformed.rows.length === 0) {
+        return res.status(400).json({
+          error: 'No records remain to export (all records were deleted or filtered out).',
+        });
+      }
+      records = dublinCoreGridToMarcRecords(transformed.header, transformed.rows);
     }
-    const records = dublinCoreGridToMarcRecords(transformed.header, transformed.rows);
     const output = await writeOutput(records, outputFormat, {});
     const baseName = originalname.replace(/\.[^.]+$/, '') || sourceModule;
     setDownloadHeaders(
@@ -446,7 +502,7 @@ router.post('/export-dc-as-marc', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    const payload = { error: err.message || 'Converting Dublin Core dataset to MARC21 failed.' };
+    const payload = { error: safeErrorMessage(err, 'Converting Dublin Core dataset to MARC21 failed.') };
     if (err?.code) payload.code = err.code;
     res.status(status).json(payload);
   } finally {
@@ -491,16 +547,24 @@ router.post('/merge-files', uploadMulti.array('files', MAX_BATCH_FILES), async (
           error: `Unsupported file type ".${ext || '?'}" for ${moduleName} merge (${f.originalname}).`,
         });
       }
+      // Pass disk path so mergeModuleFiles reads one file at a time (keeps peak RAM bounded on 4 GB VPS)
       loaded.push({
-        buffer: await fs.readFile(f.path),
+        path: f.path,
         originalname: f.originalname,
       });
     }
 
     const merged = await mergeModuleFiles(moduleName, loaded);
+    // Cache merged output in Upload-Once session cache so follow-up /preview or /inspect
+    // works seamlessly even when combined merged output exceeds 50 MB (up to 150 MB)!
+    const mergedSessionId = await storeSessionBuffer(merged.buffer, {
+      originalname: merged.filename,
+      inputFormat: getFileExtension(merged.filename) || 'csv',
+    });
     setDownloadHeaders(res, merged.filename, merged.mimeType);
     res.setHeader('X-File-Count', String(merged.fileCount));
     res.setHeader('X-Record-Count', String(merged.totalRecords));
+    res.setHeader('X-Session-Id', mergedSessionId);
     // Cap X-Merged-Breakdown header to <= 2048 encoded bytes so Nginx never triggers 502 Bad Gateway
     let breakdownList = merged.perFile.map((p) => ({
       filename: String(p.filename || '').slice(0, 60),
@@ -519,7 +583,7 @@ router.post('/merge-files', uploadMulti.array('files', MAX_BATCH_FILES), async (
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Could not merge uploaded files.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Could not merge uploaded files.') });
   } finally {
     if (Array.isArray(req.files)) {
       await Promise.all(req.files.map((f) => fs.unlink(f.path).catch(console.error)));

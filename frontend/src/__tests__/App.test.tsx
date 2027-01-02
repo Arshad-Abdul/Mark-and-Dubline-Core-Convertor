@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 
@@ -75,11 +75,11 @@ describe('App Shell — Tab Order, Purpose Lines, Accessibility & History', () =
     expect(screen.queryByRole('dialog', { name: /Recent conversions/i })).not.toBeInTheDocument();
   });
 
-  it('opens Guide & MARC21 Reference page with section navigation, dropdowns, tag search, and module launcher', () => {
+  it('opens Guide & MARC21 Reference page with section navigation, dropdowns, tag search, and module launcher', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Guide/i }));
+    expect(await screen.findByText(/Recommended Format for Bulk Upload/i)).toBeInTheDocument();
     expect(screen.getByText(/User Guide & MARC21 Reference/i)).toBeInTheDocument();
-    expect(screen.getByText(/Recommended Format for Bulk Upload/i)).toBeInTheDocument();
 
     // Navigate to Important for Koha and verify accordions start collapsed
     fireEvent.click(screen.getByRole('button', { name: /Important for Koha/i }));
@@ -115,5 +115,18 @@ describe('App Shell — Tab Order, Purpose Lines, Accessibility & History', () =
       target: { value: 'citations' },
     });
     expect(document.getElementById('tab-citations')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('survives corrupt localStorage history entries without crashing History drawer', () => {
+    localStorage.setItem(
+      'marc-convertor-history-v2',
+      JSON.stringify([{ id: 'bad-1', filename: 'broken.mrc' }, null, 'junk']),
+    );
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /History/i }));
+    const dialog = screen.getByRole('dialog', { name: /Recent conversions/i });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('broken.mrc')).toBeInTheDocument();
+    expect(within(dialog).getByText(/^0 records$/i)).toBeInTheDocument();
   });
 });

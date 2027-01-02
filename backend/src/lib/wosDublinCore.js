@@ -1,5 +1,6 @@
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
 import { loadTabularRecords } from './tabularLoader.js';
+import { sanitizeCsvMatrix } from './csvEncoding.js';
 import { assertRecordLimit } from './httpUtils.js';
 import { applyEnrichedPatchesToGrid, parseDeletedIndices } from './dublinCoreToMarc.js';
 import {
@@ -222,14 +223,17 @@ export async function wosToDublinCoreCsv(
     : null;
   const activeMapped = deduped ? deduped.rows : allMapped;
 
-  // Remap duplicate group item indices to surviving deduplicated indices so View jumps accurately
+  // Remap duplicate group item indices to surviving deduplicated indices while preserving unique origIndex
   if (deduped && Array.isArray(dupInfo.duplicateGroups)) {
     const workingByOrig = new Map(deduped.keptIndices.map((orig, wIdx) => [orig, wIdx]));
     for (const grp of dupInfo.duplicateGroups) {
-      const survivor = grp.items.find((it) => workingByOrig.has(it.rowIndex));
-      const survivorWIdx = survivor ? workingByOrig.get(survivor.rowIndex) : 0;
+      const survivor = grp.items.find((it) => workingByOrig.has(it.origIndex ?? it.rowIndex));
+      const survivorWIdx = survivor ? workingByOrig.get(survivor.origIndex ?? survivor.rowIndex) : 0;
       for (const it of grp.items) {
-        const mapped = workingByOrig.get(it.rowIndex);
+        const orig = it.origIndex ?? it.rowIndex;
+        it.origIndex = orig;
+        const mapped = workingByOrig.get(orig);
+        it.droppedByDedup = mapped === undefined;
         it.rowIndex = mapped !== undefined ? mapped : survivorWIdx;
       }
       grp.recommendedKeepIndex = survivorWIdx;
@@ -296,6 +300,7 @@ export async function wosToDublinCoreCsv(
       detectedColumns,
       qaSummary: qa.summary,
       qaIssues: qa.issues,
+      qaFlaggedByKind: qa.flaggedByKind,
       qaTruncated: qa.truncated,
     };
   }
@@ -324,7 +329,9 @@ export async function wosToDublinCoreCsv(
 
   const csv = skipCsv
     ? ''
-    : stringifyCsv([transformed.header, ...transformed.rows], { record_delimiter: '\r\n' });
+    : stringifyCsv(sanitizeCsvMatrix([transformed.header, ...transformed.rows], { exemptCols: [0] }), {
+        record_delimiter: '\r\n',
+      });
 
   return {
     csv,

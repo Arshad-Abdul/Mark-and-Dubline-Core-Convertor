@@ -7,6 +7,9 @@ import HoverTip from '../HoverTip';
 const INPUT_CLS =
   'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
 
+const SELECT_CLS =
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+
 type DeleteRecordCondition = 'missingTag' | 'hasTag' | 'contains' | 'notContains';
 
 interface MarcDeleteRecordsSectionProps {
@@ -31,7 +34,9 @@ export default function MarcDeleteRecordsSection({
   const cleanTag = tag.trim() || (needsText ? '*' : '');
   const cleanSub = subfield.trim().replace(/^\$/, '');
 
+  const isLdrTag = cleanTag.toUpperCase() === 'LDR';
   const isDisabled =
+    isLdrTag ||
     (!needsText && !/^[0-9A-Za-z]{3}$/.test(cleanTag)) ||
     (needsText && (!matchText.trim() || (cleanTag !== '*' && !/^[0-9A-Za-z]{3}$/.test(cleanTag)))) ||
     (cleanSub !== '' && !/^[0-9A-Za-z]$/.test(cleanSub));
@@ -100,7 +105,7 @@ export default function MarcDeleteRecordsSection({
                 id="delrec-cond"
                 value={condition}
                 onChange={(e) => setCondition(e.target.value as DeleteRecordCondition)}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 <option value="missingTag">Missing tag / subfield</option>
                 <option value="hasTag">Has tag / subfield</option>

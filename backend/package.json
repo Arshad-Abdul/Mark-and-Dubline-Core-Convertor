@@ -19,7 +19,6 @@
     "fast-xml-parser": "^5.9.3",
     "helmet": "^9.0.0",
     "jszip": "^3.10.1",
-    "marc-convertor": "file:..",
     "multer": "^2.0.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },

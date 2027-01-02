@@ -323,7 +323,11 @@ describe('Cross-Module Parity Upgrades (12-Feature Suite)', () => {
     expect(splitRes.status).toBe(200);
     expect(splitRes.headers.get('X-File-Count')).toBe('2');
     const zip = await JSZip.loadAsync(Buffer.from(await splitRes.arrayBuffer()));
-    expect(Object.keys(zip.files)).toHaveLength(2);
+    expect(Object.keys(zip.files).sort()).toEqual([
+      'books_part001.mrk',
+      'books_part002.mrk',
+      'split-report.json',
+    ]);
   });
 
   it('checkRecordLinks supports resumable offset pagination without external network calls for blocked/private URLs', async () => {

@@ -157,7 +157,7 @@ export default function MarcLinksView({
             value={batchSize}
             disabled={isCheckingLinks}
             onChange={(e) => setBatchSize(Number(e.target.value))}
-            className="px-1.5 py-1 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45"
+            className="px-1.5 py-1 text-[11px] rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#20242B] text-zinc-800 dark:text-zinc-200 disabled:opacity-45 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
           >
             <option value={50}>50 URLs</option>
             <option value={100}>100 URLs</option>
@@ -285,6 +285,11 @@ export default function MarcLinksView({
                     <button
                       type="button"
                       onClick={() => onInspectRecord(row.recordIndices[0])}
+                      title={
+                        row.recordIndices.length > 1
+                          ? `Appears in records: ${row.recordIndices.map((i) => `#${i + 1}`).join(', ')} (click to open #${row.recordIndices[0] + 1})`
+                          : `Open Record #${row.recordIndices[0] + 1} in Breaker`
+                      }
                       className="text-[11px] font-mono text-[#0F4C81] dark:text-blue-400 hover:underline cursor-pointer"
                     >
                       #{row.recordIndices[0] + 1}

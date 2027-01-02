@@ -392,14 +392,10 @@ export default function MarcConverter({
     selectedTags,
   ]);
 
-  // Allow exporting back to same format whenever edits/operations/tag filters are active
-  const disabledOutputFormat = !hasActiveEdits ? inputFormat : null;
-  const effectiveOutputFormat = useMemo<MarcFormat>(() => {
-    if (disabledOutputFormat && settings.outputFormat === disabledOutputFormat) {
-      return pickAlternateFormat(disabledOutputFormat);
-    }
-    return settings.outputFormat;
-  }, [disabledOutputFormat, settings.outputFormat]);
+  // Allow exporting/splitting in any format (including same format for .mrc chunk splitting,
+  // filtered subset exports, or CSV encoding changes) without requiring a dummy edit.
+  const disabledOutputFormat: MarcFormat | null = null;
+  const effectiveOutputFormat = settings.outputFormat;
 
   const allRecordsKey = useMemo(() => {
     if (centerView !== 'all' || !activeFile) return '';
@@ -576,7 +572,10 @@ export default function MarcConverter({
 
   const syncFiles = useCallback(
     (nextFiles: File[], preserveOps = false, focusFileIndex = 0) => {
-      if (nextFiles.length === 0 && !confirmDiscardUnsaved('close the workspace')) {
+      if (
+        (nextFiles.length === 0 || files.length > 0) &&
+        !confirmDiscardUnsaved(nextFiles.length === 0 ? 'close the workspace' : 'change loaded files')
+      ) {
         return;
       }
       if (nextFiles.length > 0) {
@@ -618,6 +617,7 @@ export default function MarcConverter({
       setActiveFileIndex(clampedFileIdx);
       setError(null);
       setSuccess(null);
+      setInfoNotice(null);
       setLinkAudit(null);
       setSearchQuery('');
       setNavFilter('all');
@@ -675,7 +675,7 @@ export default function MarcConverter({
         runPreview(null, 0, [], {}, true, kohaMode);
       }
     },
-    [confirmDiscardUnsaved, kohaMode, limits, operations, perFileEdits, runPreview],
+    [confirmDiscardUnsaved, files.length, kohaMode, limits, operations, perFileEdits, runPreview],
   );
 
   const handleIncomingHandoff = useCallback(
@@ -733,10 +733,15 @@ export default function MarcConverter({
         return new File([f], nextName, { type: f.type, lastModified: f.lastModified });
       });
       const unique = [...files, ...disambiguated];
-      const focusIdx = focusNew && unique.length > files.length ? unique.length - 1 : 0;
+      const focusIdx =
+        focusNew && unique.length > files.length
+          ? unique.length - 1
+          : files.length > 0
+            ? safeFileIndex
+            : 0;
       syncFiles(unique, files.length > 0, focusIdx);
     },
-    [files, syncFiles],
+    [files, safeFileIndex, syncFiles],
   );
 
   const handleAppendFetchedMrk = useCallback(
@@ -767,12 +772,19 @@ export default function MarcConverter({
         }
 
         const nextFiles = files.map((f, i) => (i === safeFileIndex ? updatedFile : f));
+        const limitErr = validateFilesAgainstLimits(nextFiles, limits);
+        if (limitErr) {
+          setError(limitErr);
+          return;
+        }
         const targetRecordIdx = preview?.recordCount ?? 0;
         const targetEdits = perFileEdits[updatedFile.name] || {};
         setFiles(nextFiles);
         setActiveIndex(targetRecordIdx);
         setAllRecordsOffset(0);
+        setLinkAudit(null);
         setError(null);
+        setInfoNotice(null);
         setSuccess(
           `Added ${addedCount} record${addedCount === 1 ? '' : 's'} to ${updatedFile.name} (now #${targetRecordIdx + 1}).`,
         );
@@ -786,6 +798,7 @@ export default function MarcConverter({
       confirmDiscardUnsaved,
       files,
       kohaMode,
+      limits,
       operations,
       perFileEdits,
       preview,
@@ -797,6 +810,13 @@ export default function MarcConverter({
   const [armedFileIdx, setArmedFileIdx] = useState<number | null>(null);
   const [dragFileIdx, setDragFileIdx] = useState<number | null>(null);
   const [overFileIdx, setOverFileIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (armedFileIdx === null) return;
+    const reset = () => setArmedFileIdx(null);
+    window.addEventListener('mouseup', reset);
+    return () => window.removeEventListener('mouseup', reset);
+  }, [armedFileIdx]);
 
   const handleReorderBatchFile = (fromIdx: number, toIdx: number) => {
     if (
@@ -840,6 +860,7 @@ export default function MarcConverter({
     setAllRecordsState({ key: '', items: [], matchedRecords: 0, error: null });
     setError(null);
     setSuccess(null);
+    setInfoNotice(null);
     setActiveFileIndex(fileIdx);
     setActiveIndex(0);
     setNavFilter('all');
@@ -855,19 +876,20 @@ export default function MarcConverter({
   };
 
   const handleSelectRecord = useCallback(
-    (idx: number) => {
-      if (idx === activeIndex) return;
-      if (!confirmDiscardUnsaved('switch records')) return;
+    (idx: number, switchingToBreaker = false): boolean => {
+      if (idx === activeIndex && (!switchingToBreaker || centerView === 'breaker')) return true;
+      if (!confirmDiscardUnsaved('switch records')) return false;
       setActiveIndex(idx);
       if (preview?.recordsWindow && preview.recordsWindow[idx] !== undefined) {
-        return;
+        return true;
       }
       if (activeFile) {
         // Only fetching a new record window — skip resending all 50,000 summaries
         runPreview(activeFile, idx, operations, recordEdits, false, kohaMode, true);
       }
+      return true;
     },
-    [activeFile, activeIndex, confirmDiscardUnsaved, kohaMode, operations, preview, recordEdits, runPreview],
+    [activeFile, activeIndex, centerView, confirmDiscardUnsaved, kohaMode, operations, preview, recordEdits, runPreview],
   );
 
   // Power-user keyboard shortcuts: Alt+ArrowDown / Alt+ArrowUp (only while MARC tab is active!)
@@ -887,16 +909,18 @@ export default function MarcConverter({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeFile, activeIndex, handleSelectRecord, isActive, preview]);
 
-  const commitOperations = (nextOps: MarcOperation[]) => {
-    if (!confirmDiscardUnsaved('update batch rules')) return;
+  const commitOperations = (nextOps: MarcOperation[]): boolean => {
+    if (!confirmDiscardUnsaved('update batch rules')) return false;
     setUndoStack((prev) => [...prev.slice(-24), operations]);
     setRedoStack([]);
     setOperations(nextOps);
     setLinkAudit(null);
+    setInfoNotice(null);
     setAllRecordsOffset(0);
     if (activeFile) {
       runPreview(activeFile, activeIndex, nextOps, recordEdits, false, kohaMode);
     }
+    return true;
   };
 
   const handleUndo = () => {
@@ -927,12 +951,22 @@ export default function MarcConverter({
     }
   };
 
-  const handleAddOperation = (op: MarcOperation) => {
-    commitOperations([...operations, op]);
+  const handleAddOperation = (op: MarcOperation): boolean => {
+    // Stamp owning filename onto single-file-scoped ops so multi-file Batch ZIP / Join never mutate the wrong file
+    let stampedOp = op;
+    if (
+      activeFile &&
+      (op.type === 'koha952' || op.type === 'setLeader' || op.type === 'set008') &&
+      (op.targetScope === 'current' || op.targetScope === 'selected' || op.targetScope === 'range') &&
+      !op.targetFileName
+    ) {
+      stampedOp = { ...op, targetFileName: activeFile.name };
+    }
+    return commitOperations([...operations, stampedOp]);
   };
 
-  const handleApplyPreset = (presetOps: MarcOperation[], mode: 'replace' | 'append') => {
-    commitOperations(mode === 'replace' ? presetOps : [...operations, ...presetOps]);
+  const handleApplyPreset = (presetOps: MarcOperation[], mode: 'replace' | 'append'): boolean => {
+    return commitOperations(mode === 'replace' ? presetOps : [...operations, ...presetOps]);
   };
 
   const handleToggleOperation = (id: string) => {
@@ -1126,7 +1160,13 @@ export default function MarcConverter({
   };
 
   const isQuickFixQueued = (fixable: FixableWarningKind) =>
-    operations.some((op) => op.type === fixable && op.enabled !== false);
+    operations.some((op) => {
+      if (op.enabled === false) return false;
+      if (fixable === 'deduplicate') {
+        return op.type === 'deduplicate' && (op.by === '001' || op.by === 'smart');
+      }
+      return op.type === fixable;
+    });
 
   const handleQuickFixFromWarning = (fixable: FixableWarningKind) => {
     if (isQuickFixQueued(fixable)) return;
@@ -1320,13 +1360,13 @@ export default function MarcConverter({
         activeFile,
         effectiveOutputFormat,
         chunkNum,
-        buildExportOptions(true, allRecordsQuery.trim() || undefined),
+        buildExportOptions(true),
         sessionByFileRef.current[activeFileKey] || null,
         clearActiveSession,
       );
       downloadBlob(result.blob, result.filename);
       setSuccess(
-        `Split ${result.recordCount.toLocaleString()} records into ${result.fileCount} parts → ${result.filename}`,
+        `Split ${result.recordCount.toLocaleString()} ${result.recordCount === 1 ? 'record' : 'records'} into ${result.fileCount} ${result.fileCount === 1 ? 'part' : 'parts'} → ${result.filename}`,
       );
       onRecordHistory({
         id: generateId(),
@@ -1643,7 +1683,7 @@ export default function MarcConverter({
             : dedupStrategy === 'last'
               ? 'Keep Last'
               : 'Keep First';
-    handleAddOperation({
+    const queued = handleAddOperation({
       id: generateId(),
       enabled: true,
       type: 'deduplicate',
@@ -1651,9 +1691,11 @@ export default function MarcConverter({
       strategy: dedupStrategy,
       label: `Deduplicate (${mShort} · ${sShort})`,
     });
-    setSuccess(
-      `Queued Deduplicate (${mShort} · ${sShort}) in Batch Tools — inspect Diff tab or Undo anytime.`,
-    );
+    if (queued) {
+      setSuccess(
+        `Queued Deduplicate (${mShort} · ${sShort}) in Batch Tools — inspect Diff tab or Undo anytime.`,
+      );
+    }
   };
 
   const activeDupGroups = marcDupScan?.duplicateGroups ?? preview?.duplicateGroups ?? [];
@@ -1755,15 +1797,27 @@ export default function MarcConverter({
         if (!match) return line;
         const [, prefix, inds, body] = match;
         const parts = body.split(/(?=\$[0-9A-Za-z])/).filter(Boolean);
-        const idx = parts.findIndex((p) => p.startsWith(`$${code}`));
+        // Remove any duplicate occurrences of `$code` (e.g. repeated `$z`) so saving never doubles values
+        const firstIdx = parts.findIndex((p) => p.startsWith(`$${code}`));
+        const deduped = parts.filter((p, i) => !p.startsWith(`$${code}`) || i === firstIdx);
+        const idx = deduped.findIndex((p) => p.startsWith(`$${code}`));
         if (cleanVal === '') {
-          if (idx >= 0) parts.splice(idx, 1);
+          if (idx >= 0) deduped.splice(idx, 1);
         } else if (idx >= 0) {
-          parts[idx] = `$${code}${cleanVal}`;
+          deduped[idx] = `$${code}${cleanVal}`;
         } else {
-          parts.push(`$${code}${cleanVal}`);
+          deduped.push(`$${code}${cleanVal}`);
         }
-        return `${prefix}${inds}${parts.join('')}`;
+        return `${prefix}${inds}${deduped.join('')}`;
+      };
+
+      const readSubfieldInLine = (line: string, code: string): string => {
+        const match = line.match(/^(=952\s\s?)(..)(.*)$/);
+        if (!match) return '';
+        const part = match[3]
+          .split(/(?=\$[0-9A-Za-z])/)
+          .find((p) => p.startsWith(`$${code}`));
+        return part ? part.slice(2).trim() : '';
       };
 
       for (const line of lines) {
@@ -1775,8 +1829,11 @@ export default function MarcConverter({
             let updatedLine = line;
             const p = action.patch;
             if (p.homeBranch !== undefined) {
+              const prevA = readSubfieldInLine(updatedLine, 'a');
+              const prevB = readSubfieldInLine(updatedLine, 'b');
               updatedLine = updateSubfieldInLine(updatedLine, 'a', p.homeBranch);
-              if (p.homeBranch.trim()) {
+              // Only mirror $a -> $b if $b was blank or previously matched $a (never clobber distinct multi-branch $b!)
+              if (p.homeBranch.trim() && (!prevB || prevB === prevA)) {
                 updatedLine = updateSubfieldInLine(updatedLine, 'b', p.homeBranch);
               }
             }
@@ -1860,11 +1917,14 @@ export default function MarcConverter({
     setCenterView('holdings');
   };
 
-  // Keep Table Preview synced with Export CSV/Excel options (includeIndicators, repeatColumns, selectedTags)
+  // Keep Table Preview synced with Export CSV/Excel options ONLY when table-specific display toggles change
+  // (never aborting full runPreview summaries when batch ops or record edits run!)
   const selectedTagsKey = useMemo(
     () => (preview && selectedTags.size < preview.tags.length ? Array.from(selectedTags).sort().join(',') : ''),
     [preview, selectedTags],
   );
+  const tableOptsSig = `${settings.includeLabels}|${settings.includeIndicators}|${settings.repeatColumns}|${selectedTagsKey}`;
+  const prevTableOptsSigRef = useRef(tableOptsSig);
   useEffect(() => {
     tablePreviewOptsRef.current = {
       includeLabels: settings.includeLabels,
@@ -1872,7 +1932,9 @@ export default function MarcConverter({
       repeatColumns: settings.repeatColumns,
       includeTags: selectedTagsKey ? selectedTagsKey.split(',') : undefined,
     };
-    if (centerView === 'table' && activeFile) {
+    const changed = prevTableOptsSigRef.current !== tableOptsSig;
+    prevTableOptsSigRef.current = tableOptsSig;
+    if (changed && centerView === 'table' && activeFile) {
       const timer = setTimeout(() => {
         runPreview(activeFile, activeIndex, operations, recordEdits, false, kohaMode, true);
       }, 150);
@@ -1890,15 +1952,23 @@ export default function MarcConverter({
     settings.includeIndicators,
     settings.includeLabels,
     settings.repeatColumns,
+    tableOptsSig,
   ]);
 
-  const selectedActiveIndices = useMemo(() => {
-    if (selectedOrigSet.size === 0 || !preview?.summaries) return [];
-    const out: number[] = [];
-    for (const item of preview.summaries) {
-      if (selectedOrigSet.has(item.origIndex ?? item.index)) out.push(item.index);
+  const { selectedActiveIndices, selectedActiveOrigIndices } = useMemo(() => {
+    if (selectedOrigSet.size === 0 || !preview?.summaries) {
+      return { selectedActiveIndices: [] as number[], selectedActiveOrigIndices: [] as number[] };
     }
-    return out;
+    const vis: number[] = [];
+    const origs: number[] = [];
+    for (const item of preview.summaries) {
+      const orig = item.origIndex ?? item.index;
+      if (selectedOrigSet.has(orig)) {
+        vis.push(item.index);
+        origs.push(orig);
+      }
+    }
+    return { selectedActiveIndices: vis, selectedActiveOrigIndices: origs };
   }, [preview, selectedOrigSet]);
 
   const filteredSummaries = useMemo(() => {
@@ -1977,7 +2047,20 @@ export default function MarcConverter({
     dragDepthRef.current = 0;
     setIsDragging(false);
     if (e.dataTransfer.files?.length) {
-      handleAddFiles(Array.from(e.dataTransfer.files), files.length === 0);
+      const dropped = Array.from(e.dataTransfer.files);
+      const supported = dropped.filter((f) => detectFormat(f.name) !== null);
+      if (supported.length === 0) {
+        setError(
+          `Unsupported file format ("${dropped[0].name}"). Drop MARC21 (.mrc, .mrk, .xml) or spreadsheet (.csv, .xlsx, .xls) files.`,
+        );
+        return;
+      }
+      if (supported.length < dropped.length) {
+        setInfoNotice(
+          `Skipped ${dropped.length - supported.length} unsupported file${dropped.length - supported.length === 1 ? '' : 's'} — loaded ${supported.length} supported file${supported.length === 1 ? '' : 's'}.`,
+        );
+      }
+      handleAddFiles(supported, files.length === 0);
     }
   };
 
@@ -2051,9 +2134,9 @@ export default function MarcConverter({
                 {mobileNavOpen ? 'Hide ▲' : 'Show ▼'}
               </span>
             </button>
-            <div className={`${mobileNavOpen ? 'flex max-h-64 lg:max-h-none' : 'hidden lg:flex'} flex-1 min-h-0 flex-col`}>
+            <div className={`${mobileNavOpen ? 'flex max-h-[60vh] lg:max-h-none' : 'hidden lg:flex'} flex-1 min-h-0 flex-col`}>
             {files.length > 1 && (
-              <div className="border-b border-[#D8D8D8] dark:border-[#262B33] flex flex-col max-h-40 shrink-0 bg-[#EFEFEF] dark:bg-[#15181D]">
+              <div className="border-b border-[#D8D8D8] dark:border-[#262B33] flex flex-col max-h-32 lg:max-h-40 shrink-0 bg-[#EFEFEF] dark:bg-[#15181D]">
                 <div className="px-2.5 py-1.5 border-b border-[#D8D8D8] dark:border-[#262B33] flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-zinc-800 dark:text-zinc-200">
                     Bulk Queue ({files.length} files — click to inspect)
@@ -2137,6 +2220,7 @@ export default function MarcConverter({
                           onKeyDown={(e) => {
                             if (e.altKey && e.key === 'ArrowUp' && idx > 0) {
                               e.preventDefault();
+                              e.stopPropagation();
                               handleReorderBatchFile(idx, idx - 1);
                             } else if (
                               e.altKey &&
@@ -2144,6 +2228,7 @@ export default function MarcConverter({
                               idx < files.length - 1
                             ) {
                               e.preventDefault();
+                              e.stopPropagation();
                               handleReorderBatchFile(idx, idx + 1);
                             }
                           }}
@@ -2225,7 +2310,7 @@ export default function MarcConverter({
                   }}
                   placeholder="Filter title, ISBN, 001, #..."
                   aria-label="Filter records"
-                  className="w-full pl-7 pr-2 py-1 text-xs rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]"
+                  className="w-full pl-7 pr-2 py-1 text-xs rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
                 />
               </div>
               <div className="flex items-center justify-between text-[11px]">
@@ -2326,7 +2411,7 @@ export default function MarcConverter({
                                 setTagFilterCode(t);
                                 setVisibleListCount(120);
                               }}
-                              className="px-1.5 py-0.5 rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] cursor-pointer whitespace-nowrap"
+                              className="px-1.5 py-0.5 rounded border border-[#D8D8D8] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-600 dark:text-zinc-400 hover:border-[#0F4C81] hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer whitespace-nowrap"
                             >
                               -{t}
                             </button>
@@ -2415,14 +2500,14 @@ export default function MarcConverter({
                         </button>
                       )}
                     </div>
-                    {selectedOrigSet.size > 0 && (
+                    {selectedActiveOrigIndices.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => handleDeleteRecordsByOrig(Array.from(selectedOrigSet))}
+                        onClick={() => handleDeleteRecordsByOrig(selectedActiveOrigIndices)}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer"
                       >
                         <Trash2 className="h-2.5 w-2.5" />
-                        Delete ({selectedOrigSet.size})
+                        Delete ({selectedActiveOrigIndices.length})
                       </button>
                     )}
                   </div>
@@ -2508,8 +2593,9 @@ export default function MarcConverter({
                         <button
                           type="button"
                           onClick={() => {
-                            handleSelectRecord(item.index);
-                            if (centerView !== 'breaker') setCenterView('breaker');
+                            if (handleSelectRecord(item.index, true) && centerView !== 'breaker') {
+                              setCenterView('breaker');
+                            }
                           }}
                           className="min-w-0 flex-1 text-left cursor-pointer"
                         >
@@ -2577,7 +2663,7 @@ export default function MarcConverter({
                           onClick={() => handleDeleteRecordsByOrig([origIdx], item.title)}
                           title={`Delete record #${item.index + 1}`}
                           aria-label={`Delete record #${item.index + 1}`}
-                          className="mt-0.5 p-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0 transition-opacity"
+                          className="mt-0.5 p-1 rounded text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0 transition-opacity"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -2614,7 +2700,7 @@ export default function MarcConverter({
               <div
                 role="tablist"
                 aria-label="MARC workspace views"
-                className="flex items-center gap-0.5 h-9 max-w-full overflow-x-auto no-scrollbar"
+                className="flex items-center gap-0.5 h-9 max-w-full overflow-x-auto"
               >
                 {(
                   [
@@ -2793,7 +2879,9 @@ export default function MarcConverter({
                   ) : (
                     <Info className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
                   )}
-                  <span className="truncate">{error || success || infoNotice}</span>
+                  <span className="truncate" title={error || success || infoNotice || undefined}>
+                    {error || success || infoNotice}
+                  </span>
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {!error && success && lastDeletedBatch.length > 0 && (
@@ -2880,7 +2968,7 @@ export default function MarcConverter({
                       </div>
                     ) : (
                       <MarcBreakerView
-                        key={`${activeFileKey}-${activeIndex}-${activeMrk}`}
+                        key={`${activeFileKey}-${activeIndex}`}
                         recordIndex={activeIndex}
                         mrkText={activeMrk}
                         isManuallyEdited={Boolean(
@@ -2905,7 +2993,7 @@ export default function MarcConverter({
                         }
                         onApplyLeaderToAll={(ldrStr) => {
                           const padded = ldrStr.padEnd(24, ' ').slice(0, 24);
-                          handleAddOperation({
+                          const queued = handleAddOperation({
                             id: generateId(),
                             enabled: true,
                             type: 'setLeader',
@@ -2918,18 +3006,21 @@ export default function MarcConverter({
                             catalogingForm: padded[18],
                             label: `Set LDR (${padded[6]}${padded[7]} · ${padded[9] === 'a' ? 'UTF-8' : 'MARC-8'} · all)`,
                           });
-                          setRightPane('tools');
-                          setSuccess(
-                            `Queued Batch Leader (${padded[6]}${padded[7]}) across all ${preview.recordCount.toLocaleString()} records — inspect Diff or Undo anytime.`,
-                          );
+                          if (queued) {
+                            setRightPane('tools');
+                            setSuccess(
+                              `Queued Batch Leader (${padded[6]}${padded[7]}) across all ${preview.recordCount.toLocaleString()} ${preview.recordCount === 1 ? 'record' : 'records'} — inspect Diff or Undo anytime.`,
+                            );
+                          }
                         }}
                         onApply008ToAll={(val008) => {
                           const norm = val008.padEnd(40, ' ').slice(0, 40);
                           const country = norm.slice(15, 18);
-                          const form = norm[23] === 'o' ? 'o' : ' ';
+                          const form = norm[23] === 'o' ? 'o' : norm[23] === ' ' ? ' ' : 'keep';
+                          const formLabel = form === 'o' ? 'Online' : form === ' ' ? 'Print' : 'keep form';
                           const lang = norm.slice(35, 38).trim() || 'eng';
                           const nat = norm[24] === ' ' ? 'keep' : norm[24];
-                          handleAddOperation({
+                          const queued = handleAddOperation({
                             id: generateId(),
                             enabled: true,
                             type: 'set008',
@@ -2941,12 +3032,14 @@ export default function MarcConverter({
                             languageMode: 'fixed',
                             languageCode: lang,
                             natureOfContents: nat,
-                            label: `Set 008 (${country.trim() || 'xx'}, ${form === 'o' ? 'Online' : 'Print'}, ${lang} · all)`,
+                            label: `Set 008 (${country.trim() || 'xx'}, ${formLabel}, ${lang} · all)`,
                           });
-                          setRightPane('tools');
-                          setSuccess(
-                            `Queued Batch 008 (${country.trim() || 'xx'}, ${form === 'o' ? 'Online' : 'Print'}, ${lang}) across all ${preview.recordCount.toLocaleString()} records.`,
-                          );
+                          if (queued) {
+                            setRightPane('tools');
+                            setSuccess(
+                              `Queued Batch 008 (${country.trim() || 'xx'}, ${formLabel}, ${lang}) across all ${preview.recordCount.toLocaleString()} ${preview.recordCount === 1 ? 'record' : 'records'}.`,
+                            );
+                          }
                         }}
                       />
                     ))}
@@ -3179,7 +3272,7 @@ export default function MarcConverter({
                   activeRecordIndex={activeIndex}
                   activeRecordOrigIndex={getOrigIndexForVisible(activeIndex)}
                   selectedRecordIndices={selectedActiveIndices}
-                  selectedRecordOrigIndices={Array.from(selectedOrigSet)}
+                  selectedRecordOrigIndices={selectedActiveOrigIndices}
                   canUndo={undoStack.length > 0}
                   canRedo={redoStack.length > 0}
                   onUndo={handleUndo}
@@ -3404,7 +3497,7 @@ export default function MarcConverter({
                               onChange={(e) =>
                                 setJoinDedupBy(e.target.value as 'none' | MarcDedupMatchBy)
                               }
-                              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100"
+                              className="w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
                             >
                               <option value="none">Keep all records</option>
                               {MARC_MATCH_BY_OPTIONS.map((opt) => (
@@ -3556,7 +3649,13 @@ export default function MarcConverter({
                                 {Math.ceil(
                                   preview.recordCount / Math.max(1, parseInt(splitChunkSize, 10) || 1000),
                                 )}{' '}
-                                {effectiveOutputFormat.toUpperCase()} Files (.zip)
+                                {effectiveOutputFormat.toUpperCase()}{' '}
+                                {Math.ceil(
+                                  preview.recordCount / Math.max(1, parseInt(splitChunkSize, 10) || 1000),
+                                ) === 1
+                                  ? 'File'
+                                  : 'Files'}{' '}
+                                (.zip)
                               </span>
                             </>
                           )}
@@ -3600,7 +3699,7 @@ export default function MarcConverter({
                     setError(null);
                     setInfoNotice(null);
                   }}
-                  className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs font-mono text-zinc-800 dark:text-zinc-200"
+                  className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1.5 text-xs text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
                 >
                   {FORMATS.map((fmt) => (
                     <option key={fmt.id} value={fmt.id} disabled={fmt.id === disabledOutputFormat}>
@@ -3657,7 +3756,9 @@ export default function MarcConverter({
           {preview && (
             <>
               <span>·</span>
-              <span>{preview.recordCount.toLocaleString()} bibs</span>
+              <span>
+                {preview.recordCount.toLocaleString()} {preview.recordCount === 1 ? 'bib' : 'bibs'}
+              </span>
               {holdingsSummary && (
                 <>
                   <span>·</span>
@@ -3667,7 +3768,8 @@ export default function MarcConverter({
                     title={`${holdingsSummary.bibsWith952} bibs with 952 · ${holdingsSummary.bibsMissing952} missing 952 · ${holdingsSummary.multiItemBibs} multi-item bibs · ${holdingsSummary.itemsMissingBarcode} items missing $p`}
                     className="hover:text-[#0F4C81] dark:hover:text-blue-400 hover:underline cursor-pointer"
                   >
-                    {holdingsSummary.totalItems.toLocaleString()} items (952)
+                    {holdingsSummary.totalItems.toLocaleString()}{' '}
+                    {holdingsSummary.totalItems === 1 ? 'item' : 'items'} (952)
                   </button>
                 </>
               )}
@@ -3714,7 +3816,7 @@ export default function MarcConverter({
               onClick={() => handleSelectCenterView('validation')}
               className="text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
             >
-              {preview.warningsCount} warnings
+              {preview.warningsCount} {preview.warningsCount === 1 ? 'warning' : 'warnings'}
             </button>
           )}
           {enabledOpsCount > 0 && (

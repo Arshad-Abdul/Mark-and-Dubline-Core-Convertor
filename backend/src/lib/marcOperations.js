@@ -7,7 +7,7 @@ import {
   formatSequentialBarcode,
   sortKoha952Subfields,
 } from './kohaHoldings.js';
-import { deduplicateMarcItems } from './marcDedup.js';
+import { deduplicateMarcItems, detectMarcDuplicates } from './marcDedup.js';
 import { parseMarcMnemonic, writeMarcMnemonic } from './marcMnemonic.js';
 import { expectedNonFilingIndicator, getRecordLanguage } from './validate.js';
 
@@ -37,7 +37,72 @@ function sortFieldsByTag(fields) {
   });
 }
 
-const UNSAFE_NESTED_QUANTIFIER_RE = /\([^)]*[+*?][^)]*\)[+*?{]|(\*\*|\+\+|\?\?|\*\+|\+\*)/;
+// Static ReDoS safety check: detects nested quantifiers (including nested groups & braced counts),
+// quantified alternations, backreferences, and excessive chained wildcards before compiling user regexes.
+function isPotentiallyUnsafeRegex(pattern) {
+  if (/(\*\*|\+\+|\?\?|\*\+|\+\*)/.test(pattern)) return true;
+  // Backreferences (\1..\9) can cause exponential backtracking
+  if (/\\[1-9]/.test(pattern)) return true;
+  // More than 2 unbounded .* or .+ wildcards in one expression
+  const wildcards = pattern.match(/\.\s*[*+]/g);
+  if (wildcards && wildcards.length > 2) return true;
+
+  // Track parenthesis nesting: reject any group containing a quantifier or alternation `|`
+  // when that group (or an enclosing group) is itself quantified (+, *, ?, {m,n})
+  const stack = [];
+  let inCharClass = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === ']') inCharClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === '|') {
+      if (stack.length > 0) stack[stack.length - 1].hasAlternation = true;
+      continue;
+    }
+    if (ch === '+' || ch === '*' || ch === '{') {
+      if (ch === '{') {
+        const closeBrace = pattern.indexOf('}', i);
+        if (closeBrace === -1 || !/^\{\d+(?:,\d*)?\}$/.test(pattern.slice(i, closeBrace + 1))) {
+          continue;
+        }
+        i = closeBrace;
+      }
+      if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+      continue;
+    }
+    if (ch === ')') {
+      const top = stack.pop();
+      if (!top) continue;
+      const next = pattern[i + 1];
+      const groupQuantified =
+        next === '+' ||
+        next === '*' ||
+        (next === '{' && /^\{\d+(?:,\d*)?\}/.test(pattern.slice(i + 1)));
+      if (groupQuantified && (top.hasQuantifier || top.hasAlternation)) {
+        return true;
+      }
+      if (stack.length > 0) {
+        if (top.hasQuantifier || groupQuantified) stack[stack.length - 1].hasQuantifier = true;
+        if (top.hasAlternation) stack[stack.length - 1].hasAlternation = true;
+      }
+    }
+  }
+  return false;
+}
 
 function compileMatcher(pattern, { useRegex = false, caseSensitive = false } = {}) {
   if (!pattern) return null;
@@ -49,9 +114,9 @@ function compileMatcher(pattern, { useRegex = false, caseSensitive = false } = {
       err.status = 400;
       throw err;
     }
-    if (UNSAFE_NESTED_QUANTIFIER_RE.test(str)) {
+    if (isPotentiallyUnsafeRegex(str)) {
       const err = new Error(
-        `Unsafe nested quantifier in regular expression "${str.slice(0, 60)}". Simplify the pattern to prevent backtracking hangs.`,
+        `Unsafe nested quantifier or backtracking pattern in regular expression "${str.slice(0, 60)}". Simplify nested quantifiers, quantified alternations, or wildcards.`,
       );
       err.status = 400;
       throw err;
@@ -373,8 +438,8 @@ function buildGenerated008(record, opts = {}) {
   if (opts.conference === '0' || opts.conference === '1') {
     chars[29] = opts.conference;
   }
-  // Pos 33: Literary form (0 = Non-fiction, 1 = Fiction)
-  if (opts.literaryForm === '0' || opts.literaryForm === '1') {
+  // Pos 33: Literary form (0 = Non-fiction, 1 = Fiction, p = Poetry, d = Drama, e = Essays)
+  if (['0', '1', 'p', 'd', 'e'].includes(opts.literaryForm)) {
     chars[33] = opts.literaryForm;
   }
   // Pos 39: Cataloging source ('d' = Other/Local, 'c' = Cooperative, ' ' = National)
@@ -498,19 +563,21 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
     switch (op.type) {
       case 'addField': {
         const tag = normalizeTag(op.tag);
+        if (!tag || tag === 'LDR') break;
         const rawStr = String(op.content ?? '');
         const rawContent = isControlTag(tag) ? rawStr : rawStr.trim();
         if (!rawContent.trim()) break;
         const ind1 = normalizeIndicator(op.ind1);
         const ind2 = normalizeIndicator(op.ind2);
+        const looksLikeSubfieldPrefixed = /^\$[0-9A-Za-z]/.test(rawContent) && !/^\$\d+(?:\.\d{1,2})?$/.test(rawContent);
 
         items.forEach(({ rec, origIdx }) => {
           if (op.onlyIfMissing && rec.fields.some((f) => f.tag === tag)) return;
           const field = isControlTag(tag)
-            ? { tag, value: rawContent }
+            ? parseFieldContent(tag, rawContent)
             : parseFieldContent(
                 tag,
-                `${ind1 === ' ' ? '\\' : ind1}${ind2 === ' ' ? '\\' : ind2}${rawContent.startsWith('$') ? rawContent : `$a${rawContent}`}`,
+                `${ind1 === ' ' ? '\\' : ind1}${ind2 === ' ' ? '\\' : ind2}${looksLikeSubfieldPrefixed ? rawContent : `$a${rawContent}`}`,
               );
           rec.fields = sortFieldsByTag([...rec.fields, field]);
           stats.fieldsAdded += 1;
@@ -1079,7 +1146,7 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
             const extracted = extractBarcodeSourceField(rec, barcodeSourceField);
             if (!extracted) return '';
             const suffixPart = copyIndexInRec > 1 ? `${barcodeCopySeparator}${copyIndexInRec}` : '';
-            return `${barcodePrefix}${extracted}${suffixPart}${barcodeSuffix}`;
+            return `${barcodePrefix}${extracted}${barcodeSuffix}${suffixPart}`;
           }
           if (barcodeMode === 'list') {
             if (barcodeListCursor >= barcodeList.length) return '';
@@ -1123,7 +1190,10 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
           if (targetScope === 'current' || targetScope === 'selected') {
             if (targetOrigIndexSet) {
               if (!targetOrigIndexSet.has(origIdx)) return;
-            } else if (targetIndexSet && !targetIndexSet.has(recIdx)) {
+            } else if (targetIndexSet) {
+              if (!targetIndexSet.has(recIdx)) return;
+            } else {
+              // Empty/missing selection set: never fall through and mutate every record!
               return;
             }
           }
@@ -1562,7 +1632,7 @@ export function applyMarcOperations(records, operations = [], recordEdits = {}) 
             if (op.conference === '0' || op.conference === '1') {
               chars[29] = op.conference;
             }
-            if (op.literaryForm === '0' || op.literaryForm === '1') {
+            if (['0', '1', 'p', 'd', 'e'].includes(op.literaryForm)) {
               chars[33] = op.literaryForm;
             }
             if (op.languageMode === 'auto') {
@@ -1870,4 +1940,79 @@ export function buildRecordSummaries(records, detailedWarnings = [], origIndices
       tags: uniqueTags,
     };
   });
+}
+
+/**
+ * Computes duplicate groups for preview/inspector while preserving manually deleted rows
+ * (so Restore / Keep All remain usable in Duplicates tab) and showing resolved groups
+ * when an Auto-Dedup batch rule is queued.
+ */
+export function detectMarcDuplicatesPreservingLifecycle({
+  originalRecords,
+  currentRecords,
+  currentOrigIndices,
+  options = {},
+  matchBy = 'smart',
+}) {
+  const ops = Array.isArray(options.operations) ? options.operations : [];
+  const edits = options.recordEdits && typeof options.recordEdits === 'object' ? options.recordEdits : {};
+
+  const hasActiveDedupOp = ops.some((op) => op && op.enabled !== false && op.type === 'deduplicate');
+  const manuallyDeletedOrigSet = new Set();
+  for (const [k, val] of Object.entries(edits)) {
+    const isDel =
+      val === DELETED_RECORD_SENTINEL ||
+      (val && typeof val === 'object' && val.mrk === DELETED_RECORD_SENTINEL);
+    if (!isDel) continue;
+    const origIdx = parseInt(k, 10);
+    if (!Number.isNaN(origIdx) && origIdx >= 0) manuallyDeletedOrigSet.add(origIdx);
+  }
+
+  if (!hasActiveDedupOp && manuallyDeletedOrigSet.size === 0) {
+    return detectMarcDuplicates(currentRecords, { matchBy, origIndices: currentOrigIndices });
+  }
+
+  const nonDedupOps = ops.filter((op) => op && op.type !== 'deduplicate');
+  const nonDeletedEdits = {};
+  for (const [k, val] of Object.entries(edits)) {
+    const origIdx = parseInt(k, 10);
+    if (!manuallyDeletedOrigSet.has(origIdx)) {
+      nonDeletedEdits[k] = val;
+    }
+  }
+
+  const preApplied =
+    nonDedupOps.length > 0 || Object.keys(nonDeletedEdits).length > 0
+      ? applyMarcOperations(originalRecords, nonDedupOps, nonDeletedEdits)
+      : {
+          records: originalRecords,
+          origIndices: originalRecords.map((_, i) => i),
+        };
+
+  const dupInfo = detectMarcDuplicates(preApplied.records, {
+    matchBy,
+    origIndices: preApplied.origIndices,
+  });
+
+  const currentRowByOrig = new Map();
+  currentOrigIndices.forEach((orig, rowIdx) => {
+    currentRowByOrig.set(orig, rowIdx);
+  });
+
+  const remappedGroups = dupInfo.duplicateGroups.map((grp) => {
+    const survivorRow =
+      grp.items.map((it) => currentRowByOrig.get(it.origIndex)).find((r) => r !== undefined) ?? 0;
+    const items = grp.items.map((it) => {
+      if (currentRowByOrig.has(it.origIndex)) {
+        return { ...it, rowIndex: currentRowByOrig.get(it.origIndex), droppedByDedup: false };
+      }
+      if (manuallyDeletedOrigSet.has(it.origIndex)) {
+        return { ...it, droppedByDedup: false };
+      }
+      return { ...it, rowIndex: survivorRow, droppedByDedup: hasActiveDedupOp };
+    });
+    return { ...grp, items };
+  });
+
+  return { ...dupInfo, duplicateGroups: remappedGroups };
 }

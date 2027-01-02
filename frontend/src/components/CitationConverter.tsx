@@ -100,6 +100,7 @@ interface CitationPreview {
   truncatedGroups?: boolean;
   qaSummary?: DcQaSummary;
   qaIssues?: DcQaIssue[];
+  qaFlaggedByKind?: Record<string, number[]>;
   qaTruncated?: boolean;
   header: string[];
   rows: string[][];
@@ -165,6 +166,7 @@ export default function CitationConverter({
   const [activeView, setActiveView] = useState<CitationView>('dc');
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedMrk, setCopiedMrk] = useState(false);
+  const [lastExportedCsvName, setLastExportedCsvName] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<CitationPreview | null>(null);
   const [pageOffset, setPageOffset] = useState(0);
@@ -177,6 +179,7 @@ export default function CitationConverter({
     patches: Record<number, string[]>;
   } | null>(null);
   const [retractedIndices, setRetractedIndices] = useState<number[]>([]);
+  const liveRetractedRef = useRef<number[]>([]);
   const [deletedIndices, setDeletedIndices] = useState<Set<number>>(new Set());
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [customColumns, setCustomColumns] = useState<DcCustomColumn[]>([]);
@@ -285,6 +288,7 @@ export default function CitationConverter({
         cellEdits: DcCellEditsMap;
         deletedIndices: Set<number>;
         retractedIndices: number[];
+        preCachedSessionId: string | null;
       }>,
     ) => {
       abortRef.current?.abort();
@@ -345,7 +349,12 @@ export default function CitationConverter({
         });
       };
 
-      const initialSid = useCachedSession ? sessionIdRef.current : null;
+      const initialSid =
+        extraOverride?.preCachedSessionId !== undefined
+          ? extraOverride.preCachedSessionId
+          : useCachedSession
+            ? sessionIdRef.current
+            : null;
       send(initialSid)
         .then(async (res) => {
           if (res.status === 410 && initialSid) {
@@ -366,6 +375,7 @@ export default function CitationConverter({
         .catch((err) => {
           if (!controller.signal.aborted) {
             if (!useCachedSession) setPreview(null);
+            setSuccess(null);
             setError(err instanceof Error ? err.message : 'Unable to parse BibTeX/RIS file.');
           }
         })
@@ -383,6 +393,7 @@ export default function CitationConverter({
       mergedSources?: File[],
       breakdown?: Array<{ filename: string; records: number }>,
       initialRetracted: number[] = [],
+      preCachedSessionId: string | null = null,
     ) => {
       if (!next && file) {
         const pendingWork =
@@ -407,10 +418,10 @@ export default function CitationConverter({
           return;
         }
       }
-      if (sessionIdRef.current) {
+      if (sessionIdRef.current && sessionIdRef.current !== preCachedSessionId) {
         deleteUploadSession(sessionIdRef.current);
-        sessionIdRef.current = null;
       }
+      sessionIdRef.current = preCachedSessionId;
       setFile(next);
       setSourceFiles(mergedSources ?? (next ? [next] : []));
       setMergedBreakdown(breakdown ?? []);
@@ -423,6 +434,7 @@ export default function CitationConverter({
       setYearTo('');
       enrichedOverlayRef.current = null;
       setEnrichedOverlay(null);
+      liveRetractedRef.current = initialRetracted;
       setRetractedIndices(initialRetracted);
       setDeletedIndices(new Set());
       setSelectedIndices(new Set());
@@ -431,6 +443,7 @@ export default function CitationConverter({
       setCellEdits({});
       setExcludedColumns(new Set());
       setColumnOrder([]);
+      setLastExportedCsvName(null);
       if (!preserveLiveMeta) setLiveFetchMeta(null);
       setSuccess(null);
       setError(null);
@@ -440,7 +453,7 @@ export default function CitationConverter({
         maxAuthors,
         collectionHandle,
         false,
-        false,
+        Boolean(preCachedSessionId),
         0,
         pageLimit,
         '',
@@ -455,6 +468,7 @@ export default function CitationConverter({
           cellEdits: {},
           deletedIndices: new Set(),
           retractedIndices: initialRetracted,
+          preCachedSessionId,
         },
       );
     },
@@ -489,7 +503,7 @@ export default function CitationConverter({
       setError(null);
       try {
         const merged = await mergeModuleFilesApi('citations', combined);
-        handleSelectFile(merged.file, false, combined, merged.perFile);
+        handleSelectFile(merged.file, false, combined, merged.perFile, [], merged.sessionId || null);
         setSuccess(
           `Merged ${merged.fileCount} BibTeX/RIS files (${merged.recordCount.toLocaleString()} total entries). Check Duplicates tab to clean overlaps.`,
         );
@@ -507,6 +521,31 @@ export default function CitationConverter({
     nextMatchBy: DcDedupMatchBy = dedupMatchBy,
     nextStrategy: DcDedupStrategy = dedupStrategy,
   ) => {
+    const rowIndicesWillChange =
+      checked !== deduplicate ||
+      (checked && (nextMatchBy !== dedupMatchBy || nextStrategy !== dedupStrategy));
+
+    if (!rowIndicesWillChange) {
+      setDedupMatchBy(nextMatchBy);
+      setDedupStrategy(nextStrategy);
+      if (file) {
+        fetchPreview(
+          file,
+          maxAuthors,
+          collectionHandle,
+          checked,
+          true,
+          pageOffset,
+          pageLimit,
+          searchQuery,
+          undefined,
+          nextMatchBy,
+          nextStrategy,
+        );
+      }
+      return;
+    }
+
     const hasDedupAffectedWork =
       deletedIndices.size > 0 ||
       Object.keys(cellEdits).length > 0 ||
@@ -525,6 +564,7 @@ export default function CitationConverter({
     setPageOffset(0);
     enrichedOverlayRef.current = null;
     setEnrichedOverlay(null);
+    liveRetractedRef.current = [];
     setRetractedIndices([]);
     setDeletedIndices(new Set());
     setSelectedIndices(new Set());
@@ -1022,7 +1062,10 @@ export default function CitationConverter({
           },
         });
         downloadBlob(res.blob, res.filename);
-        setSuccess(`Saved enriched ${res.recordCount.toLocaleString()} records → ${res.filename}`);
+        if (dcOutFmt === 'csv') setLastExportedCsvName(res.filename);
+        setSuccess(
+          `Saved enriched ${res.recordCount.toLocaleString()} ${res.recordCount === 1 ? 'record' : 'records'} → ${res.filename}`,
+        );
         onRecordHistory({
           id: generateId(),
           tool: 'citations',
@@ -1084,9 +1127,10 @@ export default function CitationConverter({
       const recordCount = Number(res.headers.get('X-Record-Count') || '0');
       const blob = await res.blob();
       downloadBlob(blob, filename);
+      if (target === 'dspace-csv') setLastExportedCsvName(filename);
 
       setSuccess(
-        `Saved ${hasEnriched ? 'enriched ' : ''}${recordCount.toLocaleString()} records → ${filename}`,
+        `Saved ${hasEnriched ? 'enriched ' : ''}${recordCount.toLocaleString()} ${recordCount === 1 ? 'record' : 'records'} → ${filename}`,
       );
       onRecordHistory({
         id: generateId(),
@@ -1115,7 +1159,10 @@ export default function CitationConverter({
   };
 
   const handleSearchFacultyCandidates = async () => {
-    if (liveImportInput.trim().length < 2) return;
+    if (liveImportInput.trim().length < 2) {
+      setError('Enter at least 2 characters of the faculty name to search.');
+      return;
+    }
     liveAbortRef.current?.abort();
     const controller = new AbortController();
     liveAbortRef.current = controller;
@@ -1158,21 +1205,29 @@ export default function CitationConverter({
     setError(null);
     setSuccess(null);
 
+    let effYearFrom = liveYearFrom.trim();
+    let effYearTo = liveYearTo.trim();
+    if (effYearFrom.length === 4 && effYearTo.length === 4 && Number(effYearFrom) > Number(effYearTo)) {
+      [effYearFrom, effYearTo] = [effYearTo, effYearFrom];
+      setLiveYearFrom(effYearFrom);
+      setLiveYearTo(effYearTo);
+    }
+
     try {
       const res = await importScholarlyWorksApi({
         mode: 'author',
         input: candidate.id,
         authorLabel: candidate.name,
         limit: liveImportLimit,
-        yearFrom: liveYearFrom.trim(),
-        yearTo: liveYearTo.trim(),
+        yearFrom: effYearFrom,
+        yearTo: effYearTo,
         cursor: '*',
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
       if (res.foundCount === 0 || !res.ris.trim()) {
         setError(
-          `No publications found for ${candidate.name}${liveYearFrom || liveYearTo ? ` in years ${liveYearFrom || '…'}–${liveYearTo || '…'}` : ''}. Try widening the year range.`,
+          `No publications found for ${candidate.name}${effYearFrom || effYearTo ? ` in years ${effYearFrom || '…'}–${effYearTo || '…'}` : ''}. Try widening the year range.`,
         );
         return;
       }
@@ -1185,8 +1240,8 @@ export default function CitationConverter({
         label: candidate.institution
           ? `${candidate.name} (${candidate.institution})`
           : candidate.name,
-        yearFrom: liveYearFrom.trim(),
-        yearTo: liveYearTo.trim(),
+        yearFrom: effYearFrom,
+        yearTo: effYearTo,
         loadedCount: res.foundCount,
         totalAvailable: res.totalAvailable ?? res.foundCount,
         nextCursor: res.nextCursor || '',
@@ -1200,7 +1255,7 @@ export default function CitationConverter({
           ? ` of ${res.totalAvailable.toLocaleString()} available`
           : '';
       setSuccess(
-        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} publication(s) for ${candidate.name}${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}`,
+        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} ${res.foundCount === 1 ? 'publication' : 'publications'} for ${candidate.name}${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}`,
       );
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -1227,13 +1282,21 @@ export default function CitationConverter({
     setError(null);
     setSuccess(null);
 
+    let effYearFrom = liveImportMode === 'ids' ? '' : liveYearFrom.trim();
+    let effYearTo = liveImportMode === 'ids' ? '' : liveYearTo.trim();
+    if (effYearFrom.length === 4 && effYearTo.length === 4 && Number(effYearFrom) > Number(effYearTo)) {
+      [effYearFrom, effYearTo] = [effYearTo, effYearFrom];
+      setLiveYearFrom(effYearFrom);
+      setLiveYearTo(effYearTo);
+    }
+
     try {
       const res = await importScholarlyWorksApi({
         mode: liveImportMode,
         input: liveImportInput.trim(),
         limit: liveImportMode === 'ids' ? 50 : liveImportLimit,
-        yearFrom: liveImportMode === 'ids' ? '' : liveYearFrom.trim(),
-        yearTo: liveImportMode === 'ids' ? '' : liveYearTo.trim(),
+        yearFrom: effYearFrom,
+        yearTo: effYearTo,
         cursor: '*',
         signal: controller.signal,
       });
@@ -1259,8 +1322,8 @@ export default function CitationConverter({
         mode: liveImportMode,
         input: liveImportInput.trim(),
         label: res.label,
-        yearFrom: liveYearFrom.trim(),
-        yearTo: liveYearTo.trim(),
+        yearFrom: effYearFrom,
+        yearTo: effYearTo,
         loadedCount: res.foundCount,
         totalAvailable: res.totalAvailable ?? res.foundCount,
         nextCursor: res.nextCursor || '',
@@ -1276,12 +1339,12 @@ export default function CitationConverter({
       const missedUrlHint =
         res.notFound?.length > 0 &&
         res.notFound.some((u) => /^https?:\/\//i.test(u) && !/10\.\d{4,}\//i.test(u))
-          ? ` · ${res.notFound.length} publisher URL(s) could not resolve directly (paste DOI instead)`
+          ? ` · ${res.notFound.length} publisher URL${res.notFound.length === 1 ? '' : 's'} could not resolve directly (paste DOI instead)`
           : res.notFound?.length > 0
             ? ` · ${res.notFound.length} not found`
             : '';
       setSuccess(
-        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} publication(s) (${res.label})${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}${missedUrlHint}`,
+        `Fetched ${res.foundCount.toLocaleString()}${totalSuffix} ${res.foundCount === 1 ? 'publication' : 'publications'} (${res.label})${res.retractedCount > 0 ? ` · ⚠ ${res.retractedCount} retracted!` : ''}${missedUrlHint}`,
       );
     } catch (err) {
       if (!controller.signal.aborted) {
@@ -1329,10 +1392,17 @@ export default function CitationConverter({
       const nextFile = new File([combinedRis], liveFetchMeta.filename, {
         type: 'application/x-research-info-systems',
       });
-      const combinedRetracted = [
-        ...retractedIndices,
-        ...(res.retractedIndices || []).map((idx) => prevCount + idx),
-      ];
+      const limitErr = validateFilesAgainstLimits([nextFile], limits);
+      if (limitErr) {
+        setError(limitErr);
+        return;
+      }
+      const combinedRetracted = Array.from(
+        new Set([
+          ...liveRetractedRef.current,
+          ...(res.retractedIndices || []).map((idx) => prevCount + idx),
+        ]),
+      );
       setLiveFetchMeta({
         ...liveFetchMeta,
         loadedCount: nextLoaded,
@@ -1357,8 +1427,10 @@ export default function CitationConverter({
   const hasEnrichedActive = Boolean(
     enrichedOverlay && Object.keys(enrichedOverlay.patches).length > 0,
   );
-  const hasFilterActive = Boolean(searchQuery.trim() || yearFrom.trim() || yearTo.trim());
-  const cliCommand = `dspace metadata-import -f "${file ? file.name.replace(/\.[^.]+$/, '') : 'citations'}${hasFilterActive ? '_filtered' : ''}${hasEnrichedActive ? '_enriched' : ''}_dublin_core.csv" -e admin@yourdomain.edu`;
+  const cliFilename =
+    lastExportedCsvName ||
+    `${file ? file.name.replace(/\.[^.]+$/, '') : 'citations'}${hasEnrichedActive ? '_enriched' : ''}_dublin_core.csv`;
+  const cliCommand = `dspace metadata-import -f "${cliFilename}" -e admin@yourdomain.edu`;
 
   const handleCopyCli = async () => {
     const ok = await copyToClipboard(cliCommand);
@@ -1471,11 +1543,16 @@ export default function CitationConverter({
                 </button>
                 <button
                   type="button"
+                  disabled={isMergingFiles}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white text-xs font-medium cursor-pointer"
                 >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open .bib / .ris…</span>
+                  {isMergingFiles ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isMergingFiles ? 'Merging files…' : 'Open .bib / .ris…'}</span>
                 </button>
               </div>
             </div>
@@ -1500,7 +1577,14 @@ export default function CitationConverter({
                       <button
                         type="button"
                         onClick={() => {
+                          liveAbortRef.current?.abort();
+                          setIsImportingLive(false);
+                          setIsSearchingAuthors(false);
+                          setFetchingAuthorId(null);
                           setLiveImportMode(m);
+                          if (m !== 'institution' && liveImportLimit > 500) {
+                            setLiveImportLimit(500);
+                          }
                           setLiveImportInput('');
                           setAuthorCandidates([]);
                           setAuthorSearchMeta({
@@ -1598,7 +1682,7 @@ export default function CitationConverter({
                           aria-label="Number of works to fetch"
                           value={liveImportLimit}
                           onChange={(e) => setLiveImportLimit(Number(e.target.value))}
-                          className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100"
                         >
                           {(liveImportMode === 'institution'
                             ? [25, 50, 100, 200, 500, 1000]
@@ -1769,8 +1853,8 @@ export default function CitationConverter({
                               )}
                               <span className="font-mono text-[11px] text-zinc-500">
                                 {cand.source === 'ORCID'
-                                  ? `${cand.worksCount.toLocaleString()} public ORCID work${cand.worksCount === 1 ? '' : 's'}`
-                                  : `${cand.worksCount.toLocaleString()} works · ${cand.citedByCount.toLocaleString()} citations`}
+                                  ? `${cand.worksCount.toLocaleString()} public ORCID ${cand.worksCount === 1 ? 'work' : 'works'}`
+                                  : `${cand.worksCount.toLocaleString()} ${cand.worksCount === 1 ? 'work' : 'works'} · ${cand.citedByCount.toLocaleString()} ${cand.citedByCount === 1 ? 'citation' : 'citations'}`}
                               </span>
                             </div>
                             <div className="text-[11px] text-zinc-600 dark:text-zinc-400 truncate mt-0.5">
@@ -2044,7 +2128,7 @@ export default function CitationConverter({
                     onYearRangeChange={handleYearRangeChange}
                     onExportFiltered={() => handleExport(true)}
                     isExportingFiltered={isExporting}
-                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} Matches`}
+                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} ${activeFilteredExportCount === 1 ? 'Match' : 'Matches'}`}
                   />
                   <RowSelectionBar
                     selectedCount={selectedIndices.size}
@@ -2107,7 +2191,7 @@ export default function CitationConverter({
                     onYearRangeChange={handleYearRangeChange}
                     onExportFiltered={() => handleExport(true)}
                     isExportingFiltered={isExporting}
-                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} Matches`}
+                    exportFilteredLabel={`Export ${activeFilteredExportCount.toLocaleString()} ${activeFilteredExportCount === 1 ? 'Match' : 'Matches'}`}
                     rightSlot={
                       <button
                         type="button"
@@ -2192,7 +2276,7 @@ export default function CitationConverter({
                                 onClick={() => toggleDeleteRow(rec.index)}
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer shrink-0 ${
                                   isDeleted
-                                    ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                                    ? 'border border-emerald-600/60 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                                     : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                                 }`}
                               >
@@ -2226,6 +2310,7 @@ export default function CitationConverter({
                 <DublinCoreQaView
                   summary={preview?.qaSummary}
                   issues={preview?.qaIssues}
+                  flaggedByKind={preview?.qaFlaggedByKind}
                   truncated={preview?.qaTruncated}
                   deletedIndices={deletedIndices}
                   onDeleteIndices={handleDeleteBatch}
@@ -2274,6 +2359,7 @@ export default function CitationConverter({
 
               {activeView === 'columns' && (
                 <DublinCoreColumnsView
+                  idPrefix="citations"
                   allColumns={allOutputColumns}
                   excludedColumns={excludedColumns}
                   onChangeExcluded={setExcludedColumns}
@@ -2282,6 +2368,35 @@ export default function CitationConverter({
                   onResetOrder={() => setColumnOrder([])}
                   customColumns={customColumns}
                   onChangeCustomColumns={(next) => {
+                    const nextNames = new Set(next.map((c) => c.name));
+                    const removedNames = customColumns
+                      .map((c) => c.name)
+                      .filter((name) => !nextNames.has(name));
+                    let nextBulk = bulkFill;
+                    let nextEdits = cellEdits;
+                    if (removedNames.length > 0) {
+                      const removedSet = new Set(removedNames);
+                      nextBulk = { ...bulkFill };
+                      for (const name of removedSet) delete nextBulk[name];
+                      setBulkFill(nextBulk);
+                      const cleanedEdits: DcCellEditsMap = {};
+                      for (const [rowKey, rowMap] of Object.entries(cellEdits)) {
+                        const filteredEntries = Object.entries(rowMap).filter(
+                          ([col]) => !removedSet.has(col),
+                        );
+                        if (filteredEntries.length > 0) {
+                          cleanedEdits[Number(rowKey)] = Object.fromEntries(filteredEntries);
+                        }
+                      }
+                      nextEdits = cleanedEdits;
+                      setCellEdits(nextEdits);
+                      setExcludedColumns((prev) => {
+                        const copy = new Set(prev);
+                        for (const name of removedSet) copy.delete(name);
+                        return copy;
+                      });
+                      setColumnOrder((prev) => prev.filter((c) => !removedSet.has(c)));
+                    }
                     setCustomColumns(next);
                     if (file) {
                       fetchPreview(
@@ -2296,7 +2411,7 @@ export default function CitationConverter({
                         undefined,
                         dedupMatchBy,
                         dedupStrategy,
-                        { customColumns: next },
+                        { customColumns: next, bulkFill: nextBulk, cellEdits: nextEdits },
                       );
                     }
                   }}
@@ -2548,7 +2663,7 @@ export default function CitationConverter({
               )}
 
               <ScholarlyEnrichPanel
-                key={`${file.name}-${file.size}-${file.lastModified}-${maxAuthors}-${deduplicate}-${dedupMatchBy}-${dedupStrategy}`}
+                key={`${file.name}-${file.size}-${file.lastModified}-${maxAuthors}-${deduplicate ? `${dedupMatchBy}-${dedupStrategy}` : 'raw'}`}
                 module="citations"
                 file={file}
                 totalRows={preview?.recordCount ?? 0}
@@ -2566,20 +2681,28 @@ export default function CitationConverter({
                 customColumns={customColumns}
                 bulkFill={bulkFill}
                 cellEdits={cellEdits}
-                onRetractedChange={(rows) => setRetractedIndices(rows)}
+                onRetractedChange={(rows) => {
+                  const merged = Array.from(new Set([...liveRetractedRef.current, ...rows]));
+                  setRetractedIndices(merged);
+                }}
                 onDeleteRetracted={(rows) => {
                   handleDeleteBatch(rows);
-                  setSuccess(`Marked ${rows.length} retracted paper(s) deleted — excluded from export.`);
+                  setSuccess(
+                    `Marked ${rows.length} retracted ${rows.length === 1 ? 'paper' : 'papers'} deleted — excluded from export.`,
+                  );
                 }}
                 onEnrichedPatches={(header, patches, retractedRows) => {
                   const nextOverlay =
                     header.length > 0 && Object.keys(patches).length > 0
                       ? { header, patches }
                       : null;
+                  const mergedRetracted = Array.from(
+                    new Set([...liveRetractedRef.current, ...retractedRows]),
+                  );
                   enrichedOverlayRef.current = nextOverlay;
                   setEnrichedOverlay(nextOverlay);
-                  setRetractedIndices(retractedRows);
-                  extraPreviewRef.current.retractedIndices = retractedRows;
+                  setRetractedIndices(mergedRetracted);
+                  extraPreviewRef.current.retractedIndices = mergedRetracted;
                   // Sync MARC21 Preview & QA immediately so enriched 520/650/024/506/540/856 appear live
                   if (file) {
                     fetchPreview(
@@ -2594,7 +2717,7 @@ export default function CitationConverter({
                       nextOverlay,
                       dedupMatchBy,
                       dedupStrategy,
-                      { retractedIndices: retractedRows },
+                      { retractedIndices: mergedRetracted },
                     );
                   }
                 }}
@@ -2719,7 +2842,10 @@ export default function CitationConverter({
                   {activeCountForExport.toLocaleString()}/{preview.recordCount.toLocaleString()} active ({deletedIndices.size.toLocaleString()} deleted)
                 </span>
               ) : (
-                <span>{preview.recordCount.toLocaleString()} records</span>
+                <span>
+                  {preview.recordCount.toLocaleString()}{' '}
+                  {preview.recordCount === 1 ? 'record' : 'records'}
+                </span>
               )}
               {editedCellsCount > 0 && (
                 <>

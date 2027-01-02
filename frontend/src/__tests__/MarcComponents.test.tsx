@@ -1266,4 +1266,166 @@ describe('MARC21 Workbench Core UI Components', () => {
     fireEvent.click(screen.getByRole('button', { name: /008 Fixed Field Guide/i }));
     expect(screen.getByText(/MARC21 =008 Fixed-Length Data Elements — Complete 40-Character Guide/i)).toBeInTheDocument();
   });
+
+  it('Deep Audit v2: MarcFixedFieldsSection shows untruncated dropdown labels and MarcKoha952Section keeps custom subfield open', () => {
+    const onAddOp = vi.fn();
+    render(
+      <>
+        <MarcFixedFieldsSection
+          isOpen={true}
+          onToggle={vi.fn()}
+          totalRecords={10}
+          selectedRecordOrigIndices={[]}
+          onAddOperation={vi.fn()}
+        />
+        <MarcKoha952Section
+          isOpen={true}
+          onToggle={vi.fn()}
+          libraryDefaults={DEFAULT_LIBRARY_DEFAULTS}
+          totalRecords={10}
+          activeRecordIndex={0}
+          selectedRecordIndices={[]}
+          onAddOperation={onAddOp}
+        />
+      </>,
+    );
+
+    // Untruncated Pos 06 label should include full "Language material" text
+    expect(screen.getByRole('option', { name: /a — Language material/i })).toBeInTheDocument();
+
+    // Selecting "Custom subfield code ($…)" in Koha 952 Builder stays selected and lets user type a custom code
+    const sfSelect = screen.getByLabelText(/Koha 952 extra subfield preset/i) as HTMLSelectElement;
+    fireEvent.change(sfSelect, { target: { value: '__custom__' } });
+    expect(sfSelect.value).toBe('__custom__');
+    const customInput = screen.getByLabelText(/^Extra subfield code$/i) as HTMLInputElement;
+    expect(customInput.value).toBe('');
+    fireEvent.change(customInput, { target: { value: 'q' } });
+    fireEvent.change(screen.getByLabelText(/^Extra subfield value$/i), {
+      target: { value: 'CustomVal' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Add extra 952 subfield/i }));
+    expect(screen.getByText('CustomVal')).toBeInTheDocument();
+  });
+
+  it('Deep Audit v2: DuplicatesInspectorView renders unique Orig # labels for Auto-Dedup dropped rows and DublinCoreQaView uses full flaggedByKind', () => {
+    const onDeleteQa = vi.fn();
+    render(
+      <>
+        <DuplicatesInspectorView
+          groups={[
+            {
+              groupId: 'doi:10.1000/dup',
+              reason: 'DOI',
+              key: '10.1000/dup',
+              recommendedKeepIndex: 0,
+              items: [
+                {
+                  rowIndex: 0,
+                  origIndex: 0,
+                  title: 'Primary Paper',
+                  score: 80,
+                  filledFields: 10,
+                  totalFields: 12,
+                  recommended: true,
+                },
+                {
+                  rowIndex: 0,
+                  origIndex: 3,
+                  droppedByDedup: true,
+                  title: 'Merged Duplicate Paper',
+                  score: 40,
+                  filledFields: 5,
+                  totalFields: 12,
+                  recommended: false,
+                },
+              ],
+            },
+          ]}
+          totalDuplicates={1}
+          reasons={{ DOI: 1 }}
+          matchBy="smart"
+          matchByOptions={MARC_MATCH_BY_OPTIONS}
+          onChangeMatchBy={vi.fn()}
+          strategy="merge"
+          strategyOptions={MARC_DEDUP_STRATEGY_OPTIONS}
+          onChangeStrategy={vi.fn()}
+          autoDedupActive={true}
+          deletedIndices={new Set()}
+          onDeleteIndices={vi.fn()}
+          onRestoreIndices={vi.fn()}
+        />
+        <DublinCoreQaView
+          summary={{
+            totalActive: 500,
+            cleanRows: 100,
+            totalIssues: 400,
+            missingTitle: 0,
+            missingAuthor: 0,
+            invalidYear: 0,
+            missingDoi: 400,
+            missingAbstract: 0,
+            oversizedField: 0,
+            retracted: 0,
+          }}
+          issues={[
+            {
+              rowIndex: 0,
+              severity: 'info',
+              kind: 'missingDoi',
+              field: 'dc.identifier.doi',
+              title: 'First Paper',
+              message: 'No DOI present',
+            },
+          ]}
+          flaggedByKind={{ missingDoi: [0, 1, 2, 3, 4] }}
+          truncated={true}
+          deletedIndices={new Set()}
+          onDeleteIndices={onDeleteQa}
+          onRestoreIndices={vi.fn()}
+          onInspectRow={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(screen.getByText('Orig #4')).toBeInTheDocument();
+    expect(screen.getByText(/Merged into Row #1/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete 5 Flagged Rows/i }));
+    expect(onDeleteQa).toHaveBeenCalledWith([0, 1, 2, 3, 4]);
+  });
+
+  it('Deep Audit v2: DublinCoreDataGrid respects cellEdits > bulkFill > customColumns > enrichedOverlay > baseRow precedence', () => {
+    render(
+      <DublinCoreDataGrid
+        baseHeader={['id', 'collection', 'dc.title', 'dc.publisher']}
+        rows={[['+', '', 'Base Title', '']]}
+        pageOffset={0}
+        collectionHandle="123456789/9"
+        enrichedOverlay={{
+          header: ['id', 'collection', 'dc.title', 'dc.publisher', 'oa_pdf_url'],
+          patches: { 0: ['+', '', 'Base Title', 'Enriched Pub', 'https://oa.example/p.pdf'] },
+        }}
+        customColumns={[{ name: 'dc.department', value: 'CSE' }]}
+        bulkFill={{
+          'dc.publisher': { value: 'Bulk Pub', onlyIfEmpty: true },
+          'dc.department': { value: 'AI Dept', onlyIfEmpty: false },
+        }}
+        cellEdits={{ 0: { 'dc.title': 'Manually Edited Title' } }}
+        excludedColumns={new Set()}
+        deletedIndices={new Set()}
+        selectedIndices={new Set()}
+        onToggleSelectRow={vi.fn()}
+        onSetPageSelection={vi.fn()}
+        onToggleDeleteRow={vi.fn()}
+        onEditCell={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Manually Edited Title')).toBeInTheDocument();
+    // onlyIfEmpty bulkFill should NOT overwrite enriched publisher
+    expect(screen.getByText('Enriched Pub')).toBeInTheDocument();
+    // non-onlyIfEmpty bulkFill overrides customColumn
+    expect(screen.getByText('AI Dept')).toBeInTheDocument();
+    expect(screen.getByText('https://oa.example/p.pdf')).toBeInTheDocument();
+  });
 });

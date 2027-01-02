@@ -353,6 +353,8 @@ export function autoBuild008FromRecordFields(
   leader: string,
   fields: Array<{
     tag: string;
+    ind1?: string;
+    ind2?: string;
     isControl: boolean;
     value: string;
     subfields: Array<{ code: string; value: string }>;
@@ -379,7 +381,8 @@ export function autoBuild008FromRecordFields(
       isOnline = true;
     }
     if (!f.isControl) {
-      if (f.tag === '856' && f.subfields.some((s) => s.code === 'u' && s.value.trim())) {
+      // Exclude cover-image links (856 ind2 === '2') so print books with cover URLs aren't misclassified as Online eBooks
+      if (f.tag === '856' && f.ind2 !== '2' && f.subfields.some((s) => s.code === 'u' && s.value.trim())) {
         isOnline = true;
       }
       if (f.tag === '300') {

@@ -156,13 +156,18 @@ export default function DuplicatesInspectorView({
     groups.forEach((grp, gIdx) => {
       for (const it of grp.items) {
         const keyIdx = itemKeyIndex(it);
-        const status = deletedIndices.has(keyIdx) ? 'Marked Deleted' : 'Active';
+        const displayRowNum = (it.origIndex !== undefined ? it.origIndex : it.rowIndex) + 1;
+        const status = it.droppedByDedup
+          ? 'Merged / Removed (Auto-Dedup)'
+          : deletedIndices.has(keyIdx)
+            ? 'Marked Deleted'
+            : 'Active';
         lines.push(
           [
             gIdx + 1,
             grp.reason,
             grp.key,
-            it.rowIndex + 1,
+            displayRowNum,
             it.recommended ? 'Keep (Richest)' : 'Duplicate',
             status,
             it.title,
@@ -315,7 +320,7 @@ export default function DuplicatesInspectorView({
               className={`px-2 py-0.5 rounded font-medium cursor-pointer ${
                 effectiveReason === 'ALL'
                   ? 'bg-[#0F4C81] dark:bg-blue-600 text-white'
-                  : 'bg-[#F0F0F0] dark:bg-[#222730] text-zinc-700 dark:text-zinc-300 hover:bg-[#E5E5E5]'
+                  : 'bg-[#F0F0F0] dark:bg-[#222730] text-zinc-700 dark:text-zinc-300 hover:bg-[#E5E5E5] dark:hover:bg-[#2C323E]'
               }`}
             >
               All ({totalDuplicates.toLocaleString()})
@@ -328,7 +333,7 @@ export default function DuplicatesInspectorView({
                 className={`px-2 py-0.5 rounded font-medium cursor-pointer ${
                   effectiveReason === reason
                     ? 'bg-[#0F4C81] dark:bg-blue-600 text-white'
-                    : 'bg-[#F0F0F0] dark:bg-[#222730] text-zinc-700 dark:text-zinc-300 hover:bg-[#E5E5E5]'
+                    : 'bg-[#F0F0F0] dark:bg-[#222730] text-zinc-700 dark:text-zinc-300 hover:bg-[#E5E5E5] dark:hover:bg-[#2C323E]'
                 }`}
               >
                 {reason} ({count.toLocaleString()})
@@ -340,10 +345,11 @@ export default function DuplicatesInspectorView({
             <Search className="h-3 w-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
+              aria-label="Filter duplicate groups by title, DOI, or ISBN"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Filter groups by title, DOI, ISBN…"
-              className="pl-6 pr-2 py-0.5 w-52 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="pl-6 pr-2 py-0.5 w-52 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
           </div>
         </div>
@@ -397,7 +403,7 @@ export default function DuplicatesInspectorView({
                       </span>
                       <span
                         title={grp.key}
-                        className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200 truncate max-w-[360px]"
+                        className="font-mono text-[11px] text-zinc-800 dark:text-zinc-200 truncate max-w-full sm:max-w-[360px]"
                       >
                         {grp.key}
                       </span>
@@ -427,7 +433,7 @@ export default function DuplicatesInspectorView({
                           <button
                             type="button"
                             onClick={() => onRestoreIndices(grpIndices)}
-                            className="px-2 py-0.5 rounded border border-emerald-600/50 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 text-[11px] font-medium cursor-pointer"
+                            className="px-2 py-0.5 rounded border border-emerald-600/50 dark:border-emerald-700 bg-white dark:bg-[#141619] text-emerald-700 dark:text-emerald-300 text-[11px] font-medium cursor-pointer"
                           >
                             Keep All
                           </button>
@@ -437,14 +443,20 @@ export default function DuplicatesInspectorView({
                   </div>
 
                   <div className="divide-y divide-[#EFEFEF] dark:divide-[#22272F]">
-                    {grp.items.map((it) => {
+                    {grp.items.map((it, itemPos) => {
                       const keyIdx = itemKeyIndex(it);
+                      const uniqueItemKey =
+                        it.origIndex !== undefined ? `orig-${it.origIndex}` : `row-${it.rowIndex}-${itemPos}`;
                       const isDeleted = deletedIndices.has(keyIdx);
+                      const isDropped = Boolean(it.droppedByDedup);
+                      const rowLabel = isDropped
+                        ? `Orig #${(it.origIndex ?? it.rowIndex) + 1}`
+                        : `Row #${it.rowIndex + 1}`;
                       return (
                         <div
-                          key={`${grp.groupId}-${keyIdx}`}
+                          key={`${grp.groupId}-${uniqueItemKey}`}
                           className={`px-3 py-2 flex items-start justify-between gap-3 text-xs ${
-                            isDeleted
+                            isDeleted || isDropped
                               ? 'bg-rose-50/50 dark:bg-rose-950/20 opacity-65'
                               : it.recommended
                                 ? 'bg-emerald-50/35 dark:bg-emerald-950/15'
@@ -454,21 +466,26 @@ export default function DuplicatesInspectorView({
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-mono text-[11px] font-semibold text-zinc-500 tabular-nums">
-                                Row #{it.rowIndex + 1}
+                                {rowLabel}
                               </span>
-                              {it.recommended && !isDeleted && (
+                              {it.recommended && !isDeleted && !isDropped && (
                                 <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                                   Recommended Keep
                                 </span>
                               )}
-                              {isDeleted && (
+                              {isDropped && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 font-mono text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                  {strategy === 'merge' ? `Merged into Row #${it.rowIndex + 1}` : 'Removed by Auto-Dedup'}
+                                </span>
+                              )}
+                              {isDeleted && !isDropped && (
                                 <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 font-mono text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                                   Marked Deleted
                                 </span>
                               )}
                               <span
-                                className={`font-medium truncate max-w-[480px] ${
-                                  isDeleted
+                                className={`font-medium truncate max-w-full sm:max-w-[480px] ${
+                                  isDeleted || isDropped
                                     ? 'line-through text-zinc-500'
                                     : 'text-zinc-900 dark:text-zinc-100'
                                 }`}
@@ -515,7 +532,7 @@ export default function DuplicatesInspectorView({
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">
-                            {onInspectRecord && !isDeleted && (
+                            {onInspectRecord && !isDeleted && !isDropped && (
                               <button
                                 type="button"
                                 onClick={() => onInspectRecord(it.rowIndex)}
@@ -536,7 +553,7 @@ export default function DuplicatesInspectorView({
                                 }
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                                   isDeleted
-                                    ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                                    ? 'border border-emerald-600/60 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                                     : 'border border-rose-200 dark:border-rose-900/70 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                                 }`}
                               >

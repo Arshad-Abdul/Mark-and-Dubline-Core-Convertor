@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
-import { encodeCsvBuffer, getCsvContentType } from './csvEncoding.js';
+import { clipExcelCell, encodeCsvBuffer, getCsvContentType, sanitizeCsvMatrix } from './csvEncoding.js';
 import { MAX_XLSX_RECORDS } from './httpUtils.js';
 
 export const KOHA_952_SUBFIELD_ORDER = [
@@ -24,7 +24,9 @@ export function extractPriceFrom020c(record) {
     if (f.tag === '020' && Array.isArray(f.subfields)) {
       const raw = f.subfields.find((s) => s.code === 'c')?.value || '';
       if (!raw || /no\s*price|free/i.test(raw)) continue;
-      const m = raw.match(/(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/);
+      // Match Western (1,250.00) or Indian (1,25,000.00) comma-grouped numbers FIRST (requiring ≥1 comma),
+      // then full ungrouped numbers (1250.00 / 25000) so prices >= 1000 are NEVER truncated to 3 digits!
+      const m = raw.match(/(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/);
       if (m) return m[1].replace(/,/g, '');
     }
   }
@@ -160,11 +162,13 @@ export function analyzeKohaHoldings(records) {
   const duplicateBarcodes = [];
   const duplicateBarcodeKeys = new Set();
   let duplicateBarcodesCount = 0;
+  let duplicateBarcodeRowsCount = 0;
 
   for (const [key, entry] of barcodeOccurrences.entries()) {
     if (entry.recordIndices.length > 1) {
       duplicateBarcodeKeys.add(key);
       duplicateBarcodesCount += entry.recordIndices.length - 1;
+      duplicateBarcodeRowsCount += entry.recordIndices.length;
       if (duplicateBarcodes.length < 50) {
         duplicateBarcodes.push({
           barcode: entry.barcode,
@@ -186,6 +190,7 @@ export function analyzeKohaHoldings(records) {
       itemsMissingBarcode,
       bibsMissingBarcode,
       duplicateBarcodesCount,
+      duplicateBarcodeRowsCount,
       duplicateBarcodes,
       highestBarcode,
     },
@@ -330,7 +335,9 @@ export function buildHoldingsRegister(
   });
 
   const safeLimit = limit > 0 ? Math.min(500, Math.max(10, limit)) : rows.length;
-  const safeOffset = limit > 0 ? Math.max(0, Math.min(rows.length, offset || 0)) : 0;
+  const maxValidOffset =
+    limit > 0 && rows.length > 0 ? Math.floor((rows.length - 1) / safeLimit) * safeLimit : 0;
+  const safeOffset = limit > 0 ? Math.max(0, Math.min(maxValidOffset, offset || 0)) : 0;
   const pageRows = limit > 0 ? rows.slice(safeOffset, safeOffset + safeLimit) : rows;
 
   return {
@@ -441,9 +448,10 @@ export async function buildHoldingsRegisterExport(
     };
     const widths = EXPORT_HEADERS.map((h) => Math.max(12, Math.min(36, h.length + 3)));
     for (const r of rows) {
-      const cells = rowToExportCells(r);
+      const cells = rowToExportCells(r).map(clipExcelCell);
       cells.forEach((v, i) => {
-        if (v.length + 2 > widths[i]) widths[i] = Math.min(48, v.length + 2);
+        const len = String(v).length;
+        if (len + 2 > widths[i]) widths[i] = Math.min(48, len + 2);
       });
       const xlRow = ws.addRow(cells);
       xlRow.eachCell({ includeEmpty: false }, (cell) => {
@@ -459,7 +467,7 @@ export async function buildHoldingsRegisterExport(
     };
   }
 
-  const matrix = [EXPORT_HEADERS, ...rows.map(rowToExportCells)];
+  const matrix = sanitizeCsvMatrix([EXPORT_HEADERS, ...rows.map(rowToExportCells)]);
   const csv = stringifyCsv(matrix, { record_delimiter: '\r\n' });
   return {
     buffer: encodeCsvBuffer(csv, csvEncoding),

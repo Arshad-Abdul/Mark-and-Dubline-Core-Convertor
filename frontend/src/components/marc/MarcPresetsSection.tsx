@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -36,7 +36,7 @@ interface MarcPresetsSectionProps {
   operations: MarcOperation[];
   libraryDefaults: LibraryDefaults;
   onChangeLibraryDefaults: (next: LibraryDefaults) => void;
-  onApplyPreset: (ops: MarcOperation[], mode: 'replace' | 'append') => void;
+  onApplyPreset: (ops: MarcOperation[], mode: 'replace' | 'append') => boolean | void;
 }
 
 export default function MarcPresetsSection({
@@ -55,7 +55,8 @@ export default function MarcPresetsSection({
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState('');
   const [presetDesc, setPresetDesc] = useState('');
-  const [presetMsg, setPresetMsg] = useState<string | null>(null);
+  const [presetMsg, setPresetMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const msgTimerRef = useRef<number | null>(null);
   const importPresetRef = useRef<HTMLInputElement>(null);
 
   const builtInPresets = useMemo(
@@ -63,10 +64,20 @@ export default function MarcPresetsSection({
     [libraryDefaults],
   );
 
-  const flashMsg = (msg: string) => {
-    setPresetMsg(msg);
-    setTimeout(() => setPresetMsg(null), 2600);
+  const flashMsg = (text: string, isError = false) => {
+    if (msgTimerRef.current !== null) window.clearTimeout(msgTimerRef.current);
+    setPresetMsg({ text, isError });
+    msgTimerRef.current = window.setTimeout(() => {
+      setPresetMsg(null);
+      msgTimerRef.current = null;
+    }, isError ? 4500 : 2600);
   };
+
+  useEffect(() => {
+    return () => {
+      if (msgTimerRef.current !== null) window.clearTimeout(msgTimerRef.current);
+    };
+  }, []);
 
   const persistPresets = (next: TaskPreset[]) => {
     setSavedPresets(next);
@@ -128,10 +139,11 @@ export default function MarcPresetsSection({
 
   const handleStartEditPreset = (preset: TaskPreset) => {
     // Load its rules into the active queue so the user can add/remove/reorder/toggle rules directly
-    onApplyPreset(
+    const applied = onApplyPreset(
       preset.operations.map((o) => ({ ...o, id: generateId() })),
       'replace',
     );
+    if (applied === false) return;
     if (preset.builtIn) {
       setEditingPresetId(null);
       setPresetName(`${preset.name} (Custom)`);
@@ -192,6 +204,14 @@ export default function MarcPresetsSection({
       .then((text) => {
         const parsed = JSON.parse(text);
 
+        const isValidOp = (op: unknown): op is MarcOperation =>
+          Boolean(
+            op &&
+              typeof op === 'object' &&
+              typeof (op as MarcOperation).type === 'string' &&
+              typeof (op as MarcOperation).label === 'string',
+          );
+
         // Case 1: Full team preset pack ({ presets: [...], libraryDefaults? })
         if (parsed && Array.isArray(parsed.presets)) {
           const validPresets: TaskPreset[] = parsed.presets
@@ -200,10 +220,11 @@ export default function MarcPresetsSection({
               id: generateId(),
               name: String(p.name || 'Imported Preset').slice(0, 56),
               description: String(p.description || `${p.operations.length} rules`).slice(0, 120),
-              operations: p.operations.map((op) => ({ ...op, id: generateId() })),
-            }));
+              operations: p.operations.filter(isValidOp).map((op) => ({ ...op, id: generateId() })),
+            }))
+            .filter((p: TaskPreset) => p.operations.length > 0);
           if (validPresets.length === 0) {
-            setPresetMsg('No valid presets found in pack JSON.');
+            flashMsg('No valid presets found in pack JSON.', true);
             return;
           }
           persistPresets([...validPresets, ...savedPresets]);
@@ -227,21 +248,22 @@ export default function MarcPresetsSection({
           : Array.isArray(parsed?.operations)
             ? parsed.operations
             : null;
-        if (!ops || ops.length === 0) {
-          setPresetMsg('Invalid preset JSON (no operations array found).');
+        const validOps = Array.isArray(ops) ? ops.filter(isValidOp) : [];
+        if (validOps.length === 0) {
+          flashMsg('Invalid preset JSON (no valid operations found).', true);
           return;
         }
         const imported: TaskPreset = {
           id: generateId(),
           name: String(parsed?.name || file.name.replace(/\.json$/i, '')).slice(0, 56),
-          description: String(parsed?.description || `${ops.length} imported rules`).slice(0, 120),
-          operations: ops.map((op: MarcOperation) => ({ ...op, id: generateId() })),
+          description: String(parsed?.description || `${validOps.length} imported rules`).slice(0, 120),
+          operations: validOps.map((op: MarcOperation) => ({ ...op, id: generateId() })),
         };
         persistPresets([imported, ...savedPresets]);
         onApplyPreset(imported.operations, 'replace');
         flashMsg(`Imported & applied "${imported.name}".`);
       })
-      .catch(() => setPresetMsg('Could not parse preset JSON file.'));
+      .catch(() => flashMsg('Could not parse preset JSON file.', true));
   };
 
   return (
@@ -614,7 +636,7 @@ export default function MarcPresetsSection({
                   type="button"
                   disabled={!presetName.trim() || operations.length === 0}
                   onClick={handleSaveOrUpdatePreset}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black disabled:opacity-40 cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1F2328] dark:bg-blue-600 text-white font-medium hover:bg-black dark:hover:bg-blue-500 disabled:opacity-40 cursor-pointer shrink-0"
                 >
                   {editingPresetId && <Check className="h-3 w-3" />}
                   <span>{editingPresetId ? 'Update' : 'Save'}</span>
@@ -676,7 +698,17 @@ export default function MarcPresetsSection({
                 </button>
               </HoverTip>
             </div>
-            {presetMsg && <p className="text-[11px] text-emerald-700 dark:text-emerald-400">{presetMsg}</p>}
+            {presetMsg && (
+              <p
+                className={`text-[11px] ${
+                  presetMsg.isError
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {presetMsg.text}
+              </p>
+            )}
           </div>
         </div>
       )}

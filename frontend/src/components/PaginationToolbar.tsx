@@ -135,7 +135,7 @@ export default function PaginationToolbar({
             }}
             placeholder={placeholder}
             aria-label={placeholder}
-            className="w-full pl-6 pr-6 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+            className="w-full pl-6 pr-6 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
           />
           {draftQuery && (
             <button
@@ -167,7 +167,7 @@ export default function PaginationToolbar({
               }}
               placeholder="From yr"
               aria-label="Filter from year"
-              className="w-16 px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-16 px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
             <span>–</span>
             <input
@@ -183,7 +183,7 @@ export default function PaginationToolbar({
               }}
               placeholder="To yr"
               aria-label="Filter to year"
-              className="w-16 px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-16 px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
             {(draftYearFrom || draftYearTo || yearFrom || yearTo) && (
               <button
@@ -215,7 +215,8 @@ export default function PaginationToolbar({
               <Download className="h-3 w-3" />
             )}
             <span>
-              {exportFilteredLabel || `Export ${effectiveExportCount.toLocaleString()} Matches`}
+              {exportFilteredLabel ||
+                `Export ${effectiveExportCount.toLocaleString()} ${effectiveExportCount === 1 ? 'Match' : 'Matches'}`}
             </span>
           </button>
         )}
@@ -281,7 +282,7 @@ export default function PaginationToolbar({
               }}
               placeholder="Go #"
               aria-label="Jump to row number"
-              className="w-14 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-[#0F4C81]"
+              className="w-14 px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
           </div>
         )}

@@ -8,10 +8,12 @@ import {
   SUPPORTED_FORMATS,
   writeOutput,
 } from '../lib/convert.js';
-import { applyMarcOperations } from '../lib/marcOperations.js';
+import {
+  applyMarcOperations,
+  detectMarcDuplicatesPreservingLifecycle,
+} from '../lib/marcOperations.js';
 import { writeMarcMnemonic } from '../lib/marcMnemonic.js';
 import { buildHoldingsRegister, buildHoldingsRegisterExport } from '../lib/kohaHoldings.js';
-import { detectMarcDuplicates } from '../lib/marcDedup.js';
 import { validateRecords } from '../lib/validate.js';
 import { buildMarcQaWorkbook, checkRecordLinks, enrichMarcRecords } from '../lib/marcAudit.js';
 import { getCsvContentType } from '../lib/csvEncoding.js';
@@ -23,6 +25,7 @@ import {
   MAX_BATCH_TOTAL_BYTES,
   MAX_BATCH_TOTAL_MB,
   MAX_RECORDS,
+  safeErrorMessage,
   setDownloadHeaders,
 } from '../lib/httpUtils.js';
 import { EXTENSIONS, MIME_TYPES, parseConvertOptions, upload } from './convert.js';
@@ -147,7 +150,7 @@ router.post('/split', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Split failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Split failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -194,9 +197,8 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
     const activeFileName = String(req.body.activeFileName || '').trim();
     const combined = [];
     const combinedEdits = {};
+    const fileRanges = new Map(); // filename -> { offset, count }
     let parsedFiles = 0;
-    let activeFileOffset = -1;
-    let activeFileCount = 0;
 
     for (const file of req.files) {
       const inputFormat = detectFormatFromFilename(file.originalname);
@@ -204,9 +206,8 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       const buf = await fs.readFile(file.path);
       const recs = await parseInput(buf, inputFormat);
       const fileOffset = combined.length;
-      if (activeFileName && file.originalname === activeFileName) {
-        activeFileOffset = fileOffset;
-        activeFileCount = recs.length;
+      if (!fileRanges.has(file.originalname)) {
+        fileRanges.set(file.originalname, { offset: fileOffset, count: recs.length });
       }
       const fileEdits = perFileEdits[file.originalname] || {};
       // Re-key per-file manual edits onto combined record indices so ALL ops run ONCE in exact pipeline order
@@ -226,26 +227,32 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
     }
 
     // Preserve exact user-defined pipeline order across the unified combined dataset!
-    // Remap record-specific Koha 952 scopes ('current'/'selected'/'range') safely to the active file offset.
+    // Remap record-specific scopes ('current'/'selected'/'range') across koha952, setLeader, and set008
+    // safely to their owning file's offset so multi-file joins never mutate the wrong file.
     const unifiedOps = (options.operations || []).map((op) => {
-      if (!op || op.type !== 'koha952') return op;
+      if (!op || !['koha952', 'setLeader', 'set008'].includes(op.type)) return op;
+      const ownerName = op.targetFileName || activeFileName;
+      const ownerRange = ownerName ? fileRanges.get(ownerName) : null;
       if (op.targetScope === 'current' || op.targetScope === 'selected') {
-        if (activeFileOffset >= 0) {
+        if (ownerRange) {
           const remap = (arr) =>
-            Array.isArray(arr) ? arr.map((i) => activeFileOffset + parseInt(String(i), 10)) : undefined;
+            Array.isArray(arr) ? arr.map((i) => ownerRange.offset + parseInt(String(i), 10)) : undefined;
           return {
             ...op,
             targetOrigIndices: remap(op.targetOrigIndices),
             targetIndices: remap(op.targetIndices),
           };
         }
-        // Without activeFileName in multi-file join, skip single-file-only selection scopes safely
+        // Without a known owner file in multi-file join, skip single-file-only selection scopes safely
         if (parsedFiles > 1) return { ...op, enabled: false };
       }
-      if (op.targetScope === 'range' && activeFileOffset >= 0 && activeFileCount > 0 && parsedFiles > 1) {
+      if (op.targetScope === 'range' && ownerRange && ownerRange.count > 0 && parsedFiles > 1) {
         const s = Math.max(1, parseInt(String(op.rangeStart || '1'), 10) || 1);
-        const e = Math.min(activeFileCount, Math.max(s, parseInt(String(op.rangeEnd || String(activeFileCount)), 10) || activeFileCount));
-        return { ...op, rangeStart: activeFileOffset + s, rangeEnd: activeFileOffset + e };
+        const e = Math.min(
+          ownerRange.count,
+          Math.max(s, parseInt(String(op.rangeEnd || String(ownerRange.count)), 10) || ownerRange.count),
+        );
+        return { ...op, rangeStart: ownerRange.offset + s, rangeEnd: ownerRange.offset + e };
       }
       return op;
     });
@@ -267,6 +274,16 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
       unifiedOps.length > 0 || Object.keys(combinedEdits).length > 0
         ? applyMarcOperations(combined, unifiedOps, combinedEdits).records
         : combined;
+    if (options.filterQuery && String(options.filterQuery).trim()) {
+      const q = String(options.filterQuery).trim().toLowerCase();
+      finalRecords = finalRecords.filter((rec, idx) => {
+        if (String(idx + 1) === q) return true;
+        return writeMarcMnemonic([rec]).toLowerCase().includes(q);
+      });
+    }
+    if (finalRecords.length === 0) {
+      return res.status(400).json({ error: 'No records remain after filtering.' });
+    }
     const warnings = validateRecords(finalRecords);
     finalRecords = filterFields(finalRecords, options.includeTags);
 
@@ -287,7 +304,7 @@ router.post('/join', upload.array('files', MAX_BATCH_FILES), async (req, res) =>
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Merge failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Merge failed.') });
   } finally {
     if (req.files) {
       for (const file of req.files) {
@@ -318,6 +335,7 @@ async function loadProcessedRecordsFromRequest(req) {
     if (!cached) {
       const err = new Error('Upload session expired. Re-uploading file…');
       err.status = 410;
+      err.code = 'SESSION_EXPIRED';
       throw err;
     }
     fileBuffer = cached.buffer;
@@ -330,17 +348,18 @@ async function loadProcessedRecordsFromRequest(req) {
   }
 
   const options = parseConvertOptions(req.body);
-  let records = await parseInput(fileBuffer, inputFormat);
-  let origIndices = records.map((_, i) => i);
+  const originalRecords = await parseInput(fileBuffer, inputFormat);
+  let records = originalRecords;
+  let origIndices = originalRecords.map((_, i) => i);
   if (
     (Array.isArray(options.operations) && options.operations.length > 0) ||
     (options.recordEdits && Object.keys(options.recordEdits).length > 0)
   ) {
-    const applied = applyMarcOperations(records, options.operations || [], options.recordEdits || {});
+    const applied = applyMarcOperations(originalRecords, options.operations || [], options.recordEdits || {});
     records = applied.records;
     origIndices = applied.origIndices;
   }
-  return { records, origIndices, originalName, options };
+  return { originalRecords, records, origIndices, originalName, options };
 }
 
 /**
@@ -350,7 +369,15 @@ async function loadProcessedRecordsFromRequest(req) {
 router.post('/qa-report', upload.single('file'), async (req, res) => {
   try {
     const { records: processed, originalName, options } = await loadProcessedRecordsFromRequest(req);
-    const records = filterFields(processed, options.includeTags);
+    let filtered = processed;
+    if (options.filterQuery && String(options.filterQuery).trim()) {
+      const q = String(options.filterQuery).trim().toLowerCase();
+      filtered = processed.filter((rec, idx) => {
+        if (String(idx + 1) === q) return true;
+        return writeMarcMnemonic([rec]).toLowerCase().includes(q);
+      });
+    }
+    const records = filterFields(filtered, options.includeTags);
     const xlsxBuffer = await buildMarcQaWorkbook(records, { filename: originalName });
     const baseName = originalName.replace(/\.[^.]+$/, '') || 'catalog';
     setDownloadHeaders(
@@ -363,7 +390,7 @@ router.post('/qa-report', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'QA report generation failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'QA report generation failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -385,7 +412,7 @@ router.post('/check-links', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Link check failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Link check failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -422,7 +449,7 @@ router.post('/enrich', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Metadata enrichment failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Metadata enrichment failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -437,9 +464,16 @@ router.post('/enrich', upload.single('file'), async (req, res) => {
  */
 router.post('/duplicates', upload.single('file'), async (req, res) => {
   try {
-    const { records, origIndices } = await loadProcessedRecordsFromRequest(req);
+    const { originalRecords, records, origIndices, options } =
+      await loadProcessedRecordsFromRequest(req);
     const matchBy = String(req.body.matchBy || 'smart').trim();
-    const dupInfo = detectMarcDuplicates(records, { matchBy, origIndices });
+    const dupInfo = detectMarcDuplicatesPreservingLifecycle({
+      originalRecords,
+      currentRecords: records,
+      currentOrigIndices: origIndices,
+      options,
+      matchBy,
+    });
     res.json({
       matchBy,
       recordCount: records.length,
@@ -448,7 +482,7 @@ router.post('/duplicates', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Duplicate scan failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Duplicate scan failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -478,7 +512,7 @@ router.post('/holdings', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Could not load holdings register.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Could not load holdings register.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -515,7 +549,7 @@ router.post('/holdings/export', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Holdings register export failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Holdings register export failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

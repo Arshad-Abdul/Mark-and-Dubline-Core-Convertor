@@ -9,6 +9,7 @@ import {
   assertRecordLimit,
   createUpload,
   getFileExtension,
+  safeErrorMessage,
   setDownloadHeaders,
 } from '../lib/httpUtils.js';
 
@@ -100,6 +101,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       detectedColumns,
       qaSummary,
       qaIssues,
+      qaFlaggedByKind,
       qaTruncated,
     } = await wosToDublinCoreCsv(fileBuffer, {
       filename: originalname,
@@ -142,6 +144,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
       detectedColumns,
       qaSummary,
       qaIssues,
+      qaFlaggedByKind,
       qaTruncated,
       header,
       rows,
@@ -150,7 +153,7 @@ router.post('/preview', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Preview failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Preview failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);
@@ -214,7 +217,7 @@ router.post('/', upload.single('file'), async (req, res) => {
   } catch (err) {
     console.error(err);
     const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err.message || 'Conversion failed.' });
+    res.status(status).json({ error: safeErrorMessage(err, 'Conversion failed.') });
   } finally {
     if (req.file && req.file.path) {
       await fs.unlink(req.file.path).catch(console.error);

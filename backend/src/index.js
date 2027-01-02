@@ -1,3 +1,4 @@
+import './loadEnv.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -15,8 +16,8 @@ import marcToolsRouter from './routes/marcTools.js';
 import delimitedToMarcRouter from './routes/delimitedToMarc.js';
 import citationsRouter from './routes/citations.js';
 import openApisRouter from './routes/openApis.js';
-import { getServerLimits, MAX_BATCH_FILES, MAX_FILE_SIZE_MB } from './lib/httpUtils.js';
-import { deleteSessionBuffer, initUploadCache } from './lib/uploadCache.js';
+import { getServerLimits, MAX_BATCH_FILES, MAX_FILE_SIZE_MB, safeErrorMessage } from './lib/httpUtils.js';
+import { clearAllSessions, deleteSessionBuffer, initUploadCache } from './lib/uploadCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +75,7 @@ app.use(
       'X-Warnings',
       'X-File-Count',
       'X-Merged-Breakdown',
+      'X-Session-Id',
     ],
   }),
 );
@@ -152,12 +154,7 @@ app.use((err, _req, res, _next) => {
 
   const status = err?.status || err?.statusCode || 500;
   res.status(status).json({
-    error:
-      status >= 500
-        ? isProd
-          ? 'Internal server error.'
-          : err?.message || 'Internal server error.'
-        : err?.message || 'Request failed.',
+    error: safeErrorMessage(err, status >= 500 ? 'Internal server error.' : 'Request failed.'),
   });
 });
 
@@ -170,7 +167,8 @@ if (process.env.NODE_ENV !== 'test') {
 
   const gracefulShutdown = (signal) => {
     console.log(`[server] Received ${signal}, closing HTTP server gracefully...`);
-    server.close(() => {
+    server.close(async () => {
+      await clearAllSessions().catch(() => {});
       process.exit(0);
     });
     setTimeout(() => process.exit(1), 10_000).unref();
@@ -178,6 +176,13 @@ if (process.env.NODE_ENV !== 'test') {
 
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('[process] Unhandled promise rejection:', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[process] Uncaught exception:', err);
+    gracefulShutdown('uncaughtException');
+  });
 }
 
 export default app;

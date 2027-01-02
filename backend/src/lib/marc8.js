@@ -35,6 +35,7 @@ const MARC8_SPACING_CHARS = new Map([
   [0xbd, '\u01b0'], // ư
   [0xc0, '\u00b0'], // °
   [0xc1, '\u2113'], // ℓ
+  [0xc2, '\u2117'], // ℗ (sound recording copyright)
   [0xc3, '\u00a9'], // ©
   [0xc4, '\u266f'], // ♯
   [0xc5, '\u00bf'], // ¿
@@ -96,15 +97,70 @@ export function looksLikeMarc8(buf) {
   return false;
 }
 
+const MARC8_GREEK = new Map([
+  [0x61, 'α'],
+  [0x62, 'β'],
+  [0x63, 'γ'],
+]);
+const MARC8_SUBSCRIPT = new Map([
+  [0x30, '₀'], [0x31, '₁'], [0x32, '₂'], [0x33, '₃'], [0x34, '₄'],
+  [0x35, '₅'], [0x36, '₆'], [0x37, '₇'], [0x38, '₈'], [0x39, '₉'],
+  [0x28, '₍'], [0x29, '₎'], [0x2b, '₊'], [0x2d, '₋'],
+]);
+const MARC8_SUPERSCRIPT = new Map([
+  [0x30, '⁰'], [0x31, '¹'], [0x32, '²'], [0x33, '³'], [0x34, '⁴'],
+  [0x35, '⁵'], [0x36, '⁶'], [0x37, '⁷'], [0x38, '⁸'], [0x39, '⁹'],
+  [0x28, '⁽'], [0x29, '⁾'], [0x2b, '⁺'], [0x2d, '⁻'],
+]);
+
 /**
- * Decodes a MARC-8 (ANSEL) byte buffer into composed Unicode (NFC).
+ * Decodes a MARC-8 (ANSEL + basic ISO 2022 escape sequences) byte buffer into composed Unicode (NFC).
  */
 export function decodeMarc8(buf) {
   let out = '';
   let pendingCombining = '';
+  let g0Set = 'ascii'; // 'ascii' | 'greek' | 'sub' | 'sup'
 
   for (let i = 0; i < buf.length; i += 1) {
     const b = buf[i];
+
+    // Handle ISO 2022 escape sequences (ESC + charset selector, e.g. 0x1B 0x67 Greek, 0x1B 0x62 sub, 0x1B 0x70 sup, 0x1B 0x73 ASCII)
+    if (b === 0x1b && i + 1 < buf.length) {
+      const next = buf[i + 1];
+      if (next === 0x67) {
+        g0Set = 'greek';
+        i += 1;
+        continue;
+      }
+      if (next === 0x62) {
+        g0Set = 'sub';
+        i += 1;
+        continue;
+      }
+      if (next === 0x70) {
+        g0Set = 'sup';
+        i += 1;
+        continue;
+      }
+      if (next === 0x73) {
+        g0Set = 'ascii';
+        i += 1;
+        continue;
+      }
+      // Multi-byte ISO 2022 G0/G1 designator: ESC ( X, ESC ) X, ESC $ 1 (skip sequence cleanly so raw ESC never leaks)
+      if ((next === 0x28 || next === 0x29 || next === 0x24) && i + 2 < buf.length) {
+        const third = buf[i + 2];
+        if (next === 0x28 && third === 0x42) g0Set = 'ascii';
+        if (next === 0x24 && (third === 0x28 || third === 0x29) && i + 3 < buf.length) {
+          i += 3;
+        } else {
+          i += 2;
+        }
+        continue;
+      }
+      continue;
+    }
+
     const comb = MARC8_COMBINING_MARKS.get(b);
     if (comb !== undefined) {
       pendingCombining += comb;
@@ -113,7 +169,10 @@ export function decodeMarc8(buf) {
 
     let base;
     if (b < 0x80) {
-      base = String.fromCharCode(b);
+      if (g0Set === 'greek' && MARC8_GREEK.has(b)) base = MARC8_GREEK.get(b);
+      else if (g0Set === 'sub' && MARC8_SUBSCRIPT.has(b)) base = MARC8_SUBSCRIPT.get(b);
+      else if (g0Set === 'sup' && MARC8_SUPERSCRIPT.has(b)) base = MARC8_SUPERSCRIPT.get(b);
+      else base = String.fromCharCode(b);
     } else if (MARC8_SPACING_CHARS.has(b)) {
       base = MARC8_SPACING_CHARS.get(b);
     } else {

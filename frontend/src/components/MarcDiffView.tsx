@@ -24,32 +24,44 @@ export default function MarcDiffView({ diffs, stats, onJumpToRecord }: MarcDiffV
       {stats && (
         <div className="px-4 py-2 border-b border-[#E5E5E5] dark:border-[#262B33] bg-[#F8F8F8] dark:bg-[#191C21] flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums shrink-0">
           <span className="text-zinc-700 dark:text-zinc-300 font-semibold">
-            {stats.modifiedRecords} records modified
+            {stats.modifiedRecords.toLocaleString()} {stats.modifiedRecords === 1 ? 'record' : 'records'} modified
           </span>
-          <span className="text-emerald-700 dark:text-emerald-400">+{stats.fieldsAdded} fields added</span>
-          <span className="text-rose-700 dark:text-rose-400">-{stats.fieldsDeleted} fields deleted</span>
-          <span className="text-zinc-600 dark:text-zinc-400">{stats.fieldsModified} fields edited</span>
+          <span className="text-emerald-700 dark:text-emerald-400">
+            +{stats.fieldsAdded.toLocaleString()} {stats.fieldsAdded === 1 ? 'field' : 'fields'} added
+          </span>
+          <span className="text-rose-700 dark:text-rose-400">
+            -{stats.fieldsDeleted.toLocaleString()} {stats.fieldsDeleted === 1 ? 'field' : 'fields'} deleted
+          </span>
+          <span className="text-zinc-600 dark:text-zinc-400">
+            {stats.fieldsModified.toLocaleString()} {stats.fieldsModified === 1 ? 'field' : 'fields'} edited
+          </span>
           {stats.duplicatesRemoved > 0 && (
             <span className="text-amber-700 dark:text-amber-400">
-              {stats.duplicatesRemoved} duplicates removed
+              {stats.duplicatesRemoved.toLocaleString()} {stats.duplicatesRemoved === 1 ? 'duplicate' : 'duplicates'} removed
             </span>
           )}
           {(stats.recordsDeleted ?? 0) > 0 && (
             <span className="text-rose-700 dark:text-rose-400 font-semibold">
-              {stats.recordsDeleted} records deleted
+              {(stats.recordsDeleted ?? 0).toLocaleString()} {stats.recordsDeleted === 1 ? 'record' : 'records'} deleted
             </span>
           )}
           {(stats.duplicatesRemoved > 0 || (stats.recordsDeleted ?? 0) > 0) && (
             <span className="text-zinc-500">
-              ({stats.originalCount} → {stats.finalCount})
+              ({stats.originalCount.toLocaleString()} → {stats.finalCount.toLocaleString()})
             </span>
           )}
         </div>
       )}
 
       <div className="flex-1 overflow-auto divide-y divide-[#E5E5E5] dark:divide-[#262B33]">
+        {diffs.length === 0 && (
+          <div className="p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+            Only whole-record deletions or deduplication were applied ({stats?.originalCount.toLocaleString()} →{' '}
+            {stats?.finalCount.toLocaleString()} records). No field-level line changes remain in surviving records.
+          </div>
+        )}
         {diffs.map((diff) => {
-          // Only show changed lines plus 1 line of surrounding context for readability
+          // Only show changed lines plus 1 line of surrounding context, with explicit hunk gap dividers
           const changedIndices = new Set<number>();
           diff.lines.forEach((line, idx) => {
             if (line.kind !== 'same') {
@@ -58,7 +70,17 @@ export default function MarcDiffView({ diffs, stats, onJumpToRecord }: MarcDiffV
               if (idx + 1 < diff.lines.length) changedIndices.add(idx + 1);
             }
           });
-          const visibleLines = diff.lines.filter((_, idx) => changedIndices.has(idx));
+          const visibleEntries: Array<{ idx: number; line: (typeof diff.lines)[number]; hasGapBefore: boolean }> = [];
+          let lastShownIdx = -1;
+          diff.lines.forEach((line, idx) => {
+            if (!changedIndices.has(idx)) return;
+            visibleEntries.push({
+              idx,
+              line,
+              hasGapBefore: lastShownIdx !== -1 && idx > lastShownIdx + 1,
+            });
+            lastShownIdx = idx;
+          });
 
           return (
             <div key={diff.recordIndex} className="text-xs">
@@ -76,21 +98,27 @@ export default function MarcDiffView({ diffs, stats, onJumpToRecord }: MarcDiffV
                 </button>
               </div>
               <div className="font-mono text-xs leading-[1.55]">
-                {visibleLines.map((line, i) => (
-                  <div
-                    key={i}
-                    className={`px-4 py-0.5 whitespace-pre-wrap break-words ${
-                      line.kind === 'added'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-200'
-                        : line.kind === 'removed'
-                          ? 'bg-rose-50 dark:bg-rose-950/35 text-rose-900 dark:text-rose-200 line-through decoration-rose-400/60'
-                          : 'text-zinc-500 dark:text-zinc-400'
-                    }`}
-                  >
-                    <span className="select-none inline-block w-4 font-bold">
-                      {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
-                    </span>
-                    {line.text}
+                {visibleEntries.map(({ idx, line, hasGapBefore }) => (
+                  <div key={idx}>
+                    {hasGapBefore && (
+                      <div className="px-4 py-0.5 text-[11px] text-zinc-400 dark:text-zinc-500 bg-[#FAFAFA] dark:bg-[#171A20] border-y border-[#EFEFEF] dark:border-[#22272F] select-none">
+                        ⋯
+                      </div>
+                    )}
+                    <div
+                      className={`px-4 py-0.5 whitespace-pre-wrap break-words ${
+                        line.kind === 'added'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-200'
+                          : line.kind === 'removed'
+                            ? 'bg-rose-50 dark:bg-rose-950/35 text-rose-900 dark:text-rose-200 line-through decoration-rose-400/60'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      <span className="select-none inline-block w-4 font-bold">
+                        {line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : ' '}
+                      </span>
+                      {line.text}
+                    </div>
                   </div>
                 ))}
               </div>

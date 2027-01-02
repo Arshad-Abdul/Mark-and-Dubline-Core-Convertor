@@ -189,7 +189,7 @@ export default function MarcEmptyState({
               <button
                 type="button"
                 onClick={() => downloadSampleFile(sampleKind)}
-                className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
+                className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
               >
                 <Download className="h-3 w-3" />
                 <span>Download .{sampleTab}</span>

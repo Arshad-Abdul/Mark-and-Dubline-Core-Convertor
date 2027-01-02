@@ -111,6 +111,7 @@ export default function DublinCoreDataGrid({
             <th className="py-1.5 px-2 border-r border-[#D8D8D8] dark:border-[#262B33] w-8 text-center">
               <input
                 type="checkbox"
+                disabled={activePageIndices.length === 0}
                 checked={allPageSelected}
                 onChange={(e) =>
                   onSetPageSelection(
@@ -119,7 +120,7 @@ export default function DublinCoreDataGrid({
                   )
                 }
                 aria-label="Select all records on this page"
-                className="accent-[#0F4C81] cursor-pointer"
+                className="accent-[#0F4C81] cursor-pointer disabled:opacity-35"
               />
             </th>
             <th className="py-1.5 px-2 font-mono text-[11px] font-semibold text-zinc-500 border-r border-[#D8D8D8] dark:border-[#262B33] w-16 text-center">
@@ -213,12 +214,20 @@ export default function DublinCoreDataGrid({
                 {visibleHeader.map((col, cIdx) => {
                   const enrichedIdx = enrichedColMap[cIdx];
                   const baseIdx = baseColMap[cIdx];
+                  const customVal = customValByName.get(col.toLowerCase());
+                  const baseVal = baseIdx >= 0 ? (row[baseIdx] ?? '') : '';
+                  const enrichedVal =
+                    patchedRow && enrichedIdx >= 0 ? (patchedRow[enrichedIdx] ?? '') : '';
+
+                  // Precedence: cellEdits > bulkFill > customColumns (when newly added) > enrichedOverlay > baseRow
                   let computed =
-                    patchedRow && enrichedIdx >= 0
-                      ? (patchedRow[enrichedIdx] ?? '')
-                      : baseIdx >= 0
-                        ? (row[baseIdx] ?? '')
-                        : customValByName.get(col.toLowerCase()) ?? '';
+                    customVal !== undefined && baseIdx < 0 && enrichedIdx < 0
+                      ? customVal
+                      : patchedRow && enrichedIdx >= 0
+                        ? enrichedVal
+                        : baseIdx >= 0
+                          ? baseVal
+                          : (customVal ?? '');
 
                   if (col === 'collection') {
                     computed = collectionHandle.trim();
@@ -275,7 +284,7 @@ export default function DublinCoreDataGrid({
                               cancelEdit();
                             }
                           }}
-                          className="w-full min-w-[140px] px-1.5 py-0.5 rounded border border-[#0F4C81] dark:border-blue-400 bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none"
+                          className="w-full min-w-[140px] px-1.5 py-0.5 rounded border border-[#0F4C81] dark:border-blue-400 bg-white dark:bg-[#141619] text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400"
                         />
                       ) : (
                         <div className="flex items-center justify-between gap-1 min-w-0">

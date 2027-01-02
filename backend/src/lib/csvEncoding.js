@@ -175,13 +175,64 @@ function decodeWin1252(buf) {
 }
 
 /**
- * Decodes an uploaded text/CSV buffer, supporting UTF-16LE BOM, UTF-8 (with or
+ * Neutralizes spreadsheet CSV formula injection (=, +, -, @, or tab/CR-prefixed formula)
+ * while preserving exact numeric values (e.g. -12.5) and optional standalone '+' (DSpace `id` column).
+ */
+export function sanitizeCsvCell(value, { allowStandalonePlus = false } = {}) {
+  const str = String(value ?? '');
+  if (!str) return str;
+  if (allowStandalonePlus && str === '+') return str;
+  if (/^-?\d+(?:\.\d+)?$/.test(str)) return str;
+  if (/^[\t\r]*[=+\-@]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+/**
+ * Sanitizes a 2D CSV matrix before csv-stringify.
+ * `exemptCols` skips neutralization on specific columns (e.g. col 0 for DSpace `id` = `+`).
+ */
+export function sanitizeCsvMatrix(matrix, { exemptCols = [] } = {}) {
+  const exempt = new Set(exemptCols);
+  return matrix.map((row, rowIdx) =>
+    row.map((cell, colIdx) => {
+      if (rowIdx === 0) return String(cell ?? '');
+      if (exempt.has(colIdx)) return sanitizeCsvCell(cell, { allowStandalonePlus: true });
+      return sanitizeCsvCell(cell);
+    }),
+  );
+}
+
+/**
+ * Clips string values to Excel's hard 32,767-character cell limit (using 32,760 + ellipsis)
+ * so ExcelJS never produces corrupt .xlsx workbooks on huge TOCs/abstracts.
+ */
+export function clipExcelCell(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  const s = String(value);
+  return s.length > 32760 ? `${s.slice(0, 32757)}...` : s;
+}
+
+/**
+ * Decodes an uploaded text/CSV buffer, supporting UTF-16LE/BE BOM, UTF-8 (with or
  * without BOM), and falling back cleanly to exact Windows-1252 for legacy ANSI files.
  */
 export function decodeTextBuffer(buffer) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
     return buf.toString('utf16le').replace(/^\uFEFF/, '');
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    // Decode UTF-16BE by swapping byte pairs into UTF-16LE
+    const evenLen = buf.length - (buf.length % 2);
+    const swapped = Buffer.allocUnsafe(evenLen);
+    for (let i = 0; i < evenLen; i += 2) {
+      swapped[i] = buf[i + 1];
+      swapped[i + 1] = buf[i];
+    }
+    return swapped.toString('utf16le').replace(/^\uFEFF/, '');
   }
   try {
     return utf8FatalDecoder.decode(buf).replace(/^\uFEFF/, '');

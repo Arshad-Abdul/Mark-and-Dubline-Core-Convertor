@@ -13,21 +13,40 @@ export const MARC_CONTROL_TAGS = new Set([
   '009',
 ]);
 
-function renderSubfieldsColored(rest: string): ReactNode {
+function renderSubfieldsColored(tag: string, rest: string): ReactNode {
   const tokens: { isCode: boolean; text: string }[] = [];
   let i = 0;
   let buffer = '';
+  let currentCode = '';
 
   while (i < rest.length) {
-    if (rest[i] === '$' && i + 1 < rest.length && /[0-9A-Za-z]/.test(rest[i + 1])) {
+    const ch = rest[i];
+    const next = rest[i + 1];
+    const isPriceSubfield =
+      (currentCode === 'c' && (tag === '020' || tag === '022' || tag === '024')) ||
+      (tag === '365' && currentCode === 'b') ||
+      (tag === '952' && (currentCode === 'g' || currentCode === 'v'));
+    const looksLikePriceAmount =
+      next !== undefined &&
+      /^[0-9]/.test(next) &&
+      /^\d+(?:,\d{3})*(?:\.\d{1,2})?(?:[\s).,;/-]|$)/.test(rest.slice(i + 1));
+    const isCurrencyLiteral =
+      ch === '$' &&
+      isPriceSubfield &&
+      looksLikePriceAmount &&
+      (buffer.length === 0 ||
+        /(?:^|[\s(])(?:US|CA|AU|NZ|HK|SG|USD|CAD|AUD)?\s*$/i.test(buffer));
+
+    if (ch === '$' && next !== undefined && /[0-9A-Za-z]/.test(next) && !isCurrencyLiteral) {
       if (buffer) {
         tokens.push({ isCode: false, text: buffer });
         buffer = '';
       }
-      tokens.push({ isCode: true, text: `$${rest[i + 1]}` });
+      currentCode = next;
+      tokens.push({ isCode: true, text: `$${next}` });
       i += 2;
     } else {
-      buffer += rest[i];
+      buffer += ch;
       i += 1;
     }
   }
@@ -75,7 +94,7 @@ export function renderMarcLine(line: string): ReactNode {
       <span className="text-[#0F4C81] dark:text-[#7DD3FC] font-semibold">{fullTag}</span>
       <span>{sep}</span>
       <span className="text-[#B45309] dark:text-[#FBBF24] font-medium">{content.slice(0, 2)}</span>
-      {renderSubfieldsColored(content.slice(2))}
+      {renderSubfieldsColored(tag, content.slice(2))}
     </>
   );
 }

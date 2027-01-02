@@ -77,6 +77,7 @@ export interface KohaHoldingsSummary {
   itemsMissingBarcode: number;
   bibsMissingBarcode: number;
   duplicateBarcodesCount: number;
+  duplicateBarcodeRowsCount?: number;
   duplicateBarcodes: KohaDuplicateBarcodeItem[];
   highestBarcode: KohaHighestBarcode | null;
 }
@@ -272,6 +273,7 @@ export type MarcOperation =
       type: 'koha952';
       actionMode?: Koha952ActionMode;
       targetScope?: Koha952TargetScope;
+      targetFileName?: string;
       targetIndices?: number[];
       targetOrigIndices?: number[];
       rangeStart?: number;
@@ -311,6 +313,7 @@ export type MarcOperation =
       label: string;
       type: 'setLeader';
       targetScope?: 'all' | 'selected' | 'nonUtf8' | 'matchType';
+      targetFileName?: string;
       targetOrigIndices?: number[];
       matchTypeCode?: string;
       matchBibLevel?: string;
@@ -328,6 +331,7 @@ export type MarcOperation =
       type: 'set008';
       mode?: 'missingOnly' | 'updateExisting' | 'rebuildAll';
       targetScope?: 'all' | 'selected';
+      targetFileName?: string;
       targetOrigIndices?: number[];
       pubStatus?: string;
       date1Mode?: 'keep' | 'auto' | 'fixed';
@@ -392,6 +396,7 @@ export type MarcDedupStrategy = 'first' | 'last' | 'richest' | 'merge' | 'merge9
 export interface DuplicateGroupItem {
   rowIndex: number;
   origIndex?: number;
+  droppedByDedup?: boolean;
   title: string;
   year?: string;
   doi?: string;
@@ -483,6 +488,9 @@ export interface DefaultKoha952Config {
   barcodeStep?: string;
   barcodePadDigits?: number;
   barcodeCopySeparator?: string;
+  barcodeFixedValue?: string;
+  barcodeSourceField?: '001' | '020a' | '024a';
+  barcodeList?: string;
   copiesPerRecord?: number;
   autoCopyNumber?: boolean;
   autoPriceFrom020c?: boolean;

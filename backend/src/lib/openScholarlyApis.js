@@ -11,6 +11,7 @@
 
 import crypto from 'crypto';
 import { stringify as stringifyCsv } from 'csv-stringify/sync';
+import { sanitizeCsvMatrix } from './csvEncoding.js';
 import {
   cachedFetchJson,
   cachedFetchText,
@@ -1619,6 +1620,8 @@ export async function enrichDublinCoreGrid(
     maxRows = 25,
     deletedIndices = null,
     includeCsv = false,
+    lookupHeader = null,
+    lookupRows = null,
   } = {},
 ) {
   const outHeader = [...header];
@@ -1691,17 +1694,36 @@ export async function enrichDublinCoreGrid(
   const retractions = [];
   const modifiedIndices = new Set();
 
+  const lkHeader = Array.isArray(lookupHeader) && lookupHeader.length > 0 ? lookupHeader : outHeader;
+  const lkIdx = (colName, fallbackIdx) => {
+    const i = lkHeader.indexOf(colName);
+    return i >= 0 ? i : fallbackIdx;
+  };
+  const lkTitle = lkIdx('dc.title', colTitle);
+  const lkAuthor = lkIdx('dc.contributor.author', colAuthor);
+  const lkYear = lkIdx('dc.date.issued', colYear);
+  const lkDoi = lkIdx('dc.identifier.doi', colDoi);
+  const lkIssn = lkIdx('dc.identifier.issn', colIssn);
+  const lkAbstract = lkIdx('dc.description.abstract', colAbstract);
+  const lkSubject = lkIdx('dc.subject', colSubject);
+  const lkPublisher = lkIdx('dc.publisher', colPublisher);
+  const lkRights = lkIdx('dc.rights', colRights);
+
   await runBoundedPool(
     targetIndices,
     4,
     async (rowIdx) => {
       const row = outRows[rowIdx];
+      const lkRow = Array.isArray(lookupRows) && lookupRows[rowIdx] ? lookupRows[rowIdx] : row;
+      const readHint = (lkCol, baseCol) =>
+        (lkCol >= 0 ? String(lkRow[lkCol] || '').trim() : '') ||
+        (baseCol >= 0 ? String(row[baseCol] || '').trim() : '');
       let rowChanged = false;
-      const title = colTitle >= 0 ? String(row[colTitle] || '').trim() : '';
-      const author = colAuthor >= 0 ? String(row[colAuthor] || '').trim() : '';
-      const year = colYear >= 0 ? String(row[colYear] || '').trim() : '';
-      let doi = colDoi >= 0 ? cleanDoi(row[colDoi]) : '';
-      const issnRaw = colIssn >= 0 ? String(row[colIssn] || '') : '';
+      const title = readHint(lkTitle, colTitle);
+      const author = readHint(lkAuthor, colAuthor);
+      const year = readHint(lkYear, colYear);
+      let doi = cleanDoi(readHint(lkDoi, colDoi));
+      const issnRaw = readHint(lkIssn, colIssn);
       const issn = cleanIssn(issnRaw.split('||')[0] || '');
 
       let crWork = null;
@@ -1717,9 +1739,13 @@ export async function enrichDublinCoreGrid(
       }
 
       // 2. Parallel lookups: OpenAlex, Unpaywall, CrossRef retraction check, DOAJ
+      const hasEffectiveAbstract = Boolean(readHint(lkAbstract, colAbstract));
+      const hasEffectiveSubject = Boolean(readHint(lkSubject, colSubject));
+      const hasEffectivePublisher = Boolean(readHint(lkPublisher, colPublisher));
+      const hasEffectiveRights = Boolean(readHint(lkRights, colRights));
       const needsAbstractOrKw =
         enrichAbstracts &&
-        ((colAbstract >= 0 && !row[colAbstract]) || (colSubject >= 0 && !row[colSubject]));
+        ((colAbstract >= 0 && !hasEffectiveAbstract) || (colSubject >= 0 && !hasEffectiveSubject));
 
       const [oaWork, upData, crByDoi, doajData] = await Promise.all([
         needsAbstractOrKw || checkRetractions
@@ -1739,21 +1765,21 @@ export async function enrichDublinCoreGrid(
       const bestWork = oaWork || crByDoi || fallbackWork;
 
       if (bestWork) {
-        if (colAbstract >= 0 && !row[colAbstract] && bestWork.abstract) {
+        if (colAbstract >= 0 && !hasEffectiveAbstract && bestWork.abstract) {
           row[colAbstract] = bestWork.abstract.replace(/\s+/g, ' ').slice(0, 2000);
           stats.abstractsAdded += 1;
           rowChanged = true;
         }
-        if (colSubject >= 0 && !row[colSubject] && bestWork.keywords?.length > 0) {
+        if (colSubject >= 0 && !hasEffectiveSubject && bestWork.keywords?.length > 0) {
           row[colSubject] = bestWork.keywords.join('||');
           stats.keywordsAdded += 1;
           rowChanged = true;
         }
-        if (colPublisher >= 0 && !row[colPublisher] && bestWork.publisher) {
+        if (colPublisher >= 0 && !hasEffectivePublisher && bestWork.publisher) {
           row[colPublisher] = bestWork.publisher;
           rowChanged = true;
         }
-        if (colIssn >= 0 && !row[colIssn] && bestWork.issn) {
+        if (colIssn >= 0 && !issnRaw && bestWork.issn) {
           row[colIssn] = bestWork.issn;
           rowChanged = true;
         }
@@ -1761,7 +1787,7 @@ export async function enrichDublinCoreGrid(
 
       // Apply Unpaywall, CrossRef license, and OpenAlex OA PDF fallbacks independently
       // (closed-access Unpaywall response must NEVER block OpenAlex OA PDF or CrossRef license!)
-      if (colRights >= 0 && !row[colRights] && upData?.isOa) {
+      if (colRights >= 0 && !hasEffectiveRights && upData?.isOa) {
         row[colRights] = `Open Access (${upData.oaStatus})${upData.license ? ` - ${upData.license.toUpperCase()}` : ''}`;
         rowChanged = true;
       }
@@ -1819,10 +1845,18 @@ export async function enrichDublinCoreGrid(
       : outRows.map((r) => keepColIdx.map((i) => r[i] ?? ''));
 
   const chunkRows = finalRows.slice(safeStart, safeEnd);
-  const csv = includeCsv ? stringifyCsv([finalHeader, ...finalRows], { record_delimiter: '\r\n' }) : '';
+  const nonDeletedRows =
+    includeCsv && deletedSet.size > 0
+      ? finalRows.filter((_, idx) => !deletedSet.has(idx))
+      : finalRows;
+  const csv = includeCsv
+    ? stringifyCsv(sanitizeCsvMatrix([finalHeader, ...nonDeletedRows], { exemptCols: [0] }), {
+        record_delimiter: '\r\n',
+      })
+    : '';
   return {
     header: finalHeader,
-    rows: finalRows,
+    rows: includeCsv ? nonDeletedRows : finalRows,
     chunkRows,
     modifiedIndices: Array.from(modifiedIndices).sort((a, b) => a - b),
     startRow: safeStart,

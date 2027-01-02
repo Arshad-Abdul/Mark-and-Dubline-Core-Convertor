@@ -87,9 +87,11 @@ export default function MarcHoldingsView({
   const offset = data?.offset ?? 0;
   const limit = data?.limit ?? 100;
 
-  const duplicateCollidingRowsCount = summary?.duplicateBarcodes
-    ? summary.duplicateBarcodes.reduce((sum, d) => sum + d.count, 0)
-    : summary?.duplicateBarcodesCount ?? 0;
+  const duplicateCollidingRowsCount =
+    summary?.duplicateBarcodeRowsCount ??
+    (summary?.duplicateBarcodes
+      ? summary.duplicateBarcodes.reduce((sum, d) => sum + d.count, 0)
+      : summary?.duplicateBarcodesCount ?? 0);
 
   const filterPills: { id: HoldingsFilterMode; label: string; count: number; suffix?: string; tone?: string }[] = [
     { id: 'all', label: 'All Items (952)', count: summary?.totalItems ?? 0 },
@@ -133,8 +135,8 @@ export default function MarcHoldingsView({
           </span>
           {summary && (
             <span className="font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
-              <strong>{summary.totalBibs.toLocaleString()}</strong> bibs ·{' '}
-              <strong>{summary.totalItems.toLocaleString()}</strong> items ·{' '}
+              <strong>{summary.totalBibs.toLocaleString()}</strong> {summary.totalBibs === 1 ? 'bib' : 'bibs'} ·{' '}
+              <strong>{summary.totalItems.toLocaleString()}</strong> {summary.totalItems === 1 ? 'item' : 'items'} ·{' '}
               <span className="text-emerald-700 dark:text-emerald-400">
                 {summary.bibsWith952.toLocaleString()} with 952
               </span>
@@ -227,14 +229,28 @@ export default function MarcHoldingsView({
             <Search className="h-3 w-3 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
+              aria-label="Search holdings register"
               value={searchDraft}
               onChange={(e) => {
                 setSearchDraft(e.target.value);
                 onChangeQuery(e.target.value);
               }}
               placeholder="Search barcode, title, call #, branch…"
-              className="w-full sm:w-56 pl-6 pr-2 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81]"
+              className="w-full sm:w-56 pl-6 pr-6 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
             />
+            {searchDraft && (
+              <button
+                type="button"
+                aria-label="Clear holdings search"
+                onClick={() => {
+                  setSearchDraft('');
+                  onChangeQuery('');
+                }}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
           {totalRows > limit && (
             <div className="flex items-center gap-1 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
@@ -473,12 +489,36 @@ export default function MarcHoldingsView({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            disabled={isSavingThis}
+                            disabled={savingItemKey !== null}
                             onClick={async () => {
                               if (!onUpdateHoldingItem) return;
+                              // Only transmit fields that actually changed so unchanged $b Holding Branch / repeated $z are NEVER clobbered!
+                              const changedPatch: typeof editDraft = {};
+                              if ((editDraft.homeBranch ?? '') !== r.homeBranch) {
+                                changedPatch.homeBranch = editDraft.homeBranch;
+                              }
+                              if ((editDraft.location ?? '') !== r.location) {
+                                changedPatch.location = editDraft.location;
+                              }
+                              if ((editDraft.itemType ?? '') !== r.itemType) {
+                                changedPatch.itemType = editDraft.itemType;
+                              }
+                              if ((editDraft.callNumber ?? '') !== r.callNumber) {
+                                changedPatch.callNumber = editDraft.callNumber;
+                              }
+                              if ((editDraft.barcode ?? '') !== r.barcode) {
+                                changedPatch.barcode = editDraft.barcode;
+                              }
+                              if ((editDraft.publicNote ?? '') !== r.publicNote) {
+                                changedPatch.publicNote = editDraft.publicNote;
+                              }
+                              if (Object.keys(changedPatch).length === 0) {
+                                setEditingKey(null);
+                                return;
+                              }
                               setSavingItemKey(rowKey);
                               try {
-                                await onUpdateHoldingItem(r.bibIndex, r.origIndex, r.itemOccurrence, editDraft);
+                                await onUpdateHoldingItem(r.bibIndex, r.origIndex, r.itemOccurrence, changedPatch);
                                 setEditingKey(null);
                               } finally {
                                 setSavingItemKey(null);

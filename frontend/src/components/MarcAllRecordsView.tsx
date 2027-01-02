@@ -97,6 +97,16 @@ export default function MarcAllRecordsView({
   const [bulkEditMode, setBulkEditMode] = useState(false);
   const [bulkDraft, setBulkDraft] = useState('');
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const itemsSignature = items.map((it) => `${it.origIndex ?? it.index}:${it.mrk}`).join('\u0000');
+  const [syncedItemsSig, setSyncedItemsSig] = useState(itemsSignature);
+  if (itemsSignature !== syncedItemsSig) {
+    setSyncedItemsSig(itemsSignature);
+    // If items refresh externally (e.g., batch op or deletion ran), exit stale bulk edit mode cleanly
+    if (bulkEditMode) {
+      setBulkEditMode(false);
+      setBulkError(null);
+    }
+  }
 
   useEffect(() => {
     onDirtyChange?.(bulkEditMode);
@@ -131,7 +141,7 @@ export default function MarcAllRecordsView({
     const blocks = splitEditedBlocks(bulkDraft);
     if (blocks.length !== items.length) {
       setBulkError(
-        `Record count mismatch: this page has ${items.length} records, but editor contains ${blocks.length} blank-line-separated blocks. Keep one blank line between records.`,
+        `Record count mismatch: this page has ${items.length} ${items.length === 1 ? 'record' : 'records'}, but editor contains ${blocks.length} blank-line-separated ${blocks.length === 1 ? 'block' : 'blocks'}. Keep one blank line between records.`,
       );
       return;
     }
@@ -220,7 +230,7 @@ export default function MarcAllRecordsView({
             value={limit}
             disabled={bulkEditMode}
             onChange={(e) => onPageChange(0, Number(e.target.value))}
-            className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] font-mono text-zinc-700 dark:text-zinc-300 disabled:opacity-45"
+            className="rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-1.5 py-0.5 text-[11px] text-zinc-700 dark:text-zinc-300 disabled:opacity-45 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400"
           >
             <option value={50}>50 / page</option>
             <option value={100}>100 / page</option>
@@ -237,7 +247,7 @@ export default function MarcAllRecordsView({
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Global search ALL records…"
               aria-label="Search across all MARC records"
-              className="w-48 pl-6 pr-6 py-0.5 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] disabled:opacity-45"
+              className="w-48 pl-6 pr-6 py-0.5 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400 disabled:opacity-45"
             />
             {searchInput && !bulkEditMode && (
               <button
@@ -247,7 +257,7 @@ export default function MarcAllRecordsView({
                   onSearchChange('');
                 }}
                 aria-label="Clear search"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -268,8 +278,8 @@ export default function MarcAllRecordsView({
                 max={effectiveTotal}
                 value={jumpValue}
                 onChange={(e) => setJumpValue(e.target.value)}
-                placeholder="Jump #"
-                aria-label="Jump to record number"
+                placeholder={globalQuery.trim() ? 'Match #' : 'Jump #'}
+                aria-label={globalQuery.trim() ? 'Jump to match number' : 'Jump to record number'}
                 className="w-16 px-1.5 py-0.5 text-[11px] font-mono rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100"
               />
               <button
@@ -329,7 +339,7 @@ export default function MarcAllRecordsView({
                       <Download className="h-3 w-3" />
                     )}
                     <span>
-                      Export {matchedRecords.toLocaleString()} Matches ({outputFormatLabel})
+                      Export {matchedRecords.toLocaleString()} {matchedRecords === 1 ? 'Match' : 'Matches'} ({outputFormatLabel})
                     </span>
                   </button>
                 </HoverTip>
@@ -405,14 +415,14 @@ export default function MarcAllRecordsView({
       {bulkEditMode ? (
         <div className="flex-1 min-h-0 flex flex-col">
           <div className="px-3 py-1 bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/50 text-[11px] text-amber-900 dark:text-amber-200 shrink-0">
-            MarcEditor Bulk Mode — editing all {items.length} records on this page. Keep one blank line between records. Press <kbd className="font-mono font-semibold">Ctrl+S</kbd> or click <strong>Apply Page</strong> to save.
+            MarcEditor Bulk Mode — editing all {items.length} {items.length === 1 ? 'record' : 'records'} on this page. Keep one blank line between records. Press <kbd className="font-mono font-semibold">Ctrl+S</kbd> or click <strong>Apply Page</strong> to save.
           </div>
           <textarea
             value={bulkDraft}
             onChange={(e) => setBulkDraft(e.target.value)}
             spellCheck={false}
             aria-label="Bulk edit MARC records on current page"
-            className="flex-1 w-full p-4 font-mono text-xs leading-[1.6] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none"
+            className="flex-1 w-full p-4 font-mono text-xs leading-[1.6] bg-white dark:bg-[#141619] text-zinc-900 dark:text-zinc-100 resize-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F4C81] dark:focus-visible:ring-blue-400"
           />
         </div>
       ) : (

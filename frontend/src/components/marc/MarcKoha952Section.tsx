@@ -45,7 +45,10 @@ interface MarcKoha952SectionProps {
 }
 
 const INPUT_CLS =
-  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81]';
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
+
+const SELECT_CLS =
+  'w-full rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] px-2 py-1 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-[#0F4C81] dark:focus:border-blue-400';
 
 export default function MarcKoha952Section({
   isOpen,
@@ -105,6 +108,7 @@ export default function MarcKoha952Section({
   // Extra custom subfields ($z, $8, $d, $e, $g, $v, $t, $u, $x, $2, $7, or any custom $code)
   const [extraSubfields, setExtraSubfields] = useState<Koha952ExtraSubfield[]>([]);
   const [newSubCode, setNewSubCode] = useState('z');
+  const [useCustomSubCode, setUseCustomSubCode] = useState(false);
   const [newSubValue, setNewSubValue] = useState('');
 
   const parsedBarcodeList = useMemo(
@@ -296,13 +300,18 @@ export default function MarcKoha952Section({
           ? 'Fill missing 952'
           : 'Overwrite 952';
 
+    const parsedRangeStart = Math.max(1, parseInt(rangeStart, 10) || 1);
+    const parsedRangeEnd = Math.max(1, parseInt(rangeEnd, 10) || Math.max(1, totalRecords));
+    const safeRangeStart = Math.min(parsedRangeStart, parsedRangeEnd);
+    const safeRangeEnd = Math.max(parsedRangeStart, parsedRangeEnd);
+
     const scopeTag =
       targetScope === 'current'
         ? ` [Rec #${activeRecordIndex + 1}]`
         : targetScope === 'selected'
           ? ` [${selectedRecordIndices.length} sel]`
           : targetScope === 'range'
-            ? ` [#${rangeStart}–#${rangeEnd}]`
+            ? ` [#${safeRangeStart}–#${safeRangeEnd}]`
             : targetScope === 'missing952'
               ? ' [no-952]'
               : '';
@@ -332,11 +341,8 @@ export default function MarcKoha952Section({
       targetScope,
       targetIndices,
       targetOrigIndices,
-      rangeStart: targetScope === 'range' ? Math.max(1, parseInt(rangeStart, 10) || 1) : undefined,
-      rangeEnd:
-        targetScope === 'range'
-          ? Math.max(1, parseInt(rangeEnd, 10) || Math.max(1, totalRecords))
-          : undefined,
+      rangeStart: targetScope === 'range' ? safeRangeStart : undefined,
+      rangeEnd: targetScope === 'range' ? safeRangeEnd : undefined,
       itemFilter: actionMode !== 'add' ? itemFilter : undefined,
       copiesPerRecord: actionMode === 'add' ? copiesNum : undefined,
       homeBranch: homeBranch.trim(),
@@ -531,7 +537,7 @@ export default function MarcKoha952Section({
                   id="koha-scope"
                   value={targetScope}
                   onChange={(e) => setTargetScope(e.target.value as Koha952TargetScope)}
-                  className={INPUT_CLS}
+                  className={SELECT_CLS}
                 >
                   {actionMode === 'add' && (
                     <option value="missing952">
@@ -612,7 +618,7 @@ export default function MarcKoha952Section({
                     id="koha-itemfilter"
                     value={itemFilter}
                     onChange={(e) => setItemFilter(e.target.value as Koha952ItemFilter)}
-                    className={INPUT_CLS}
+                    className={SELECT_CLS}
                   >
                     <option value="all">All 952 items (item #1, #2, #3…)</option>
                     <option value="missingBarcode">Only 952 items missing $p barcode</option>
@@ -711,7 +717,7 @@ export default function MarcKoha952Section({
                 id="koha-o"
                 value={callNumberSource}
                 onChange={(e) => setCallNumberSource(e.target.value as 'auto' | '050' | '082' | 'none')}
-                className={INPUT_CLS}
+                className={SELECT_CLS}
               >
                 <option value="auto">Auto (050 → 082 → 090)</option>
                 <option value="050">050 (Library of Congress)</option>
@@ -746,7 +752,7 @@ export default function MarcKoha952Section({
               id="koha-bc-mode"
               value={barcodeMode}
               onChange={(e) => setBarcodeMode(e.target.value as Koha952BarcodeMode)}
-              className={INPUT_CLS}
+              className={SELECT_CLS}
             >
               <option value="none">None (do not set $p barcode)</option>
               <option value="sequential">Sequential across EVERY item (unique per 952)</option>
@@ -821,13 +827,18 @@ export default function MarcKoha952Section({
                       id="koha-pad"
                       value={barcodePadDigits}
                       onChange={(e) => setBarcodePadDigits(Number(e.target.value))}
-                      className={INPUT_CLS}
+                      className={SELECT_CLS}
                     >
                       {BARCODE_PAD_OPTIONS.map((o) => (
                         <option key={o.value} value={o.value}>
                           {o.label}
                         </option>
                       ))}
+                      {!BARCODE_PAD_OPTIONS.some((o) => o.value === barcodePadDigits) && barcodePadDigits > 0 && (
+                        <option value={barcodePadDigits}>
+                          {barcodePadDigits} digits ({'0'.repeat(Math.max(0, barcodePadDigits - 1))}1)
+                        </option>
+                      )}
                     </select>
                   </div>
                 </div>
@@ -872,7 +883,7 @@ export default function MarcKoha952Section({
                   aria-label="Barcode source field"
                   value={barcodeSourceField}
                   onChange={(e) => setBarcodeSourceField(e.target.value as '001' | '020a' | '024a')}
-                  className={INPUT_CLS}
+                  className={SELECT_CLS}
                 >
                   <option value="001">001 Control Number</option>
                   <option value="020a">020$a ISBN (digits only)</option>
@@ -881,6 +892,7 @@ export default function MarcKoha952Section({
                 <div className="grid grid-cols-2 gap-1.5">
                   <input
                     type="text"
+                    aria-label="Barcode prefix"
                     value={barcodePrefix}
                     onChange={(e) => setBarcodePrefix(e.target.value)}
                     placeholder="Prefix (e.g. EBK-)"
@@ -888,6 +900,7 @@ export default function MarcKoha952Section({
                   />
                   <input
                     type="text"
+                    aria-label="Barcode suffix"
                     value={barcodeSuffix}
                     onChange={(e) => setBarcodeSuffix(e.target.value)}
                     placeholder="Suffix (opt)"
@@ -922,11 +935,21 @@ export default function MarcKoha952Section({
 
             <select
               aria-label="Koha 952 extra subfield preset"
-              value={KOHA_952_EXTRA_PRESETS.some((p) => p.code === newSubCode) ? newSubCode : '__custom__'}
+              value={
+                useCustomSubCode || !KOHA_952_EXTRA_PRESETS.some((p) => p.code === newSubCode)
+                  ? '__custom__'
+                  : newSubCode
+              }
               onChange={(e) => {
-                if (e.target.value !== '__custom__') setNewSubCode(e.target.value);
+                if (e.target.value === '__custom__') {
+                  setUseCustomSubCode(true);
+                  setNewSubCode('');
+                } else {
+                  setUseCustomSubCode(false);
+                  setNewSubCode(e.target.value);
+                }
               }}
-              className={INPUT_CLS}
+              className={SELECT_CLS}
             >
               {KOHA_952_EXTRA_PRESETS.map((p) => (
                 <option key={p.code} value={p.code}>

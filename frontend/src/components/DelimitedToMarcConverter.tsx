@@ -228,10 +228,22 @@ export default function DelimitedToMarcConverter({
   const abortRef = useRef<AbortController | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
   const koha942Ref = useRef(kohaItemType942c);
+  const initialOptsRef = useRef({
+    leaderMaterial,
+    defaultLanguage,
+    defaultCountry,
+    defaultKoha952,
+  });
 
   useEffect(() => {
     koha942Ref.current = kohaItemType942c;
-  }, [kohaItemType942c]);
+    initialOptsRef.current = {
+      leaderMaterial,
+      defaultLanguage,
+      defaultCountry,
+      defaultKoha952,
+    };
+  }, [defaultCountry, defaultKoha952, defaultLanguage, kohaItemType942c, leaderMaterial]);
 
   // Live-sync Library Defaults saved in MARC21 Workbench into Excel/CSV -> MARC
   useEffect(() => {
@@ -286,7 +298,12 @@ export default function DelimitedToMarcConverter({
   }, []);
 
   const inspectFile = useCallback(
-    (next: File | null, nextSources?: File[], nextBreakdown?: string[]) => {
+    (
+      next: File | null,
+      nextSources?: File[],
+      nextBreakdown?: string[],
+      preCachedSessionId: string | null = null,
+    ) => {
       if (!next && file && (deletedIndices.size > 0 || Object.keys(cellEdits).length > 0)) {
         if (!window.confirm('Clear loaded spreadsheet and your row edits / deletions?')) {
           return;
@@ -294,10 +311,10 @@ export default function DelimitedToMarcConverter({
       }
       abortRef.current?.abort();
       previewAbortRef.current?.abort();
-      if (sessionIdRef.current) {
+      if (sessionIdRef.current && sessionIdRef.current !== preCachedSessionId) {
         deleteUploadSession(sessionIdRef.current);
-        sessionIdRef.current = null;
       }
+      sessionIdRef.current = preCachedSessionId;
       if (!next) {
         setFile(null);
         setSourceFiles([]);
@@ -321,6 +338,8 @@ export default function DelimitedToMarcConverter({
         setYearFrom('');
         setYearTo('');
         setDeduplicate(false);
+        setDedupMatchBy('smart');
+        setDedupStrategy('merge952');
         setDuplicateCount(0);
         setDuplicateReasons({});
         setDuplicateGroups([]);
@@ -331,10 +350,12 @@ export default function DelimitedToMarcConverter({
         return;
       }
 
-      const limitErr = validateFilesAgainstLimits([next], limits);
-      if (limitErr) {
-        setError(limitErr);
-        return;
+      if (!preCachedSessionId) {
+        const limitErr = validateFilesAgainstLimits([next], limits);
+        if (limitErr) {
+          setError(limitErr);
+          return;
+        }
       }
 
       const controller = new AbortController();
@@ -348,6 +369,8 @@ export default function DelimitedToMarcConverter({
       setEditingRowIndex(null);
       setEditDraft({});
       setDeduplicate(false);
+      setDedupMatchBy('smart');
+      setDedupStrategy('merge952');
       setDuplicateCount(0);
       setDuplicateReasons({});
       setDuplicateGroups([]);
@@ -362,17 +385,37 @@ export default function DelimitedToMarcConverter({
       setSuccess(null);
       setActiveView('map');
 
-      const form = new FormData();
-      form.append('file', next);
-      if (koha942Ref.current.trim()) {
-        form.append('kohaItemType942c', koha942Ref.current.trim());
-      }
+      const initOpts = initialOptsRef.current;
+      const sendInspect = (sid: string | null) => {
+        const form = new FormData();
+        if (sid) form.append('sessionId', sid);
+        else form.append('file', next);
+        form.append('leaderMaterial', initOpts.leaderMaterial);
+        form.append('defaultLanguage', initOpts.defaultLanguage);
+        form.append('defaultCountry', initOpts.defaultCountry);
+        form.append('dedupMatchBy', 'smart');
+        form.append('dedupStrategy', 'merge952');
+        if (koha942Ref.current.trim()) {
+          form.append('kohaItemType942c', koha942Ref.current.trim());
+        }
+        if (initOpts.defaultKoha952.enabled) {
+          form.append('defaultKoha952', JSON.stringify(initOpts.defaultKoha952));
+        }
+        return fetch(apiUrl('/api/delimited-to-marc/inspect'), {
+          method: 'POST',
+          body: form,
+          signal: controller.signal,
+        });
+      };
 
-      fetch(apiUrl('/api/delimited-to-marc/inspect'), {
-        method: 'POST',
-        body: form,
-        signal: controller.signal,
-      })
+      sendInspect(preCachedSessionId)
+        .then(async (res) => {
+          if (res.status === 410 && preCachedSessionId) {
+            sessionIdRef.current = null;
+            return sendInspect(null);
+          }
+          return res;
+        })
         .then(async (res) => {
           if (!res.ok) throw new Error(await readErrorMessage(res, 'Could not read spreadsheet'));
           return res.json();
@@ -434,7 +477,7 @@ export default function DelimitedToMarcConverter({
       try {
         const merged = await mergeModuleFilesApi('delimited', combined);
         const breakdown = merged.perFile.map((p) => `${p.filename} (${p.records.toLocaleString()})`);
-        inspectFile(merged.file, combined, breakdown);
+        inspectFile(merged.file, combined, breakdown, merged.sessionId || null);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to merge spreadsheets.');
       } finally {
@@ -639,12 +682,22 @@ export default function DelimitedToMarcConverter({
     const indicesChanged =
       nextDedup !== deduplicate ||
       (nextDedup && (nextMatchBy !== dedupMatchBy || nextStrategy !== dedupStrategy));
+    if (
+      indicesChanged &&
+      deletedIndices.size > 0 &&
+      !window.confirm(
+        'Changing deduplication settings resets row indices and clears your manual row deletions. Continue?',
+      )
+    ) {
+      return;
+    }
     setDeduplicate(nextDedup);
     setDedupMatchBy(nextMatchBy);
     setDedupStrategy(nextStrategy);
     if (indicesChanged) {
       setDeletedIndices(new Set());
       setSelectedIndices(new Set());
+      setEditingRowIndex(null);
       setPreviewOffset(0);
     }
     if (file && activeView === 'map') {
@@ -796,7 +849,7 @@ export default function DelimitedToMarcConverter({
       downloadBlob(blob, filename);
 
       setSuccess(
-        `Exported ${count.toLocaleString()}${filteredOnly ? ' matching' : ''} MARC21 records → ${filename}`,
+        `Exported ${count.toLocaleString()}${filteredOnly ? ' matching' : ''} MARC21 ${count === 1 ? 'record' : 'records'} → ${filename}`,
       );
       onRecordHistory({
         id: generateId(),
@@ -831,9 +884,6 @@ export default function DelimitedToMarcConverter({
         form.append('chunkSize', String(Math.max(1, splitChunkSize)));
         appendBuildParams(form);
         if (deletedArr.length > 0) form.append('deletedIndices', JSON.stringify(deletedArr));
-        if (previewQuery.trim()) form.append('filterQuery', previewQuery.trim());
-        if (yearFrom.trim()) form.append('yearFrom', yearFrom.trim());
-        if (yearTo.trim()) form.append('yearTo', yearTo.trim());
         return fetch(apiUrl('/api/delimited-to-marc/split'), { method: 'POST', body: form });
       };
       let res = await send(sessionIdRef.current);
@@ -850,7 +900,9 @@ export default function DelimitedToMarcConverter({
       const warningsCount = Number(res.headers.get('X-Warnings-Count') || '0');
       const blob = await res.blob();
       downloadBlob(blob, filename);
-      setSuccess(`Split ${count.toLocaleString()} records into ${parts} ${outputFormat.toUpperCase()} files → ${filename}`);
+      setSuccess(
+        `Split ${count.toLocaleString()} ${count === 1 ? 'record' : 'records'} into ${parts} ${outputFormat.toUpperCase()} ${parts === 1 ? 'file' : 'files'} → ${filename}`,
+      );
       onRecordHistory({
         id: generateId(),
         tool: 'delimited',
@@ -1033,6 +1085,13 @@ export default function DelimitedToMarcConverter({
   const [dragMapIdx, setDragMapIdx] = useState<number | null>(null);
   const [overMapIdx, setOverMapIdx] = useState<number | null>(null);
 
+  useEffect(() => {
+    if (armedMapIdx === null) return;
+    const clearArm = () => setArmedMapIdx(null);
+    window.addEventListener('mouseup', clearArm);
+    return () => window.removeEventListener('mouseup', clearArm);
+  }, [armedMapIdx]);
+
   const handleReorderMapping = (fromIdx: number, toIdx: number) => {
     setMappings((prev) => {
       if (
@@ -1156,11 +1215,16 @@ export default function DelimitedToMarcConverter({
                 </button>
                 <button
                   type="button"
+                  disabled={isMergingFiles}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded bg-[#0F4C81] hover:bg-[#0B3B66] dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-45 text-white text-xs font-medium cursor-pointer"
                 >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Open Excel / CSV(s)…</span>
+                  {isMergingFiles ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isMergingFiles ? 'Merging files…' : 'Open Excel / CSV(s)…'}</span>
                 </button>
               </div>
             </div>
@@ -1201,7 +1265,7 @@ export default function DelimitedToMarcConverter({
                   <button
                     type="button"
                     onClick={() => downloadSampleFile('vendorCsv')}
-                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] cursor-pointer"
+                    className="inline-flex items-center gap-1 font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#0F4C81] dark:hover:text-blue-300 cursor-pointer"
                   >
                     <Download className="h-3 w-3" />
                     <span>Download Sample .csv</span>
@@ -1303,10 +1367,10 @@ export default function DelimitedToMarcConverter({
                     type="button"
                     disabled={isMergingFiles}
                     onClick={() => addFilesInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81]/50 dark:border-blue-500/50 bg-[#EEF4FA] dark:bg-[#1A2535] text-[#0F4C81] dark:text-blue-300 hover:border-[#0F4C81] disabled:opacity-45 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#0F4C81]/60 dark:border-blue-500/60 bg-white dark:bg-[#20242B] text-[#0F4C81] dark:text-blue-300 hover:bg-[#EEF4FA] dark:hover:bg-[#1E293B] disabled:opacity-45 cursor-pointer"
                   >
-                    <FilePlus2 className="h-3 w-3" />
-                    <span>+ Add Files</span>
+                    {isMergingFiles ? <Loader2 className="h-3 w-3 animate-spin" /> : <FilePlus2 className="h-3 w-3" />}
+                    <span>Add Files</span>
                   </button>
                 </HoverTip>
                 <button
@@ -1579,6 +1643,7 @@ export default function DelimitedToMarcConverter({
                                 onKeyDown={(e) => {
                                   if (e.altKey && e.key === 'ArrowUp' && idx > 0) {
                                     e.preventDefault();
+                                    e.stopPropagation();
                                     handleReorderMapping(idx, idx - 1);
                                   } else if (
                                     e.altKey &&
@@ -1586,6 +1651,7 @@ export default function DelimitedToMarcConverter({
                                     idx < mappings.length - 1
                                   ) {
                                     e.preventDefault();
+                                    e.stopPropagation();
                                     handleReorderMapping(idx, idx + 1);
                                   }
                                 }}
@@ -1753,18 +1819,21 @@ export default function DelimitedToMarcConverter({
                     onYearRangeChange={(from, to) => {
                       setYearFrom(from);
                       setYearTo(to);
+                      setEditingRowIndex(null);
                       setPreviewOffset(0);
                     }}
                     onExportFiltered={
                       hasFilter && activeFilteredCount > 0 ? () => void handleExport(true) : undefined
                     }
                     isExportingFiltered={isExportingFiltered}
-                    exportFilteredLabel={`Export ${outputFormat.toUpperCase()} Matches (${activeFilteredCount})`}
+                    exportFilteredLabel={`Export ${outputFormat.toUpperCase()} ${activeFilteredCount === 1 ? 'Match' : 'Matches'} (${activeFilteredCount.toLocaleString()})`}
                     onPageChange={(nextOffset, nextLimit) => {
+                      setEditingRowIndex(null);
                       setPreviewOffset(nextOffset);
                       if (nextLimit !== undefined) setPreviewLimit(nextLimit);
                     }}
                     onSearch={(q) => {
+                      setEditingRowIndex(null);
                       setPreviewQuery(q);
                       setPreviewOffset(0);
                     }}
@@ -1922,7 +1991,7 @@ export default function DelimitedToMarcConverter({
                                   onClick={() => toggleDeleteRow(rec.index)}
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
                                     isDeleted
-                                      ? 'border border-emerald-600/60 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
+                                      ? 'border border-emerald-600/60 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#141619]'
                                       : 'text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                                   }`}
                                 >
@@ -2179,7 +2248,7 @@ export default function DelimitedToMarcConverter({
                       aria-label="ISBN enrichment limit on export"
                       value={enrichLimit}
                       onChange={(e) => setEnrichLimit(Number(e.target.value))}
-                      className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] font-mono text-[11px] text-zinc-800 dark:text-zinc-200"
+                      className="px-1.5 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-white dark:bg-[#141619] text-[11px] text-zinc-800 dark:text-zinc-200"
                     >
                       {[25, 50, 100, 200].map((n) => (
                         <option key={n} value={n}>
@@ -2404,8 +2473,13 @@ export default function DelimitedToMarcConverter({
                               const cleaned = e.target.value.replace(/[^\d]/g, '');
                               setDefaultKoha952((prev) => ({
                                 ...prev,
-                                barcodeStart: cleaned === '' ? '0' : cleaned,
+                                barcodeStart: cleaned,
                               }));
+                            }}
+                            onBlur={() => {
+                              if (defaultKoha952.barcodeStart === '') {
+                                setDefaultKoha952((prev) => ({ ...prev, barcodeStart: '1' }));
+                              }
                             }}
                             className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
                           />
@@ -2436,7 +2510,7 @@ export default function DelimitedToMarcConverter({
                                 barcodePadDigits: Number(e.target.value),
                               }))
                             }
-                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                            className="px-1.5 py-1 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
                           >
                             {BARCODE_PAD_OPTIONS.map((o) => (
                               <option key={o.value} value={o.value}>
@@ -2490,7 +2564,7 @@ export default function DelimitedToMarcConverter({
                           aria-label="Extra 952 subfield code"
                           value={extra952Code}
                           onChange={(e) => setExtra952Code(e.target.value)}
-                          className="w-24 px-1 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] font-mono text-[11px] text-zinc-900 dark:text-zinc-100"
+                          className="w-24 px-1 py-0.5 rounded border border-[#CECECE] dark:border-[#323842] bg-[#FAFAFA] dark:bg-[#181B20] text-[11px] text-zinc-900 dark:text-zinc-100"
                         >
                           {KOHA_952_EXTRA_PRESETS.map((p) => (
                             <option key={p.code} value={p.code}>
@@ -2601,17 +2675,19 @@ export default function DelimitedToMarcConverter({
                       />
                       <span>Auto-copy $u URL from 856$u</span>
                     </label>
-                    <label className="col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer pt-0.5">
-                      <input
-                        type="checkbox"
-                        checked={defaultKoha952.onlyIfMissing}
-                        onChange={(e) =>
-                          setDefaultKoha952((prev) => ({ ...prev, onlyIfMissing: e.target.checked }))
-                        }
-                        className="accent-[#0F4C81]"
-                      />
-                      <span>Only add if row has no 952</span>
-                    </label>
+                    {(defaultKoha952.actionMode || 'add') === 'add' && (
+                      <label className="col-span-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer pt-0.5">
+                        <input
+                          type="checkbox"
+                          checked={defaultKoha952.onlyIfMissing}
+                          onChange={(e) =>
+                            setDefaultKoha952((prev) => ({ ...prev, onlyIfMissing: e.target.checked }))
+                          }
+                          className="accent-[#0F4C81]"
+                        />
+                        <span>Only add if row has no 952</span>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
@@ -2849,7 +2925,9 @@ export default function DelimitedToMarcConverter({
                   {activeExportCount.toLocaleString()}/{recordCount.toLocaleString()} active ({deletedIndices.size.toLocaleString()} deleted)
                 </span>
               ) : (
-                <span>{recordCount.toLocaleString()} rows</span>
+                <span>
+                  {recordCount.toLocaleString()} {recordCount === 1 ? 'row' : 'rows'}
+                </span>
               )}
               {editedRowCount > 0 && (
                 <>
@@ -2858,7 +2936,9 @@ export default function DelimitedToMarcConverter({
                 </>
               )}
               <span>·</span>
-              <span>{mappedCount} mapped cols</span>
+              <span>
+                {mappedCount} mapped {mappedCount === 1 ? 'col' : 'cols'}
+              </span>
             </>
           )}
         </div>
